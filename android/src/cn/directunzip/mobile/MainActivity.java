@@ -307,12 +307,6 @@ public final class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
         labels.addView(title, wide());
         labels.addView(text("ZIP、RAR、7z 和封装 MP4", 13, 0xffc0dbe3), spaced(1));
-        TextView mode = text("公用版 · 离线", 11, 0xffa0efd2);
-        mode.setPadding(dp(8), dp(2), dp(8), dp(2));
-        mode.setBackground(shape(0xff284b56, 7, 0));
-        LinearLayout.LayoutParams chip = new LinearLayout.LayoutParams(-2, -2);
-        chip.topMargin = dp(5);
-        labels.addView(mode, chip);
         banner.addView(labels, weighted());
         theme = button(dark ? "浅色模式" : "深色模式", false);
         theme.setOnClickListener(view -> {
@@ -706,7 +700,7 @@ public final class MainActivity extends Activity {
         form.addView(clear, spaced(8));
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("高级设置").setView(scroll)
                 .setNeutralButton("关于", (dialogView, whichButton) -> new AlertDialog.Builder(this)
-                        .setTitle("直读解压 1.15.0 · 离线公用版")
+                        .setTitle("直读解压 1.15.1")
                         .setMessage("原创代码采用 GPL-3.0-only。文件和解压码在本机处理。\n\n"
                             + "7-Zip 26.06 © Igor Pavlov，含 LGPL、BSD 和 unRAR 相关条款。"
                             + "Android 组件来自 Termux，使用 LLVM libc++。\n"

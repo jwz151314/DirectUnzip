@@ -8,9 +8,9 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyTitle("直读解压 · 公用版")]
+[assembly: System.Reflection.AssemblyTitle("直读解压")]
 [assembly: System.Reflection.AssemblyDescription("在 Windows 上解压 ZIP、RAR、7z 和 MP4 内嵌 ZIP")]
-[assembly: System.Reflection.AssemblyVersion("1.15.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.15.1.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2")]
 
 namespace DirectUnzip
@@ -60,7 +60,7 @@ namespace DirectUnzip
 
         internal MainForm(string initialPath)
         {
-            Text = "直读解压 · 公用版";
+            Text = "直读解压";
             Font = new Font("Microsoft YaHei UI", 9);
             ForeColor = AppTheme.Ink;
             BackColor = AppTheme.Canvas;
@@ -143,8 +143,7 @@ namespace DirectUnzip
             layout.Padding = new Padding(20, 18, 20, 18);
             foreach (int height in new[] { 98, 14, 0, 14, 66 })
                 layout.RowStyles.Add(height == 0 ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.Absolute, height));
-            const string edition = "公用版 · 离线";
-            layout.Controls.Add(AppTheme.Banner("直读解压", "识别 ZIP、RAR、7z 和封装为 MP4 的压缩包", edition), 0, 0);
+            layout.Controls.Add(AppTheme.Banner("直读解压", "识别 ZIP、RAR、7z 和封装为 MP4 的压缩包"), 0, 0);
 
             var workspace = AppTheme.Grid(3, 1);
             workspace.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 56));

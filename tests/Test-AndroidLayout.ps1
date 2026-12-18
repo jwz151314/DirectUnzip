@@ -50,13 +50,15 @@ try {
         $public = $true
         $file = '公用版/直读解压-公用版.apk'
         $app = 'cn.directunzip.publicapp'
-        $badge = '公用版 · 离线'
         Invoke-Android install -r (Join-Path $ReleaseRoot $file)
         Invoke-Android shell am force-stop $app
         Invoke-Android shell am start -W -n "$app/cn.directunzip.mobile.MainActivity"
 
         $screen = Read-Screen
-        Assert-Labels $screen @('直读解压', $badge, '打开压缩包', '解压设置', '选择文件', '选择目录', '解压', '封装成视频', '批量解压', '自动解压内层包')
+        Assert-Labels $screen @('直读解压', '打开压缩包', '解压设置', '选择文件', '选择目录', '解压', '封装成视频', '批量解压', '自动解压内层包')
+        if ($screen.SelectSingleNode("//node[contains(@text,'公用版') or contains(@text,'离线')]")) {
+            throw 'Unexpected edition badge on Android.'
+        }
         if (!$screen.SelectSingleNode("//node[@text='解压' and @enabled='false']")) {
             throw 'Extraction should be disabled before selecting a file.'
         }
@@ -76,7 +78,10 @@ try {
         $reverse = if ($mode -eq '深色模式') { '浅色模式' } else { '深色模式' }
         Tap-Label $screen $mode
         $changed = Read-Screen
-        Assert-Labels $changed @($reverse, '打开压缩包', '解压设置')
+        Assert-Labels $changed @($reverse, '直读解压', '打开压缩包', '解压设置')
+        if ($changed.SelectSingleNode("//node[contains(@text,'公用版') or contains(@text,'离线')]")) {
+            throw 'Android theme switch restored the edition badge.'
+        }
         if ($public) { Save-Preview 'android-theme.png' }
         Tap-Label $changed $reverse
         $screen = Read-Screen

@@ -9,7 +9,7 @@ $exe = (Resolve-Path -LiteralPath $WindowsExe).ProviderPath
 $apk = (Resolve-Path -LiteralPath $AndroidApk).ProviderPath
 $windows = [Reflection.Assembly]::LoadFrom($exe)
 $title = @($windows.GetCustomAttributes([Reflection.AssemblyTitleAttribute], $false))[0].Title
-if ($title -cne '直读解压 · 公用版') { throw 'Expected the Windows public edition.' }
+if ($title -cne '直读解压') { throw 'Unexpected Windows application name.' }
 foreach ($type in @('RemotePasswordLibrary', 'LanPasswordLibrary', 'SharedCodeStore')) {
     if ($null -ne $windows.GetType("DirectUnzip.$type", $false)) { throw "Unexpected Windows sharing type: $type" }
 }
@@ -32,7 +32,7 @@ function Get-Buttons($control) {
 }
 try {
     $buttons = @(Get-Buttons $form)
-    if ($form.Text -cne '直读解压 · 公用版' -or
+    if ($form.Text -cne '直读解压' -or
         $buttons -cnotcontains '解压' -or $buttons -cnotcontains '封装成视频…' -or
         $buttons -match '寻找解压码|分享解压码|分享系列码') {
         throw 'Unexpected Windows public controls.'

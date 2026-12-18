@@ -58,7 +58,7 @@ namespace DirectUnzip
             frame.RowStyles.Add(new RowStyle(SizeType.Absolute, 86));
             frame.RowStyles.Add(new RowStyle(SizeType.Absolute, 12));
             frame.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            frame.Controls.Add(AppTheme.Banner("封装成视频", "用 MP4 保留封面画面和声音，封装文件或整份文件夹", null), 0, 0);
+            frame.Controls.Add(AppTheme.Banner("封装成视频", "用 MP4 保留封面画面和声音，封装文件或整份文件夹"), 0, 0);
             Controls.Add(frame);
 
             var layout = AppTheme.Grid(3, 8);

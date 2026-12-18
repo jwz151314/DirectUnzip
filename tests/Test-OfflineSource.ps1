@@ -5,6 +5,11 @@ $runtime = @(Get-ChildItem -LiteralPath "$root/windows","$root/android" -File -R
 $pattern = 'android.permission.INTERNET|https?://(?!schemas.android.com)|System.Net\.|java.net\.|password-server|CodeLibrary|PasswordLibrary|SharedCodeStore|PUBLIC_BUILD|ServerConfig'
 $found = $runtime | Select-String -Pattern $pattern
 if ($found) { throw "Unexpected network or non-public code in $($found[0].Path)" }
+if ($runtime | Where-Object Extension -in '.cs','.java','.xml' | Select-String -SimpleMatch '公用版') {
+    throw 'Client UI should not show the edition label.'
+}
+[xml]$manifest = Get-Content -LiteralPath "$root/android/AndroidManifest.xml" -Raw -Encoding utf8
+if ($manifest.manifest.application.label -cne '直读解压') { throw 'Unexpected Android launcher name.' }
 $native = $runtime | Where-Object { $_.BaseName -eq 'NativeArchiveReader' }
 if ($native.Count -ne 2 -or ($native | Select-String -SimpleMatch '"-p"')) { throw 'Check native archive password transport.' }
 foreach ($path in @('LICENSE','README.md','SECURITY.md','licenses/DOC/unRarLicense.txt','licenses/LLVM-libcxx-LICENSE.txt')) {

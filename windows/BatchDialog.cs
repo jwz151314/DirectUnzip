@@ -67,7 +67,7 @@ namespace DirectUnzip
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
-            layout.Controls.Add(AppTheme.Banner(Text, "每个压缩包解到独立文件夹，加密项可稍后输入解压码", null), 0, 0);
+            layout.Controls.Add(AppTheme.Banner(Text, "每个压缩包解到独立文件夹，加密项可稍后输入解压码"), 0, 0);
             Controls.Add(layout);
 
             var outputRow = AppTheme.Grid(3, 1);

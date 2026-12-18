@@ -109,13 +109,15 @@ try {
         $meterType = $app.GetType('DirectUnzip.TransferProgress', $true)
         $formType = $app.GetType('DirectUnzip.MainForm', $true)
         $form = $formType.GetConstructor($windowFlags, $null, [type[]]@([string]), $null).Invoke([object[]]::new(1))
-        $edition = '公用版 · 离线'
-        $mainControls = @($edition, '打开压缩包', '解压设置', '选择文件…', '选择目录…', '解压', '封装成视频…', '目录树与选择…', '自动解压内层包（视频沿用本次解压码）')
+        $mainControls = @('直读解压', '打开压缩包', '解压设置', '选择文件…', '选择目录…', '解压', '封装成视频…', '目录树与选择…', '自动解压内层包（视频沿用本次解压码）')
         if ($public) { $mainControls += '高级设置' }
         try {
             $form.StartPosition = 'Manual'
             $form.Location = [Drawing.Point]::new(-16000, -16000)
             $form.Show()
+            if ($form.Text -cne '直读解压' -or (Get-Controls $form | Where-Object { $_.Text -match '公用版|离线' })) {
+                throw 'The Windows header should contain only the app name and format description.'
+            }
             $sample = @{ Detail = ''; Percent = 0 }
             $listener = [Action[int,string]]{ param($percent, $detail) $sample.Detail = $detail; $sample.Percent = $percent }
             $meter = $meterType.GetConstructors($windowFlags)[0].Invoke(@($listener))

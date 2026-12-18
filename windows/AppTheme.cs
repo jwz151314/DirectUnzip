@@ -114,12 +114,11 @@ namespace DirectUnzip
             return card;
         }
 
-        internal static Panel Banner(string title, string description, string edition)
+        internal static Panel Banner(string title, string description)
         {
-            var grid = Grid(3, 2);
+            var grid = Grid(2, 2);
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 68));
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             grid.RowStyles.Add(new RowStyle(SizeType.Percent, 64));
             grid.RowStyles.Add(new RowStyle(SizeType.Percent, 36));
             var mark = new ArchiveMark { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 14, 0) };
@@ -133,18 +132,6 @@ namespace DirectUnzip
             detail.ForeColor = Color.FromArgb(192, 219, 227);
             detail.TextAlign = ContentAlignment.TopLeft;
             grid.Controls.Add(detail, 1, 1);
-            if (!string.IsNullOrEmpty(edition))
-            {
-                var badge = Label(edition);
-                badge.Dock = DockStyle.None;
-                badge.Anchor = AnchorStyles.Right;
-                badge.AutoSize = true;
-                badge.Padding = new Padding(11, 7, 11, 7);
-                badge.ForeColor = Mint;
-                badge.BackColor = Color.FromArgb(40, 75, 86);
-                grid.Controls.Add(badge, 2, 0);
-                grid.SetRowSpan(badge, 2);
-            }
             var banner = new RoundedPanel(true)
             {
                 Dock = DockStyle.Fill, Margin = new Padding(0), Padding = new Padding(18, 10, 20, 9)
