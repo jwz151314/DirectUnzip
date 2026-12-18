@@ -1,0 +1,33 @@
+# 在 Windows 上构建
+
+使用 Windows 10/11、PowerShell 7.2 以上版本、.NET Framework 4.7.2 以上版本和系统 Windows PowerShell 5.1。确认可用 `curl.exe`、`tar.exe` 和 `7z.exe`。构建脚本默认从 PATH 查找 7-Zip，也可指定已安装的 7-Zip 路径。
+
+完整构建还需要 JDK 17、Android SDK Platform 35、Build Tools 35.0.0。自行安装 SDK 并按其许可配置环境。Android 界面测试另需 platform-tools 和可用的测试设备。使用与构建环境对应的实际路径替换下面的示例。
+
+```powershell
+$env:JAVA_HOME = 'C:\Tools\jdk-17'
+$env:ANDROID_HOME = 'C:\Android\Sdk'
+./build.ps1 -InstallerExtractor 'C:\Program Files\7-Zip\7z.exe' -Test
+```
+
+可选参数包括 `-WindowsOnly`、`-PlatformJar`、`-BuildToolsDir`、`-JdkDir` 和 `-SdkDir`。完整测试需要双端环境。Windows 单端构建也会准备共享引擎依赖。
+
+## 构建流程
+
+1. `build/Prepare-ArchiveEngine.ps1` 下载固定版本的 Windows 7-Zip、Android Termux 包和上游源码，核对脚本里的 SHA-256，解包到 `.cache/engine`。构建配方、补丁和许可随源码提供。网络受限时可以预先放入相同名称且校验值匹配的下载文件。如果上游撤下版本，应更新来源并独立核对摘要。
+2. `build-windows.ps1` 编译 Windows 客户端。安卓使用 `android/build.ps1` 调用 javac、D8、AAPT2、zipalign 和 apksigner。
+3. 首次构建会在不纳入 Git 的 `.android-signing` 生成本地测试签名。密码文件绑定当前 Windows 用户。发布者可用 `-SigningDirectory` 指向仓库外已有的签名目录，需包含同一账号可读取的 directunzip.p12 和 password.dpapi，别名 directunzip。请妥善保管密钥。不要提交签名文件。
+4. 产物与 SHA-256 清单位于 `dist/公用版`。签名和构建时间会影响二进制摘要。
+5. `-Test` 运行源码隔离、离线包、文件和视频往返、损坏数据、断点恢复、安全限制、RAR/7z 以及 Windows 窗口测试。CI 使用临时签名，不上传产物。
+
+## 安卓界面测试
+
+使用专用模拟器。测试会在指定设备上安装构建的 APK、打开界面和切换主题。设备序列号可通过 adb devices 查询。
+
+```powershell
+./tests/Test-AndroidLayout.ps1 -ReleaseRoot ./dist -Adb "$env:ANDROID_HOME/platform-tools/adb.exe" -Serial emulator-5554
+```
+
+## 发布检查
+
+确认工作区无未提交修改，使用 `git archive --format=zip --prefix=DirectUnzip/ -o ../DirectUnzip-source.zip HEAD` 导出已提交源码。在空目录解压并再构建一次。检查许可证、两端版本、签名、安装包离线属性与摘要，随发行物提供相应源码和许可。

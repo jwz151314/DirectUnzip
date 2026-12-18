@@ -1,0 +1,135 @@
+package cn.directunzip.mobile;
+
+import android.app.AlertDialog;
+import android.net.Uri;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+final class BatchDialog {
+    private enum State { PENDING, NEEDS_CODE, WRONG_CODE, COMPLETED, FAILED }
+
+    private static final class Item {
+        final Uri source;
+        final String name;
+        State state = State.PENDING;
+        String details = "";
+
+        Item(Uri source, String name) {
+            this.source = source;
+            this.name = name.replace('\n', ' ').replace('\r', ' ');
+        }
+
+        String label() {
+            switch (state) {
+                case NEEDS_CODE: return "等待解压码";
+                case WRONG_CODE: return "解压码错误";
+                case COMPLETED: return "已解压";
+                case FAILED: return "失败";
+                default: return "待解压";
+            }
+        }
+    }
+
+    private final MainActivity activity;
+    private final List<Item> items = new ArrayList<>();
+
+    BatchDialog(MainActivity activity, Iterable<Uri> sources) {
+        this.activity = activity;
+        for (Uri source : sources) items.add(new Item(source, activity.label(source)));
+    }
+
+    void show() {
+        List<Item> pending = new ArrayList<>();
+        CharSequence[] lines = new CharSequence[items.size()];
+        for (int i = 0; i < items.size(); i++) {
+            Item item = items.get(i);
+            if (item.state == State.PENDING) pending.add(item);
+            lines[i] = item.name + "\n" + item.label();
+        }
+        AlertDialog.Builder dialog = new AlertDialog.Builder(activity).setTitle("批量解压")
+                .setItems(lines, (window, index) -> openItem(items.get(index)))
+                .setNegativeButton("关闭", null)
+                .setNeutralButton("新批次", (window, button) -> activity.pickBatch());
+        if (!pending.isEmpty())
+            dialog.setPositiveButton("开始解压", (window, button) -> run(pending, null));
+        dialog.show();
+    }
+
+    private void openItem(Item item) {
+        if (item.state == State.NEEDS_CODE || item.state == State.WRONG_CODE) {
+            LinearLayout body = activity.column();
+            body.setPadding(activity.dp(20), activity.dp(8), activity.dp(20), activity.dp(4));
+            EditText input = activity.secretField();
+            input.setHint("解压码");
+            body.addView(input, MainActivity.wide());
+            AlertDialog dialog = new AlertDialog.Builder(activity).setTitle(item.name).setView(body)
+                    .setNegativeButton("返回批次", (window, button) -> show())
+                    .setPositiveButton("解压", null).create();
+            dialog.setOnCancelListener(window -> show());
+            dialog.setOnShowListener(window -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
+                String code = input.getText().toString();
+                if (code.isEmpty()) { input.setError("请输入解压码。"); return; }
+                input.setText("");
+                dialog.dismiss();
+                run(Collections.singletonList(item), code);
+            }));
+            dialog.show();
+            return;
+        }
+        if (item.state == State.PENDING) { show(); return; }
+        new AlertDialog.Builder(activity).setTitle(item.name).setMessage(item.details)
+                .setPositiveButton("返回批次", (window, button) -> show())
+                .setOnCancelListener(window -> show()).show();
+    }
+
+    private void run(List<Item> selected, String code) {
+        Uri destination = activity.outputTree;
+        if (destination == null) {
+            activity.chooseFolder(() -> run(selected, code));
+            return;
+        }
+        activity.begin("正在批量解压…", task -> {
+            for (int i = 0; i < selected.size(); i++) {
+                if (task.cancelled) break;
+                Item item = selected.get(i);
+                int index = i;
+                task.status("正在读取或解压 " + item.name);
+                try (AndroidFiles.ArchiveInput file = AndroidFiles.openArchive(activity, item.source, task)) {
+                    ArchiveEngine.Package archive = file.inspect(code, task);
+                    if (archive.unsupported) throw new IOException("包内包含暂不支持的条目。");
+                    if (archive.encrypted && code == null) {
+                        item.state = State.NEEDS_CODE;
+                    } else {
+                        String name = AndroidFiles.fileName(AndroidFiles.withoutExtension(item.name), "解压结果");
+                        String result = activity.publishExtraction(file, archive, code, destination, name,
+                                percent -> task.progress((index * 100 + percent) / selected.size()), task);
+                        item.details = "已保存到「" + result + "」。";
+                        item.state = State.COMPLETED;
+                    }
+                } catch (ArchiveEngine.WrongCode wrong) {
+                    item.state = State.WRONG_CODE;
+                } catch (Exception error) {
+                    if (task.cancelled) break;
+                    item.details = error.getMessage() == null ? "无法解压所选文件。" : error.getMessage();
+                    item.state = State.FAILED;
+                }
+            }
+            return () -> {
+                int completed = 0, waiting = 0, failed = 0;
+                for (Item item : items) {
+                    if (item.state == State.COMPLETED) completed++;
+                    if (item.state == State.NEEDS_CODE || item.state == State.WRONG_CODE) waiting++;
+                    if (item.state == State.FAILED) failed++;
+                }
+                activity.setStatus((task.cancelled ? "已停止批量解压。" : "批次已处理。")
+                        + " 已解压 " + completed + "，等待解压码 " + waiting + "，失败 " + failed + "。", failed > 0);
+                if (task.expand) activity.setStatus("已解压 " + completed + "，等待解压码 " + waiting + "，失败 " + failed + "。" + task.budget.summary(), failed > 0);
+                show();
+            };
+        });
+    }
+}

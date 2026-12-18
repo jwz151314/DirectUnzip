@@ -1,0 +1,16 @@
+DirectUnzip uses 7-Zip 26.06 by Igor Pavlov as a separate executable.
+
+Windows binaries and corresponding source:
+https://github.com/ip7z/7zip/releases/tag/26.06
+
+Android binaries use the 7zip 26.06 and libc++ 30 packages published by Termux.
+The 7-Zip upstream source archive and Termux build recipe and patches accompany this notice.
+https://github.com/termux/termux-packages/tree/master/packages/7zip
+https://github.com/termux/termux-packages/tree/master/packages/libc%2B%2B
+https://packages.termux.dev/apt/termux-main/
+
+The Android C++ runtime is LLVM libc++, distributed with its license notice.
+https://github.com/llvm/llvm-project/tree/main/libcxx
+
+Run build.ps1 to recreate the build kit on Windows.
+The script uses curl.exe, tar.exe and 7-Zip to extract the official Windows installers.

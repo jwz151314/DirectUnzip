@@ -1,0 +1,220 @@
+param(
+    [Parameter(Mandatory)][string]$ReleaseRoot,
+    [string]$PreviewDir
+)
+
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing, System.IO.Compression, System.IO.Compression.FileSystem
+[Windows.Forms.Application]::EnableVisualStyles()
+[Windows.Forms.Application]::SetCompatibleTextRenderingDefault($false)
+$windowFlags = [Reflection.BindingFlags]'Instance,NonPublic'
+
+function Get-Controls($Window) {
+    foreach ($control in $Window.Controls) {
+        $control
+        Get-Controls $control
+    }
+}
+
+function Assert-ControlsFit($Window, [string[]]$Labels) {
+    $bounds = $Window.RectangleToScreen($Window.ClientRectangle)
+    $controls = @(Get-Controls $Window | Where-Object Visible)
+    foreach ($label in $Labels) {
+        $control = $controls | Where-Object Text -CEQ $label | Select-Object -First 1
+        if (!$control -or $control.Width -lt 24 -or $control.Height -lt 16) {
+            throw "Missing or clipped control: $label"
+        }
+        $rectangle = $control.Parent.RectangleToScreen($control.Bounds)
+        if (!$bounds.Contains($rectangle)) { throw "Control outside the window: $label" }
+        $parent = $control.Parent
+        while ($parent -ne $Window) {
+            if (!$parent.RectangleToScreen($parent.ClientRectangle).Contains($rectangle)) {
+                throw "Control outside its container: $label"
+            }
+            $parent = $parent.Parent
+        }
+    }
+}
+
+function Save-Preview($Window, [string]$Name) {
+    if (!$PreviewDir) { return }
+    [IO.Directory]::CreateDirectory($PreviewDir) > $null
+    $bitmap = [Drawing.Bitmap]::new($Window.Width, $Window.Height)
+    try {
+        $Window.DrawToBitmap($bitmap, [Drawing.Rectangle]::new(0, 0, $bitmap.Width, $bitmap.Height))
+        $bitmap.Save((Join-Path $PreviewDir $Name), [Drawing.Imaging.ImageFormat]::Png)
+    } finally { $bitmap.Dispose() }
+}
+
+function Wait-ClientTask($Task) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(20)
+    while (!$Task.IsCompleted -and [DateTime]::UtcNow -lt $deadline) {
+        [Windows.Forms.Application]::DoEvents()
+        Start-Sleep -Milliseconds 20
+    }
+    if (!$Task.IsCompleted) { throw 'Timed out waiting for video packaging.' }
+    $Task.GetAwaiter().GetResult() > $null
+}
+
+function Assert-BatchPackaging($Dialog, $DialogType) {
+    $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('directunzip-ui-pack-' + [Guid]::NewGuid().ToString('N'))
+    [IO.Directory]::CreateDirectory($testRoot) > $null
+    try {
+        $cover = Join-Path $testRoot 'cover.mp4'
+        $hex = '000000146674797069736f6d0000000069736f6d0000002c6d6f6f76000000247472616b0000001c6d6469610000001468646c72000000000000000076696465000000096d64617400'
+        $bytes = for ($i = 0; $i -lt $hex.Length; $i += 2) { [Convert]::ToByte($hex.Substring($i, 2),16) }
+        [IO.File]::WriteAllBytes($cover, [byte[]]$bytes)
+        $inputs = $DialogType.GetField('inputs', $windowFlags).GetValue($Dialog)
+        foreach ($name in @('first','second')) {
+            $folder = Join-Path $testRoot $name
+            [IO.Directory]::CreateDirectory($folder) > $null
+            [IO.File]::WriteAllText((Join-Path $folder 'data.txt'), $name)
+            $inputs.Add($folder)
+        }
+        $DialogType.GetField('coverPath', $windowFlags).GetValue($Dialog).Text = $cover
+        $DialogType.GetField('separate', $windowFlags).GetValue($Dialog).Checked = $true
+        $DialogType.GetField('password', $windowFlags).GetValue($Dialog).Text = 'FixtureCode'
+        Wait-ClientTask ($DialogType.GetMethod('GenerateVideo', $windowFlags).Invoke($Dialog, @()))
+        foreach ($name in @('first','second')) {
+            if (!(Test-Path -LiteralPath (Join-Path $testRoot "$name.封装.mp4") -PathType Leaf)) {
+                throw 'Batch packaging did not generate an MP4 for both folders.'
+            }
+        }
+        Wait-ClientTask ($DialogType.GetMethod('VerifyResult', $windowFlags).Invoke($Dialog, @()))
+        if ($DialogType.GetField('status', $windowFlags).GetValue($Dialog).Text -notmatch '验证通过。共 2 个视频') {
+            throw 'The batch results did not verify.'
+        }
+    } finally {
+        $dir = Get-Item -LiteralPath $testRoot
+        if ($dir.Parent.FullName -eq [IO.Path]::GetTempPath().TrimEnd('\') -and
+            $dir.Name -match '^directunzip-ui-pack-[0-9a-f]{32}$' -and !($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            Remove-Item -LiteralPath $dir.FullName -Recurse -Force
+        }
+    }
+}
+
+$zip = [IO.Path]::GetTempFileName()
+try {
+    $package = [IO.Compression.ZipFile]::Open($zip, [IO.Compression.ZipArchiveMode]::Update)
+    try {
+        $writer = [IO.StreamWriter]::new($package.CreateEntry('使用说明.txt').Open())
+        try { $writer.Write('DirectUnzip UI test') } finally { $writer.Dispose() }
+    } finally { $package.Dispose() }
+
+    & {
+        $public = $true
+        $relative = '公用版/直读解压-公用版.exe'
+        $filename = (Resolve-Path -LiteralPath (Join-Path $ReleaseRoot $relative)).ProviderPath
+        $app = [Reflection.Assembly]::LoadFrom($filename)
+        $meterType = $app.GetType('DirectUnzip.TransferProgress', $true)
+        $formType = $app.GetType('DirectUnzip.MainForm', $true)
+        $form = $formType.GetConstructor($windowFlags, $null, [type[]]@([string]), $null).Invoke([object[]]::new(1))
+        $edition = '公用版 · 离线'
+        $mainControls = @($edition, '打开压缩包', '解压设置', '选择文件…', '选择目录…', '解压', '封装成视频…', '目录树与选择…', '自动解压内层包（视频沿用本次解压码）')
+        if ($public) { $mainControls += '高级设置' }
+        try {
+            $form.StartPosition = 'Manual'
+            $form.Location = [Drawing.Point]::new(-16000, -16000)
+            $form.Show()
+            $sample = @{ Detail = ''; Percent = 0 }
+            $listener = [Action[int,string]]{ param($percent, $detail) $sample.Detail = $detail; $sample.Percent = $percent }
+            $meter = $meterType.GetConstructors($windowFlags)[0].Invoke(@($listener))
+            $bytesMethod = $meterType.GetMethod('Bytes', [Reflection.BindingFlags]'Static,NonPublic')
+            $bytesMethod.Invoke($null, @($meter, [long]0, [long]4096))
+            Start-Sleep -Milliseconds 300
+            $bytesMethod.Invoke($null, @($meter, [long]2048, [long]4096))
+            [Windows.Forms.Application]::DoEvents()
+            if ($sample.Percent -ne 50 -or $sample.Detail -notmatch '/秒 · 约剩 .+ 秒') {
+                throw 'The transfer meter failed to report speed and remaining time.'
+            }
+            Assert-ControlsFit $form ($mainControls + '选择文件后可预览包内内容')
+            $normalSize = $form.Size
+            $form.Size = $form.MinimumSize
+            Assert-ControlsFit $form $mainControls
+            $form.Size = $normalSize
+            $palette = $app.GetType('DirectUnzip.AppTheme', $true)
+            $static = [Reflection.BindingFlags]'Static,NonPublic'
+            $mode = $palette.GetMethod('ApplyMode', $static)
+            $initial = $palette.GetField('Dark', $static).GetValue($null)
+            $original = $form.BackColor
+            $mode.Invoke($null, @($form, !$initial))
+            if ($form.BackColor -eq $original) { throw 'The theme switch did not change the window background.' }
+            $mode.Invoke($null, @($form, $initial))
+            if ($form.BackColor -ne $original) { throw 'The original theme could not be restored.' }
+            if ($public) {
+                Save-Preview $form 'windows-public.png'
+                $limits = [Activator]::CreateInstance($app.GetType('DirectUnzip.TransferSettingsDialog', $true), $true)
+                try {
+                    $limits.StartPosition = 'Manual'
+                    $limits.Location = $form.Location
+                    $limits.Show($form)
+                    Assert-ControlsFit $limits @('内层累计解压上限（GiB）','普通内层包深度（1–64）','同密码视频深度（1–64）',
+                        '解除内层容量限制，仍检查磁盘空间','大文件断点续传（8 MiB 起）','清除断点','保存','关于与开源许可')
+                    $toggle = $limits.Controls | Where-Object Text -CEQ '解除内层容量限制，仍检查磁盘空间'
+                    $size = $limits.Controls | Where-Object { $_ -is [Windows.Forms.NumericUpDown] -and $_.Maximum -gt 64 }
+                    $toggle.Checked = $true
+                    if ($size.Enabled) { throw 'Capacity input did not turn off.' }
+                    $toggle.Checked = $false
+                    if (!$size.Enabled) { throw 'Capacity input did not turn on.' }
+                } finally { $limits.Dispose() }
+            }
+
+            $load = $formType.GetMethod('LoadFile', $windowFlags).Invoke($form, @($zip))
+            $deadline = [DateTime]::UtcNow.AddSeconds(10)
+            while (!$load.IsCompleted -and [DateTime]::UtcNow -lt $deadline) {
+                [Windows.Forms.Application]::DoEvents()
+                Start-Sleep -Milliseconds 20
+            }
+            if (!$load.IsCompleted) { throw 'Could not finish loading the test archive.' }
+            $load.GetAwaiter().GetResult() > $null
+            $all = @(Get-Controls $form)
+            $list = $all | Where-Object { $_ -is [Windows.Forms.ListView] }
+            $extract = $all | Where-Object Text -CEQ '解压'
+            if (!$list.Visible -or $list.Items.Count -ne 1 -or
+                $list.Items[0].Text -cne '使用说明.txt' -or !$extract.Enabled) {
+                throw 'The file preview or extraction action did not update.'
+            }
+            $theme = $all | Where-Object { $_.Text -in @('深色模式','浅色模式') }
+            if (!$theme) { throw 'Theme switch is missing.' }
+            $members = $app.GetType('DirectUnzip.MemberPicker', $true)
+            $archive = $formType.GetField('archive', $windowFlags).GetValue($form)
+            $picker = $members.GetConstructors($windowFlags)[0].Invoke(@($archive,$null))
+            try {
+                $picker.StartPosition = 'Manual'
+                $picker.Location = $form.Location
+                $picker.Show($form)
+                Assert-ControlsFit $picker @('全选','清空','确认选择')
+                $tree = Get-Controls $picker | Where-Object { $_ -is [Windows.Forms.TreeView] }
+                if (!$tree.Nodes[0].Checked) { throw 'Tree did not initially select all files.' }
+                (Get-Controls $picker | Where-Object Text -CEQ '清空').PerformClick()
+                if ($tree.Nodes[0].Checked) { throw 'Clear did not update the tree.' }
+            } finally { $picker.Dispose() }
+
+            $dialogType = $app.GetType('DirectUnzip.VideoPackageDialog', $true)
+            $dialog = $dialogType.GetConstructor($windowFlags, $null, [type[]]@([string], [string]), $null).Invoke([object[]]::new(2))
+            try {
+                $dialog.StartPosition = 'Manual'
+                $dialog.Location = $form.Location
+                $dialog.Show($form)
+                $dialogControls = @('封装成视频', '选择文件…', '选择文件夹…', '选择视频…', '另存为…', '生成视频', '验证封装', '分别生成视频', '清空来源')
+                Assert-ControlsFit $dialog $dialogControls
+                if ($public) { Save-Preview $dialog 'windows-video.png' }
+                Assert-BatchPackaging $dialog $dialogType
+                $dialogType.GetField('separate', $windowFlags).GetValue($dialog).Checked = $false
+                $dialog.Size = $dialog.MinimumSize
+                Assert-ControlsFit $dialog $dialogControls
+            } finally { $dialog.Dispose() }
+            $batchType = $app.GetType('DirectUnzip.BatchDialog', $true)
+            $batch = $batchType.GetConstructor($windowFlags, $null, [type[]]@([string[]], [string]), $null).Invoke(
+                @([string[]]@($zip), [IO.Path]::GetTempPath()))
+            try {
+                $batch.StartPosition = 'Manual'
+                $batch.Location = $form.Location
+                $batch.Show($form)
+                $batch.Size = $batch.MinimumSize
+                Assert-ControlsFit $batch @('批量解压', '选择目录…', '开始解压', '输入解压码…', '关闭', '多层解压')
+            } finally { $batch.Dispose() }
+        } finally { $form.Dispose() }
+    }
+} finally { Remove-Item -LiteralPath $zip -Force }
+'Windows release layouts verified at normal and minimum sizes, including the archive preview and video dialog.'

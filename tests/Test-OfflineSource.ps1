@@ -1,0 +1,21 @@
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot -Parent
+$runtime = @(Get-ChildItem -LiteralPath "$root/windows","$root/android" -File -Recurse |
+    Where-Object { $_.Extension -in '.cs','.java','.xml','.ps1' })
+$pattern = 'android.permission.INTERNET|https?://(?!schemas.android.com)|System.Net\.|java.net\.|password-server|CodeLibrary|PasswordLibrary|SharedCodeStore|PUBLIC_BUILD|ServerConfig'
+$found = $runtime | Select-String -Pattern $pattern
+if ($found) { throw "Unexpected network or non-public code in $($found[0].Path)" }
+$native = $runtime | Where-Object { $_.BaseName -eq 'NativeArchiveReader' }
+if ($native.Count -ne 2 -or ($native | Select-String -SimpleMatch '"-p"')) { throw 'Check native archive password transport.' }
+foreach ($path in @('LICENSE','README.md','SECURITY.md','licenses/DOC/unRarLicense.txt','licenses/LLVM-libcxx-LICENSE.txt')) {
+    if (!(Test-Path -LiteralPath (Join-Path $root $path))) { throw "Missing release file: $path" }
+}
+# This also runs in extracted source archives without a .git directory.
+if (Test-Path -LiteralPath (Join-Path $root '.git')) {
+    $files = @(git -C $root -c core.quotepath=false ls-files --cached --others --exclude-standard)
+    if ($LASTEXITCODE) { throw 'Unable to inspect repository.' }
+    if ($files -match '(?i)(^|/)(server|\.android-signing|\.env|\.cache|dist)/|\.(p12|pem|jks|key|dpapi|conf|exe|apk|part|du2)$') {
+        throw 'Non-source material found in the release tree.'
+    }
+}
+'Offline source boundary and licensing files verified.'

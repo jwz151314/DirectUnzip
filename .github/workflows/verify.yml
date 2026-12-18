@@ -1,0 +1,23 @@
+name: Verify public clients
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare Android SDK
+        shell: pwsh
+        run: |
+          & "$env:ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager.bat" "platforms;android-35" "build-tools;35.0.0"
+          if ($LASTEXITCODE) { throw "Android SDK setup failed" }
+      - name: Build and test with a disposable signing key
+        shell: pwsh
+        run: ./build.ps1 -JdkDir $env:JAVA_HOME_17_X64 -Test

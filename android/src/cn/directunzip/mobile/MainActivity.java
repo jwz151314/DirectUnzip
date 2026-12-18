@@ -1,0 +1,995 @@
+package cn.directunzip.mobile;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.*;
+import android.content.res.ColorStateList;
+import android.graphics.*;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.text.InputType;
+import android.text.TextUtils;
+import android.view.*;
+import android.widget.*;
+
+import java.io.*;
+import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.ArrayList;
+import android.provider.DocumentsContract;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public final class MainActivity extends Activity {
+    private static final int OPEN = 1, FOLDER = 2, PACK_SOURCE = 3, PACK_VIDEO = 4, SAVE_VIDEO = 5, PACK_FOLDER = 6, BATCH = 7, PACK_OUTPUT = 8;
+    private static final int ACCENT = 0xff0c6c5e;
+    private int INK, MUTED, ERROR, CANVAS, FIELD, BORDER;
+    private boolean dark;
+    private Button members, theme, advanced;
+    private CheckBox nested;
+    private Set<String> selection;
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private SharedPreferences config;
+    private TextView selectedName, preview, outputName, status;
+    EditText code;
+    private CheckBox show;
+    private Button choose, batchButton, folder, unpack, pack, stop;
+    private ProgressBar progress;
+    Uri selected, outputTree;
+    private Uri packVideo;
+    private final LinkedHashMap<Uri, Boolean> packInputs = new LinkedHashMap<>();
+    private CheckBox separate;
+    private String selectedLabel, videoCode;
+    private ArchiveEngine.Package archive;
+    private Job active;
+    private Runnable afterFolder;
+    private TextView packInputLabel, packVideoLabel, packError;
+    private EditText packCode;
+    private AlertDialog packDialog;
+    private BatchDialog batch;
+
+    interface Work { Runnable perform(Job job) throws Exception; }
+
+    final class Job implements ArchiveEngine.Cancellation {
+        volatile boolean cancelled;
+        final boolean expand = nested.isChecked();
+        final TransferPolicy policy = new TransferPolicy(MainActivity.this, config);
+        final AndroidFiles.Tree.Expansion budget = policy.budget;
+        @Override public void resuming(long size) { status("正在校验断点 " + formatSize(size)); }
+        @Override public void exporting() { status("正在保存到输出目录…"); }
+        long lastTime, lastDone;
+        double speed;
+        @Override public void bytes(long done, long total) {
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (lastTime == 0 || done < lastDone) {
+                lastTime = now;
+                lastDone = done;
+                speed = 0;
+                return;
+            }
+            if (now - lastTime < 300 || done <= lastDone) return;
+            double current = (done - lastDone) * 1000.0 / (now - lastTime);
+            speed = speed == 0 ? current : speed * 0.7 + current * 0.3;
+            lastTime = now;
+            lastDone = done;
+            long seconds = (long)Math.ceil(Math.max(0, total - done) / speed);
+            status(formatSize((long)speed) + "/秒 · 约剩 " + seconds + " 秒");
+        }
+        @Override public void check() throws IOException {
+            if (cancelled) throw new InterruptedIOException("操作已取消。");
+        }
+        void progress(int percent) {
+            runOnUiThread(() -> {
+                if (active != this || cancelled) return;
+                progress.setIndeterminate(false);
+                progress.setProgress(percent);
+            });
+        }
+        void status(String message) {
+            runOnUiThread(() -> {
+                if (active == this && !cancelled) setStatus(message, false);
+            });
+        }
+    }
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        TransferPolicy.usage(this);
+        config = getSharedPreferences("direct-unzip", MODE_PRIVATE);
+        String saved = config.getString("output", "");
+        if (!saved.isEmpty()) outputTree = Uri.parse(saved);
+        dark = config.getBoolean("dark", (getResources().getConfiguration().uiMode &
+                android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES);
+        createScreen();
+        Uri initial = Intent.ACTION_VIEW.equals(getIntent().getAction()) ? getIntent().getData() : null;
+        if (initial != null && "content".equals(initial.getScheme())) load(initial);
+    }
+
+    private void createScreen() {
+        INK = dark ? 0xffe8f0f8 : 0xff16273a;
+        MUTED = dark ? 0xffb4c8d9 : 0xff4b6074;
+        ERROR = dark ? 0xffff9b92 : 0xff9e2c2c;
+        CANVAS = dark ? 0xff131c27 : 0xffeaf1f7;
+        FIELD = dark ? 0xff223242 : 0xfff6f9fc;
+        BORDER = dark ? 0xff42586b : 0xffd7e3ec;
+        setTheme(dark ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar);
+        getWindow().setStatusBarColor(CANVAS);
+        getWindow().setNavigationBarColor(CANVAS);
+        getWindow().getDecorView().setSystemUiVisibility(dark ? 0 :
+                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setClipToPadding(false);
+        scroll.setBackgroundColor(CANVAS);
+        scroll.setOnApplyWindowInsetsListener((view, insets) -> {
+            view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                    insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            return insets;
+        });
+        LinearLayout body = column();
+        body.setPadding(dp(16), dp(12), dp(16), dp(16));
+        scroll.addView(body);
+        setContentView(scroll);
+        body.addView(banner(), wide());
+
+        LinearLayout fileSection = section(body, null);
+        LinearLayout sourceTitle = row();
+        TextView sourceHeading = heading("打开压缩包", 17, INK);
+        if (Build.VERSION.SDK_INT >= 28) sourceHeading.setAccessibilityHeading(true);
+        sourceTitle.addView(sourceHeading, weighted());
+        batchButton = button("批量解压", false);
+        sourceTitle.addView(batchButton);
+        fileSection.addView(sourceTitle, wide());
+        LinearLayout pick = row();
+        selectedName = text("尚未选择文件", 14, MUTED);
+        selectedName.setMaxLines(2);
+        selectedName.setEllipsize(TextUtils.TruncateAt.END);
+        pick.addView(selectedName, weighted());
+        choose = button("选择文件", false);
+        pick.addView(choose);
+        fileSection.addView(pick, spaced(5));
+        preview = text("选择文件后可预览包内内容", 13, MUTED);
+        preview.setMaxLines(8);
+        preview.setEllipsize(TextUtils.TruncateAt.END);
+        preview.setPadding(dp(12), dp(9), dp(12), dp(9));
+        preview.setBackground(shape(FIELD, 10, BORDER));
+        fileSection.addView(preview, spaced(6));
+
+        members = button("目录树与选择", false);
+        members.setOnClickListener(view -> openMembers());
+        fileSection.addView(members, spaced(6));
+        LinearLayout settings = section(body, null);
+        LinearLayout options = row();
+        options.addView(heading("解压设置", 17, INK), weighted());
+        if ("cn.directunzip.publicapp".equals(getPackageName())) {
+            advanced = button("高级设置", false);
+            advanced.setOnClickListener(view -> advancedSettings());
+            options.addView(advanced);
+        }
+        nested = new CheckBox(this);
+        nested.setText("自动解压内层包");
+        nested.setOnCheckedChangeListener((button, enabled) -> {
+            if (enabled) setStatus("内层视频会沿用本次解压码，密码不同的会保留原包。", false);
+        });
+        nested.setTextColor(INK);
+        nested.setMinHeight(dp(40));
+        options.addView(nested);
+        settings.addView(options, wide());
+        LinearLayout output = row();
+        outputName = text("", 14, MUTED);
+        outputName.setMaxLines(2);
+        outputName.setEllipsize(TextUtils.TruncateAt.END);
+        output.addView(outputName, weighted());
+        folder = button("选择目录", false);
+        output.addView(folder);
+        settings.addView(output, spaced(5));
+        showOutput();
+
+        LinearLayout credentials = row();
+        code = secretField();
+        code.setHint("解压码（加密时填写）");
+        credentials.addView(code, weighted());
+        show = new CheckBox(this);
+        show.setText("显示");
+        show.setTextColor(INK);
+        show.setMinHeight(dp(44));
+        show.setOnCheckedChangeListener((button, checked) -> {
+            code.setInputType(InputType.TYPE_CLASS_TEXT |
+                    (checked ? InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD : InputType.TYPE_TEXT_VARIATION_PASSWORD));
+            code.setSelection(code.length());
+        });
+        credentials.addView(show);
+        settings.addView(credentials, spaced(6));
+
+        LinearLayout extraction = row();
+        unpack = button("解压", true);
+        LinearLayout.LayoutParams unpackSize = weighted();
+        extraction.addView(unpack, unpackSize);
+        settings.addView(extraction, spaced(10));
+
+        LinearLayout footer = section(body, null);
+        pack = button("封装成视频", false);
+        footer.addView(pack, wide());
+        progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progress.setMax(100);
+        progress.setProgressTintList(ColorStateList.valueOf(ACCENT));
+        LinearLayout.LayoutParams progressSize = spaced(7);
+        progressSize.height = dp(8);
+        footer.addView(progress, progressSize);
+        LinearLayout footerStatus = row();
+        status = text("等待选择文件", 13, MUTED);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        footerStatus.addView(status, weighted());
+        stop = button("取消", false);
+        footerStatus.addView(stop);
+        footer.addView(footerStatus, spaced(5));
+
+        choose.setOnClickListener(view -> openFile(OPEN));
+        batchButton.setOnClickListener(view -> {
+            if (batch == null) pickBatch();
+            else batch.show();
+        });
+        folder.setOnClickListener(view -> chooseFolder(null));
+        unpack.setOnClickListener(view -> extract());
+        pack.setOnClickListener(view -> packaging());
+        stop.setOnClickListener(view -> {
+            if (active == null) return;
+            active.cancelled = true;
+            stop.setEnabled(false);
+            setStatus("正在取消…", false);
+        });
+        updateControls();
+    }
+
+    int dp(int size) { return Math.round(size * getResources().getDisplayMetrics().density); }
+
+    LinearLayout column() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        return layout;
+    }
+
+    private LinearLayout row() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.HORIZONTAL);
+        layout.setGravity(Gravity.CENTER_VERTICAL);
+        return layout;
+    }
+
+    private LinearLayout.LayoutParams spaced(int top) {
+        LinearLayout.LayoutParams layout = wide();
+        layout.topMargin = dp(top);
+        return layout;
+    }
+
+    private GradientDrawable shape(int color, int radius, int stroke) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(color);
+        shape.setCornerRadius(dp(radius));
+        if (stroke != 0) shape.setStroke(dp(1), stroke);
+        return shape;
+    }
+
+    private LinearLayout section(LinearLayout body, String title) {
+        LinearLayout section = column();
+        section.setPadding(dp(14), dp(10), dp(14), dp(12));
+        section.setBackground(shape(dark ? 0xff1c2937 : 0xffffffff, 14, BORDER));
+        if (title != null) {
+            TextView label = heading(title, 17, INK);
+            if (Build.VERSION.SDK_INT >= 28) label.setAccessibilityHeading(true);
+            section.addView(label, wide());
+        }
+        body.addView(section, spaced(10));
+        return section;
+    }
+
+    private LinearLayout banner() {
+        LinearLayout banner = row();
+        GradientDrawable background = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[] { 0xff0f2034, 0xff183d4c });
+        background.setCornerRadius(dp(14));
+        banner.setBackground(background);
+        banner.setPadding(dp(14), dp(12), dp(14), dp(12));
+
+        View mark = new ArchiveMark();
+        LinearLayout.LayoutParams icon = new LinearLayout.LayoutParams(dp(50), dp(50));
+        icon.rightMargin = dp(12);
+        banner.addView(mark, icon);
+        LinearLayout labels = column();
+        TextView title = heading("直读解压", 25, 0xffffffff);
+        if (Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
+        labels.addView(title, wide());
+        labels.addView(text("ZIP、RAR、7z 和封装 MP4", 13, 0xffc0dbe3), spaced(1));
+        TextView mode = text("公用版 · 离线", 11, 0xffa0efd2);
+        mode.setPadding(dp(8), dp(2), dp(8), dp(2));
+        mode.setBackground(shape(0xff284b56, 7, 0));
+        LinearLayout.LayoutParams chip = new LinearLayout.LayoutParams(-2, -2);
+        chip.topMargin = dp(5);
+        labels.addView(mode, chip);
+        banner.addView(labels, weighted());
+        theme = button(dark ? "浅色模式" : "深色模式", false);
+        theme.setOnClickListener(view -> {
+            String secret = code.getText().toString();
+            CharSequence summary = preview.getText(), message = status.getText();
+            boolean recursive = nested.isChecked();
+            dark = !dark;
+            config.edit().putBoolean("dark", dark).apply();
+            createScreen();
+            nested.setChecked(recursive);
+            code.setText(secret);
+            if (selected != null) selectedName.setText(selectedLabel);
+            preview.setText(summary);
+            status.setText(message);
+        });
+        banner.addView(theme);
+        return banner;
+    }
+
+    private final class ArchiveMark extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path box = new Path();
+        private final Path arrow = new Path();
+
+        ArchiveMark() {
+            super(MainActivity.this);
+            setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            box.moveTo(14, 23);
+            box.lineTo(14, 38);
+            box.lineTo(38, 38);
+            box.lineTo(38, 23);
+            arrow.moveTo(26, 23);
+            arrow.lineTo(26, 33);
+            arrow.moveTo(22, 29);
+            arrow.lineTo(26, 33);
+            arrow.lineTo(30, 29);
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            canvas.save();
+            canvas.scale(getWidth() / 52f, getHeight() / 52f);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0xff264e58);
+            canvas.drawRoundRect(0, 0, 52, 52, 12, 12, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(2);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            paint.setColor(0xffa0efd2);
+            canvas.drawRoundRect(12, 12, 40, 20, 2, 2, paint);
+            canvas.drawPath(box, paint);
+            canvas.drawPath(arrow, paint);
+            canvas.restore();
+        }
+    }
+
+    private TextView heading(String contents, int size, int color) {
+        TextView label = text(contents, size, color);
+        label.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        return label;
+    }
+
+    private TextView text(String contents, int size, int color) {
+        TextView text = new TextView(this);
+        text.setText(contents);
+        text.setTextSize(size);
+        text.setTextColor(color);
+        return text;
+    }
+
+    Button button(String title, boolean primary) {
+        Button button = new Button(this);
+        button.setAllCaps(false);
+        button.setText(title);
+        button.setTextSize(14);
+        button.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        button.setMinHeight(dp(44));
+        button.setMinimumHeight(dp(44));
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
+        button.setPadding(dp(11), dp(4), dp(11), dp(4));
+        button.setStateListAnimator(null);
+        int[] disabled = new int[] { -android.R.attr.state_enabled };
+        int[] normal = new int[0];
+        StateListDrawable surface = new StateListDrawable();
+        surface.addState(disabled, shape(FIELD, 9, BORDER));
+        surface.addState(normal, shape(primary ? ACCENT : dark ? 0xff23484b : 0xffe6f6f1, 9, 0));
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x220c6c5e), surface, null));
+        button.setTextColor(new ColorStateList(new int[][] { disabled, normal },
+                new int[] { dark ? 0xffa1b4c3 : 0xff657789, primary ? 0xffffffff : dark ? 0xffa0efd2 : 0xff0a5b4f }));
+        return button;
+    }
+
+    EditText secretField() {
+        EditText field = new EditText(this);
+        field.setSingleLine(true);
+        field.setTextSize(14);
+        field.setTextColor(INK);
+        field.setHintTextColor(MUTED);
+        field.setPadding(dp(10), 0, dp(6), 0);
+        field.setMinHeight(dp(44));
+        field.setBackground(shape(FIELD, 9, BORDER));
+        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        return field;
+    }
+
+    static LinearLayout.LayoutParams weighted() { return new LinearLayout.LayoutParams(0, -2, 1); }
+    static LinearLayout.LayoutParams wide() { return new LinearLayout.LayoutParams(-1, -2); }
+
+    void setStatus(String message, boolean error) {
+        status.setText(message);
+        status.setTextColor(error ? ERROR : MUTED);
+    }
+
+    private void updateControls() {
+        boolean idle = active == null;
+        boolean available = idle && archive != null && !archive.unsupported;
+        choose.setEnabled(idle);
+        theme.setEnabled(idle);
+        nested.setEnabled(idle);
+        if (advanced != null) advanced.setEnabled(idle);
+        members.setVisibility(archive == null ? View.GONE : View.VISIBLE);
+        members.setEnabled(available);
+        batchButton.setEnabled(idle);
+        folder.setEnabled(idle);
+        pack.setEnabled(idle);
+        unpack.setEnabled(available);
+        code.setEnabled(available && archive.encrypted);
+        show.setEnabled(code.isEnabled());
+        stop.setEnabled(!idle && !active.cancelled);
+        stop.setVisibility(idle ? View.GONE : View.VISIBLE);
+    }
+
+    void begin(String message, Work work) {
+        if (active != null) return;
+        Job task = new Job();
+        active = task;
+        progress.setProgress(0);
+        progress.setIndeterminate(true);
+        setStatus(message, false);
+        updateControls();
+        worker.execute(() -> {
+            Runnable result;
+            try {
+                task.check();
+                result = work.perform(task);
+            } catch (Exception failure) {
+                String detail = failure.getMessage();
+                boolean cancelled = task.cancelled;
+                result = () -> setStatus(cancelled ? "操作已取消。" + (task.policy.cache != null ? "大文件可用相同设置重试续传。" : "")
+                        : detail == null || detail.isEmpty() ? "操作失败。" : detail, !cancelled);
+            }
+            Runnable complete = result;
+            runOnUiThread(() -> {
+                if (isDestroyed() || active != task) return;
+                active = null;
+                progress.setIndeterminate(false);
+                complete.run();
+                updateControls();
+            });
+        });
+    }
+
+    private void openFile(int action) {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*");
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        if (action == BATCH || action == PACK_SOURCE) intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        startActivityForResult(intent, action);
+    }
+
+    void pickBatch() { openFile(BATCH); }
+
+    void chooseFolder(Runnable action) {
+        afterFolder = action;
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION |
+                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(intent, FOLDER);
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (result != RESULT_OK || data == null || (request != BATCH && request != PACK_SOURCE && data.getData() == null)) {
+            if (request == FOLDER) afterFolder = null;
+            if (request == SAVE_VIDEO || request == PACK_OUTPUT) videoCode = null;
+            return;
+        }
+        Uri uri = data.getData();
+        if (request == BATCH || request == PACK_SOURCE) {
+            Set<Uri> sources = new LinkedHashSet<>();
+            ClipData clips = data.getClipData();
+            if (clips != null) {
+                for (int i = 0; i < clips.getItemCount(); i++) {
+                    Uri source = clips.getItemAt(i).getUri();
+                    if (source != null) sources.add(source);
+                }
+            }
+            if (uri != null) sources.add(uri);
+            if (request == PACK_SOURCE) {
+                for (Uri source : sources) packInputs.put(source, false);
+                if (packInputLabel != null) packInputLabel.setText(packSourceName());
+            } else if (!sources.isEmpty()) {
+                batch = new BatchDialog(this, sources);
+                batch.show();
+            }
+            return;
+        }
+        if (request != SAVE_VIDEO) {
+            try { getContentResolver().takePersistableUriPermission(uri,
+                    data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION)); }
+            catch (SecurityException ignored) { }
+        }
+        switch (request) {
+            case OPEN: load(uri); break;
+            case FOLDER:
+                outputTree = uri;
+                config.edit().putString("output", uri.toString()).apply();
+                showOutput();
+                Runnable action = afterFolder;
+                afterFolder = null;
+                if (action != null) action.run();
+                break;
+            case PACK_FOLDER:
+                packInputs.put(uri, true);
+                if (packInputLabel != null) packInputLabel.setText(packSourceName());
+                break;
+            case PACK_VIDEO:
+                packVideo = uri;
+                if (packVideoLabel != null) packVideoLabel.setText(label(uri));
+                break;
+            case SAVE_VIDEO: createVideos(uri, false); break;
+            case PACK_OUTPUT: createVideos(uri, true); break;
+            default: break;
+        }
+    }
+
+    String label(Uri uri) { return AndroidFiles.name(getContentResolver(), uri, "已选择文件"); }
+
+    private String sourceName(Uri uri) {
+        return Boolean.TRUE.equals(packInputs.get(uri)) ?
+                AndroidFiles.name(getContentResolver(), AndroidFiles.root(uri), "文件夹") : label(uri);
+    }
+
+    private String packSourceName() {
+        if (packInputs.isEmpty()) return "尚未选择文件或文件夹";
+        StringBuilder names = new StringBuilder();
+        for (Uri uri : packInputs.keySet()) {
+            if (names.length() > 0) names.append("、");
+            names.append(sourceName(uri));
+        }
+        return packInputs.size() + " 项 · " + names;
+    }
+
+    private String videoName(Uri source) {
+        String name = sourceName(source);
+        return AndroidFiles.fileName(packInputs.get(source) ? name : AndroidFiles.withoutExtension(name), "封装视频") + ".封装.mp4";
+    }
+
+    private void showOutput() {
+        outputName.setText(outputTree == null ? "输出目录 · 尚未选择"
+                : "输出目录 · " + AndroidFiles.name(getContentResolver(), AndroidFiles.root(outputTree), "已授权目录"));
+    }
+
+    private void load(Uri uri) {
+        if (active != null) return;
+        selected = uri;
+        selection = null;
+        selectedLabel = label(uri);
+        selectedName.setText(selectedLabel);
+        archive = null;
+        code.setText("");
+        show.setChecked(false);
+        preview.setText("识别后可预览包内内容");
+        begin("正在识别压缩包…", task -> {
+            ArchiveEngine.Package found;
+            try (AndroidFiles.ArchiveInput file = AndroidFiles.openArchive(this, uri, task)) {
+                found = file.inspect(null, task);
+            }
+            return () -> {
+                archive = found;
+                StringBuilder summary = new StringBuilder(found.format());
+                if (found.hiddenDirectory) summary.append(" · 文件列表已加密");
+                else summary.append(" · ").append(found.items.size()).append(" 项 · ").append(formatSize(found.total));
+                int count = Math.min(6, found.items.size());
+                for (int i = 0; i < count; i++) {
+                    ArchiveEngine.Entry entry = found.items.get(i);
+                    summary.append('\n').append(entry.name.replace('\n', ' ').replace('\r', ' '));
+                    if (entry.keyBytes != 0) summary.append(" · AES-").append(entry.keyBytes * 8);
+                }
+                preview.setText(summary);
+                setStatus(found.unsupported ? "包内包含暂不支持的条目。"
+                        : found.encrypted ? "输入解压码，然后点「解压」。" : "选择输出目录后即可解压。",
+                        found.unsupported);
+            };
+        });
+    }
+
+    private void openMembers() {
+        if (!canExtract()) return;
+        if (!archive.hiddenDirectory) {
+            new MemberPicker(this, archive, selection).show();
+            return;
+        }
+        String entered = code.getText().toString();
+        if (entered.isEmpty()) { setStatus("请输入解压码以查看加密目录。", true); return; }
+        begin("正在读取加密目录…", task -> {
+            try (AndroidFiles.ArchiveInput file = AndroidFiles.openArchive(this, selected, task)) {
+                ArchiveEngine.Package unlocked = file.inspect(entered, task);
+                if (unlocked.hiddenDirectory) throw new IOException("无法读取加密目录。");
+                return () -> {
+                    archive = unlocked;
+                    preview.setText(unlocked.format() + " · " + unlocked.items.size() + " 项");
+                    new MemberPicker(this, archive, selection).show();
+                    setStatus("目录已解锁。", false);
+                };
+            }
+        });
+    }
+
+    void selectMembers(Set<String> chosen) {
+        selection = chosen.size() == archive.items.size() ? null : chosen;
+        preview.setText(archive.format() + " · 已选 " + chosen.size() + " / " + archive.items.size() + " 项");
+        setStatus("点击「解压」提取勾选的内容。", false);
+    }
+
+    boolean canExtract() {
+        return active == null && archive != null && !archive.unsupported;
+    }
+
+    String extractionName() {
+        return AndroidFiles.fileName(AndroidFiles.withoutExtension(selectedLabel), "解压结果");
+    }
+
+    private EditText limitField(LinearLayout form, String title, String key, int fallback) {
+        LinearLayout line = row();
+        line.addView(text(title, 14, INK), weighted());
+        EditText input = new EditText(this);
+        input.setInputType(InputType.TYPE_CLASS_NUMBER);
+        input.setTextColor(INK);
+        input.setSingleLine(true);
+        input.setText(Integer.toString(config.getInt(key, fallback)));
+        input.setSelectAllOnFocus(true);
+        input.setContentDescription(title);
+        line.addView(input, new LinearLayout.LayoutParams(dp(94), -2));
+        form.addView(line, wide());
+        return input;
+    }
+
+    private int readLimit(EditText input, int maximum) {
+        try {
+            int value = Integer.parseInt(input.getText().toString());
+            if (value >= 1 && value <= maximum) return value;
+        } catch (NumberFormatException ignored) { }
+        input.requestFocus();
+        input.setError("请输入 1 到 " + maximum + " 的整数");
+        return 0;
+    }
+
+    private void advancedSettings() {
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout form = column();
+        form.setBackgroundColor(CANVAS);
+        form.setPadding(dp(18), dp(12), dp(18), dp(16));
+        scroll.addView(form);
+        EditText size = limitField(form, "内层累计上限（GiB）", "capacity", 4);
+        CheckBox unlimited = new CheckBox(this);
+        unlimited.setText("解除容量限制，仍检查磁盘空间");
+        unlimited.setTextColor(INK);
+        unlimited.setChecked(config.getBoolean("unlimited", false));
+        size.setEnabled(!unlimited.isChecked());
+        unlimited.setOnCheckedChangeListener((button, checked) -> size.setEnabled(!checked));
+        form.addView(unlimited);
+        EditText depth = limitField(form, "普通内层包深度", "depth", 3);
+        EditText video = limitField(form, "同密码视频深度", "videoDepth", 64);
+        form.addView(text("深度 1–64 层。内层最多 64 个包、2 万项，预留 64 MiB。", 13, MUTED));
+        CheckBox resume = new CheckBox(this);
+        resume.setText("大文件断点续传（8 MiB 起）");
+        resume.setTextColor(INK);
+        resume.setChecked(config.getBoolean("resume", true));
+        form.addView(resume, spaced(10));
+        form.addView(text("中断后用相同来源、目录和密码重试，校验后续写。断点使用设备密钥加密，7 天后自动清理。", 13, MUTED));
+        TextView usage = text("断点占用 " + formatSize(TransferPolicy.usage(this)), 13, MUTED);
+        form.addView(usage, spaced(4));
+        Button clear = button("清除断点", false);
+        clear.setOnClickListener(v -> new AlertDialog.Builder(this).setMessage("清除未完成的断点？之后需要从头开始。")
+                .setNegativeButton("取消", null).setPositiveButton("清除", (dlg, which) ->
+                    { clear.setText(TransferPolicy.clear(this) ? "已清除" : "部分未清除");
+                        usage.setText("断点占用 " + formatSize(TransferPolicy.usage(this))); }).show());
+        form.addView(clear, spaced(8));
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("高级设置").setView(scroll)
+                .setNeutralButton("关于", (dialogView, whichButton) -> new AlertDialog.Builder(this)
+                        .setTitle("直读解压 1.15.0 · 离线公用版")
+                        .setMessage("原创代码采用 GPL-3.0-only。文件和解压码在本机处理。\n\n"
+                            + "7-Zip 26.06 © Igor Pavlov，含 LGPL、BSD 和 unRAR 相关条款。"
+                            + "Android 组件来自 Termux，使用 LLVM libc++。\n"
+                            + "组件源码与许可见 APK 内的 assets/ArchiveEngineSources.zip 和项目 licenses 目录。")
+                        .setPositiveButton("关闭", null).show())
+                .setNegativeButton("取消", null).setPositiveButton("保存", null).create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            int cap = unlimited.isChecked() ? config.getInt("capacity", 4) : readLimit(size, 1048576);
+            if (cap == 0) return;
+            int levels = readLimit(depth, 64);
+            if (levels == 0) return;
+            int videos = readLimit(video, 64);
+            if (videos == 0) return;
+            config.edit().putInt("capacity", cap).putInt("depth", levels).putInt("videoDepth", videos)
+                    .putBoolean("unlimited", unlimited.isChecked()).putBoolean("resume", resume.isChecked()).apply();
+            dialog.dismiss();
+            setStatus("高级设置已保存。", false);
+        }));
+        dialog.show();
+    }
+
+    private void extract() {
+        if (!canExtract()) return;
+        String entered = code.getText().toString();
+        boolean needsCode = archive.encrypted && (selection == null ||
+                archive.items.stream().anyMatch(item -> selection.contains(item.name) && item.encrypted()));
+        if (needsCode && entered.isEmpty()) {
+            setStatus("请输入解压码。", true);
+            code.requestFocus();
+            return;
+        }
+        if (outputTree == null) { chooseFolder(this::extract); return; }
+        Uri source = selected, destination = outputTree;
+        String name = extractionName();
+        begin("正在解压…", task -> {
+            try (AndroidFiles.ArchiveInput file = AndroidFiles.openArchive(this, source, task)) {
+                return saveExtraction(file, file.inspect(entered, task), entered, destination, name, task);
+            }
+        });
+    }
+
+    Runnable saveExtraction(AndroidFiles.ArchiveInput file, ArchiveEngine.Package archive, String password,
+            Uri destination, String name, Job task) throws IOException, java.security.GeneralSecurityException {
+        if (archive.hiddenDirectory) archive = file.inspect(password, task);
+        ArchiveEngine.select(archive, selection);
+        String published = publishExtraction(file, archive, password, destination, name, task::progress, task);
+        return () -> {
+            progress.setProgress(100);
+            code.setText("");
+            show.setChecked(false);
+            setStatus("解压完成。已保存到「" + published + "」。" + task.budget.warning() + (task.expand ? task.budget.summary() : ""), false);
+        };
+    }
+
+    String publishExtraction(AndroidFiles.ArchiveInput file, ArchiveEngine.Package archive, String password,
+            Uri destination, String name, ArchiveEngine.Progress progress, Job task)
+            throws IOException, java.security.GeneralSecurityException {
+        task.budget.inspect(archive);
+        try (AndroidFiles.Tree tree = new AndroidFiles.Tree(getContentResolver(), destination)) {
+            name = tree.prepare(archive, name);
+            ArchiveEngine.OutputTree target = task.policy.extraction(tree, archive, name, destination, task);
+            file.extract(archive, password, target, progress, task);
+            if (task.expand) {
+                task.status("正在检查内层压缩包…");
+                tree.expand(this, task.budget, 0, password, task);
+            }
+            task.check();
+            return tree.publish(name);
+        }
+    }
+
+    private void packaging() {
+        if (selected != null) {
+            boolean videoSelected = archive != null ? archive.mp4 : selectedLabel.toLowerCase(Locale.ROOT).endsWith(".mp4");
+            if (packInputs.isEmpty() && !videoSelected) packInputs.put(selected, false);
+            if (packVideo == null && videoSelected) packVideo = selected;
+        }
+        LinearLayout fields = column();
+        fields.setPadding(dp(20), dp(8), dp(20), 0);
+        Button input = button("选择文件", false);
+        Button inputFolder = button("选择文件夹", false);
+        Button cover = button("选择封面 MP4", false);
+        packInputLabel = text(packSourceName(), 14, MUTED);
+        packVideoLabel = text(packVideo == null ? "尚未选择封面" : label(packVideo), 14, MUTED);
+        packCode = secretField();
+        packCode.setHint("设置新视频的解压码");
+        packError = text("", 14, ERROR);
+        LinearLayout sourceChoices = row();
+        sourceChoices.addView(input, weighted());
+        LinearLayout.LayoutParams folderSize = weighted();
+        folderSize.leftMargin = dp(8);
+        sourceChoices.addView(inputFolder, folderSize);
+        fields.addView(text("可多选文件或逐次添加文件夹", 13, MUTED), wide());
+        fields.addView(sourceChoices, spaced(4));
+        fields.addView(packInputLabel, spaced(5));
+        LinearLayout modes = row();
+        separate = new CheckBox(this);
+        separate.setText("分别生成视频");
+        separate.setTextColor(INK);
+        modes.addView(separate, weighted());
+        Button clear = button("清空来源", false);
+        clear.setOnClickListener(view -> { packInputs.clear(); packInputLabel.setText(packSourceName()); });
+        modes.addView(clear);
+        fields.addView(modes, spaced(5));
+        fields.addView(cover, spaced(10));
+        fields.addView(packVideoLabel, spaced(5));
+        fields.addView(packCode, spaced(10));
+        fields.addView(packError, spaced(5));
+        input.setOnClickListener(view -> openFile(PACK_SOURCE));
+        inputFolder.setOnClickListener(view -> {
+            Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            startActivityForResult(picker, PACK_FOLDER);
+        });
+        cover.setOnClickListener(view -> openFile(PACK_VIDEO));
+        ScrollView form = new ScrollView(this);
+        form.addView(fields);
+        packDialog = new AlertDialog.Builder(this).setTitle("封装成视频").setView(form)
+                .setNegativeButton("取消", null).setPositiveButton("选择保存位置", null).create();
+        packDialog.setOnShowListener(ignored -> packDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            try {
+                if (packInputs.isEmpty() || packVideo == null) throw new IOException("请选择文件或文件夹，以及封面 MP4。");
+                String entered = packCode.getText().toString();
+                ArchiveEngine.checkCode(entered);
+                videoCode = entered;
+            } catch (IOException error) { packError.setText(error.getMessage()); return; }
+            if (separate.isChecked()) {
+                Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                startActivityForResult(picker, PACK_OUTPUT);
+                return;
+            }
+            String name = packInputs.size() == 1 ? videoName(packInputs.keySet().iterator().next()) : "文件合集.封装.mp4";
+            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("video/mp4");
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.putExtra(Intent.EXTRA_TITLE, name);
+            intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivityForResult(intent, SAVE_VIDEO);
+        }));
+        packDialog.show();
+    }
+
+    private List<VideoEngine.SourceEntry> sources(Uri source, Uri output, Job task) throws IOException {
+        if (packInputs.get(source)) return AndroidFiles.folderSources(this, source, output, task);
+        String name = AndroidFiles.fileName(sourceName(source), "原文件");
+        long size;
+        try (AndroidFiles.Input file = AndroidFiles.open(this, source, task)) { size = file.channel.size(); }
+        return java.util.Collections.singletonList(new VideoEngine.SourceEntry(name, size, () -> {
+            InputStream data = getContentResolver().openInputStream(source);
+            if (data == null) throw new IOException("无法读取 " + name);
+            return data;
+        }));
+    }
+
+    private void createVideos(Uri output, boolean batchMode) {
+        String secret = videoCode;
+        videoCode = null;
+        if (packDialog != null) { packCode.setText(""); packDialog.dismiss(); }
+        if (packInputs.isEmpty() || packVideo == null || secret == null) {
+            setStatus("封装会话已结束，请重新选择文件。", true);
+            return;
+        }
+        if (!batchMode && (packInputs.containsKey(output) || output.equals(packVideo))) {
+            setStatus("请使用新文件保存封装结果。", true);
+            return;
+        }
+        List<Uri> inputs = new ArrayList<>(packInputs.keySet());
+        begin("正在整理封装来源…", task -> {
+            List<Uri> completed = new ArrayList<>();
+            List<String> failed = new ArrayList<>();
+            List<List<VideoEngine.SourceEntry>> groups = new ArrayList<>();
+            if (!batchMode) groups.add(new ArrayList<>());
+            boolean ownsOutput = !batchMode;
+            try {
+                for (Uri source : inputs) {
+                    task.check();
+                    try {
+                        List<VideoEngine.SourceEntry> entries = sources(source, output, task);
+                        if (batchMode) groups.add(entries);
+                        else groups.get(0).addAll(entries);
+                    } catch (IOException | SecurityException error) {
+                        task.check();
+                        if (!batchMode) throw error;
+                        failed.add(sourceName(source) + " · " + error.getMessage());
+                        groups.add(null);
+                    }
+                }
+                try (AndroidFiles.Input video = AndroidFiles.open(this, packVideo, task)) {
+                    for (int i = 0; i < groups.size(); i++) {
+                        task.check();
+                        List<VideoEngine.SourceEntry> group = groups.get(i);
+                        if (group == null) continue;
+                        int index = i;
+                        Uri target = null;
+                        boolean success = false;
+                        try {
+                            task.status("封装 " + (i + 1) + " / " + groups.size());
+                            target = batchMode ? DocumentsContract.createDocument(getContentResolver(),
+                                    AndroidFiles.root(output), "video/mp4", videoName(inputs.get(i))) : output;
+                            if (target == null) throw new IOException("无法创建输出视频。");
+                            if (packInputs.containsKey(target) || target.equals(packVideo)) {
+                                target = null;
+                                throw new IOException("输出文件和来源相同。");
+                            }
+                            OutputStream raw = getContentResolver().openOutputStream(target, "wt");
+                            if (raw == null) throw new IOException("无法写入所选文件。");
+                            String identity = packVideo + "\n" + (batchMode ? inputs.get(i) : inputs);
+                            try (OutputStream destination = task.policy.video(raw, target, identity, task)) {
+                                VideoEngine.create(group, video.channel, secret, destination,
+                                        percent -> task.progress((index * 100 + percent) / groups.size()), task);
+                            }
+                            completed.add(target);
+                            success = true;
+                            ownsOutput = false;
+                        } catch (IOException | SecurityException | java.security.GeneralSecurityException error) {
+                            task.check();
+                            failed.add(sourceName(inputs.get(i)) + " · " + error.getMessage());
+                        } finally {
+                            if (batchMode && !success && target != null) AndroidFiles.tryDelete(getContentResolver(), target);
+                        }
+                    }
+                }
+            } finally {
+                if (ownsOutput) AndroidFiles.tryDelete(getContentResolver(), output);
+            }
+            return () -> {
+                progress.setProgress(100);
+                String summary = "已生成 " + completed.size() + " 个视频，失败 " + failed.size() + " 个。";
+                setStatus(summary, !failed.isEmpty());
+                String details = summary + (completed.size() == 1 ? "\n" + label(completed.get(0)) : "");
+                for (String reason : failed) details += "\n" + reason;
+                AlertDialog.Builder result = new AlertDialog.Builder(this).setTitle("封装结果").setMessage(details)
+                        .setNegativeButton("完成", null);
+                if (!completed.isEmpty()) result.setPositiveButton("验证封装",
+                        (dialog, button) -> verifyVideos(completed, secret));
+                result.show();
+            };
+        });
+    }
+
+    private void verifyVideos(List<Uri> videos, String secret) {
+        begin("正在校验封装内的文件…", task -> {
+            long count = 0, size = 0;
+            for (int i = 0; i < videos.size(); i++) {
+                int index = i;
+                Uri uri = videos.get(i);
+                try (AndroidFiles.Input video = AndroidFiles.open(this, uri, task)) {
+                    ArchiveEngine.Package verified = ArchiveEngine.verifyVideo(video.channel, secret,
+                            percent -> task.progress((index * 100 + percent) / videos.size()), task);
+                    count += verified.items.size();
+                    size += verified.total;
+                } catch (Exception error) {
+                    task.check();
+                    String message = label(uri) + " · " + error.getMessage();
+                    return () -> showVerification("验证失败", message, true);
+                }
+            }
+            String detail = videos.size() + " 个视频，包内共 " + count + " 项，解压后 " + formatSize(size) + "。";
+            return () -> {
+                progress.setProgress(100);
+                showVerification("验证通过", detail, false);
+            };
+        });
+    }
+
+    private void showVerification(String title, String message, boolean error) {
+        setStatus(title + "。 " + message, error);
+        new AlertDialog.Builder(this).setTitle(title).setMessage(message).setPositiveButton("完成", null).show();
+    }
+
+    private static String formatSize(long bytes) {
+        if (bytes < 1024) return bytes + " B";
+        double size = bytes;
+        for (String unit : new String[] { "KiB", "MiB", "GiB", "TiB" }) {
+            size /= 1024;
+            if (size < 1024 || "TiB".equals(unit)) return String.format(Locale.ROOT, "%.2f %s", size, unit);
+        }
+        return bytes + " B";
+    }
+
+    @Override protected void onDestroy() {
+        if (active != null) active.cancelled = true;
+        worker.shutdown();
+        super.onDestroy();
+    }
+}
