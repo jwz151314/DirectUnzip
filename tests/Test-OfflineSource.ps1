@@ -10,6 +10,10 @@ if ($native.Count -ne 2 -or ($native | Select-String -SimpleMatch '"-p"')) { thr
 foreach ($path in @('LICENSE','README.md','SECURITY.md','licenses/DOC/unRarLicense.txt','licenses/LLVM-libcxx-LICENSE.txt')) {
     if (!(Test-Path -LiteralPath (Join-Path $root $path))) { throw "Missing release file: $path" }
 }
+$intro = (Get-Content -LiteralPath (Join-Path $root 'README.md') -Encoding utf8 -TotalCount 3)[2]
+if (!$intro -or !$intro.Contains('galgame解压') -or !$intro.Contains('Android 应用不申请网络权限')) {
+    throw 'README introduction must describe galgame extraction and the Android offline permission policy.'
+}
 # This also runs in extracted source archives without a .git directory.
 if (Test-Path -LiteralPath (Join-Path $root '.git')) {
     $files = @(git -C $root -c core.quotepath=false ls-files --cached --others --exclude-standard)
