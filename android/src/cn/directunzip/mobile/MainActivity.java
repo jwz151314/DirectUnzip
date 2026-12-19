@@ -298,12 +298,14 @@ public final class MainActivity extends Activity {
         banner.setBackground(background);
         banner.setPadding(dp(14), dp(12), dp(14), dp(12));
 
-        View mark = new ArchiveMark();
+        ImageView mark = new ImageView(this);
+        mark.setImageResource(getApplicationInfo().icon);
+        mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         LinearLayout.LayoutParams icon = new LinearLayout.LayoutParams(dp(50), dp(50));
         icon.rightMargin = dp(12);
         banner.addView(mark, icon);
         LinearLayout labels = column();
-        TextView title = heading("直读解压", 25, 0xffffffff);
+        TextView title = heading("解读", 25, 0xffffffff);
         if (Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
         labels.addView(title, wide());
         labels.addView(text("ZIP、RAR、7z 和封装 MP4", 13, 0xffc0dbe3), spaced(1));
@@ -324,44 +326,6 @@ public final class MainActivity extends Activity {
         });
         banner.addView(theme);
         return banner;
-    }
-
-    private final class ArchiveMark extends View {
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path box = new Path();
-        private final Path arrow = new Path();
-
-        ArchiveMark() {
-            super(MainActivity.this);
-            setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            box.moveTo(14, 23);
-            box.lineTo(14, 38);
-            box.lineTo(38, 38);
-            box.lineTo(38, 23);
-            arrow.moveTo(26, 23);
-            arrow.lineTo(26, 33);
-            arrow.moveTo(22, 29);
-            arrow.lineTo(26, 33);
-            arrow.lineTo(30, 29);
-        }
-
-        @Override protected void onDraw(Canvas canvas) {
-            super.onDraw(canvas);
-            canvas.save();
-            canvas.scale(getWidth() / 52f, getHeight() / 52f);
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0xff264e58);
-            canvas.drawRoundRect(0, 0, 52, 52, 12, 12, paint);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(2);
-            paint.setStrokeCap(Paint.Cap.ROUND);
-            paint.setStrokeJoin(Paint.Join.ROUND);
-            paint.setColor(0xffa0efd2);
-            canvas.drawRoundRect(12, 12, 40, 20, 2, 2, paint);
-            canvas.drawPath(box, paint);
-            canvas.drawPath(arrow, paint);
-            canvas.restore();
-        }
     }
 
     private TextView heading(String contents, int size, int color) {
@@ -700,7 +664,7 @@ public final class MainActivity extends Activity {
         form.addView(clear, spaced(8));
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("高级设置").setView(scroll)
                 .setNeutralButton("关于", (dialogView, whichButton) -> new AlertDialog.Builder(this)
-                        .setTitle("直读解压 1.15.1")
+                        .setTitle("解读 1.15.2")
                         .setMessage("原创代码采用 GPL-3.0-only。文件和解压码在本机处理。\n\n"
                             + "7-Zip 26.06 © Igor Pavlov，含 LGPL、BSD 和 unRAR 相关条款。"
                             + "Android 组件来自 Termux，使用 LLVM libc++。\n"

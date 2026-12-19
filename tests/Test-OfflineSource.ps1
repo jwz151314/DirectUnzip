@@ -9,7 +9,7 @@ if ($runtime | Where-Object Extension -in '.cs','.java','.xml' | Select-String -
     throw 'Client UI should not show the edition label.'
 }
 [xml]$manifest = Get-Content -LiteralPath "$root/android/AndroidManifest.xml" -Raw -Encoding utf8
-if ($manifest.manifest.application.label -cne '直读解压') { throw 'Unexpected Android launcher name.' }
+if ($manifest.manifest.application.label -cne '解读') { throw 'Unexpected Android launcher name.' }
 $native = $runtime | Where-Object { $_.BaseName -eq 'NativeArchiveReader' }
 if ($native.Count -ne 2 -or ($native | Select-String -SimpleMatch '"-p"')) { throw 'Check native archive password transport.' }
 foreach ($path in @('LICENSE','README.md','SECURITY.md','licenses/DOC/unRarLicense.txt','licenses/LLVM-libcxx-LICENSE.txt')) {

@@ -1,8 +1,8 @@
-# 直读解压 · DirectUnzip
+# 解读 · DirectUnzip
 
 Windows 和 Android 上的离线解压工具。galgame解压，可以预览、选择和解压 ZIP、ZIP64、单卷 RAR、7z，也可以把文件或文件夹加密后封装到 MP4。所有处理都在本机完成，Android 应用不申请网络权限。
 
-**1.15.1** · [构建与测试](docs/BUILD.md) · [使用指南](docs/GUIDE.md) · [安全说明](SECURITY.md) · [更新记录](CHANGELOG.md)
+**1.15.2** · [构建与测试](docs/BUILD.md) · [使用指南](docs/GUIDE.md) · [安全说明](SECURITY.md) · [更新记录](CHANGELOG.md)
 
 ![Windows 主界面](screenshots/windows-public.png)
 

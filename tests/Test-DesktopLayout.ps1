@@ -103,19 +103,19 @@ try {
 
     & {
         $public = $true
-        $relative = '公用版/直读解压-公用版.exe'
+        $relative = '公用版/解读.exe'
         $filename = (Resolve-Path -LiteralPath (Join-Path $ReleaseRoot $relative)).ProviderPath
         $app = [Reflection.Assembly]::LoadFrom($filename)
         $meterType = $app.GetType('DirectUnzip.TransferProgress', $true)
         $formType = $app.GetType('DirectUnzip.MainForm', $true)
         $form = $formType.GetConstructor($windowFlags, $null, [type[]]@([string]), $null).Invoke([object[]]::new(1))
-        $mainControls = @('直读解压', '打开压缩包', '解压设置', '选择文件…', '选择目录…', '解压', '封装成视频…', '目录树与选择…', '自动解压内层包（视频沿用本次解压码）')
+        $mainControls = @('解读', '打开压缩包', '解压设置', '选择文件…', '选择目录…', '解压', '封装成视频…', '目录树与选择…', '自动解压内层包（视频沿用本次解压码）')
         if ($public) { $mainControls += '高级设置' }
         try {
             $form.StartPosition = 'Manual'
             $form.Location = [Drawing.Point]::new(-16000, -16000)
             $form.Show()
-            if ($form.Text -cne '直读解压' -or (Get-Controls $form | Where-Object { $_.Text -match '公用版|离线' })) {
+            if ($form.Text -cne '解读' -or (Get-Controls $form | Where-Object { $_.Text -match '公用版|离线' })) {
                 throw 'The Windows header should contain only the app name and format description.'
             }
             $sample = @{ Detail = ''; Percent = 0 }

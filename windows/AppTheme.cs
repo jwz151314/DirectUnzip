@@ -239,6 +239,8 @@ namespace DirectUnzip
 
         private sealed class ArchiveMark : Control
         {
+            private static readonly Bitmap Artwork = new Bitmap(typeof(AppTheme), "jiedu.png");
+
             internal ArchiveMark()
             {
                 SetStyle(ControlStyles.SupportsTransparentBackColor | ControlStyles.OptimizedDoubleBuffer, true);
@@ -251,21 +253,9 @@ namespace DirectUnzip
                 base.OnPaint(e);
                 float size = Math.Min(Width - 1, Height - 1);
                 if (size <= 0) return;
-                var graphics = e.Graphics;
-                graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                graphics.TranslateTransform((Width - size) / 2, (Height - size) / 2);
-                graphics.ScaleTransform(size / 52, size / 52);
-                using (var shape = RoundRectangle(new RectangleF(0.5f, 0.5f, 51, 51), 12))
-                using (var fill = new SolidBrush(Color.FromArgb(38, 78, 88)))
-                using (var line = new Pen(Mint, 2f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
-                {
-                    graphics.FillPath(fill, shape);
-                    using (var stack = RoundRectangle(new RectangleF(12, 12, 28, 8), 2))
-                        graphics.DrawPath(line, stack);
-                    graphics.DrawLines(line, new[] { new PointF(14, 23), new PointF(14, 38), new PointF(38, 38), new PointF(38, 23) });
-                    graphics.DrawLine(line, 26, 23, 26, 33);
-                    graphics.DrawLines(line, new[] { new PointF(22, 29), new PointF(26, 33), new PointF(30, 29) });
-                }
+                e.Graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                e.Graphics.PixelOffsetMode = PixelOffsetMode.Half;
+                e.Graphics.DrawImage(Artwork, (Width - size) / 2, (Height - size) / 2, size, size);
             }
         }
     }

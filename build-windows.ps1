@@ -8,6 +8,7 @@ $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $sources = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'windows') -Filter '*.cs')
 $kit = (Resolve-Path -LiteralPath $ArchiveEngineKit).ProviderPath
 $resources = @(
+    "/resource:$(Join-Path $PSScriptRoot 'android/res/drawable-nodpi/jiedu.png'),DirectUnzip.jiedu.png"
     "/resource:$(Join-Path $kit 'windows/7z.exe'),DirectUnzip.Engine.x64.7z.exe"
     "/resource:$(Join-Path $kit 'windows/7z.dll'),DirectUnzip.Engine.x64.7z.dll"
     "/resource:$(Join-Path $kit 'windows-x86/7z.exe'),DirectUnzip.Engine.x86.7z.exe"

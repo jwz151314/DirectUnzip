@@ -232,7 +232,7 @@ final class AndroidFiles {
             this.resolver = resolver;
             this.tree = tree;
             root = parent;
-            staged = create(root, DocumentsContract.Document.MIME_TYPE_DIR, ".直读解压-" + UUID.randomUUID());
+            staged = create(root, DocumentsContract.Document.MIME_TYPE_DIR, ".解读-" + UUID.randomUUID());
             directories.put("", staged);
         }
 

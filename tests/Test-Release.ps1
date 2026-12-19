@@ -7,8 +7,8 @@ $ErrorActionPreference = 'Stop'
 $project = Split-Path $PSScriptRoot -Parent
 $dist = Join-Path $project 'dist'
 $engine = Join-Path $project '.cache/engine'
-$exe = Join-Path $dist '公用版/直读解压-公用版.exe'
-$apk = Join-Path $dist '公用版/直读解压-公用版.apk'
+$exe = Join-Path $dist '公用版/解读.exe'
+$apk = Join-Path $dist '公用版/解读.apk'
 & "$PSScriptRoot/Test-OfflineSource.ps1"
 & "$PSScriptRoot/Test-PublicClients.ps1" -WindowsExe $exe -AndroidApk $apk -BuildToolsDir $BuildToolsDir
 & "$PSScriptRoot/Test-VideoFilePackaging.ps1" -WindowsExe $exe -JdkDir $JdkDir

@@ -26,8 +26,8 @@ if (!$WindowsOnly) {
 $engine = Join-Path $root '.cache/engine'
 $folder = Join-Path $root 'dist/公用版'
 [IO.Directory]::CreateDirectory($folder) > $null
-$exe = Join-Path $folder '直读解压-公用版.exe'
-$apk = Join-Path $folder '直读解压-公用版.apk'
+$exe = Join-Path $folder '解读.exe'
+$apk = Join-Path $folder '解读.apk'
 & "$root/build/Prepare-ArchiveEngine.ps1" -Destination $engine -InstallerExtractor $InstallerExtractor
 & "$root/build-windows.ps1" -ArchiveEngineKit $engine -Output $exe
 $artifacts = @($exe)
