@@ -50,6 +50,13 @@ try {
     $parts += $part
     Invoke-Transfer EncryptedVideoWriter Create $packArgs
     $original = (Get-FileHash $movie).Hash
+    if ((Invoke-Transfer ArchiveReader VerifyAll @($movie,$code,$progress,$cancel)) -lt 1) {throw 'MP4 verification failed'}
+    try {
+        Invoke-Transfer ArchiveReader VerifyAll @($movie,'fixture-mismatch',$progress,$cancel)
+        throw 'Verification accepted an incorrect code'
+    } catch [System.Management.Automation.MethodInvocationException] {
+        if ($_.Exception.GetBaseException().GetType().Name -ne 'ArchivePasswordException') { throw }
+    }
 
     # Simulate an interrupted write in the middle of an AES block, then retry.
     $movieBytes = [IO.File]::ReadAllBytes($movie)

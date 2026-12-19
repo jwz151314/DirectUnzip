@@ -172,7 +172,7 @@ namespace DirectUnzip
             var about = new Button { Text = "关于与开源许可", Left = 22, Top = 340, Size = new Size(160, 32) };
             AppTheme.StyleButton(about);
             about.Click += delegate {
-                MessageBox.Show(this, "解读 1.17.0\r\n\r\n本项目原创代码采用 GPL-3.0-only。\r\n"
+                MessageBox.Show(this, "解读 1.18.0\r\n\r\n本项目原创代码采用 GPL-3.0-only。\r\n"
                     + "独立解压组件 7-Zip 26.06 © Igor Pavlov，含 LGPL、BSD 和 unRAR 相关条款。\r\n"
                     + "组件源码与许可见程序内嵌的 SourceAndLicenses.zip 和源码仓库 licenses 目录。\r\n"
                     + "文件和解压码在本机处理。请只打开可信来源的文件。", "关于与开源许可");

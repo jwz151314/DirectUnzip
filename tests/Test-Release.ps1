@@ -26,6 +26,7 @@ foreach ($arch in 'aarch64','arm','i686','x86_64') {
 & "$PSScriptRoot/Test-OfflineSource.ps1"
 & "$PSScriptRoot/Test-PublicClients.ps1" -WindowsExe $exe -AndroidApk $apk -BuildToolsDir $BuildToolsDir
 & "$PSScriptRoot/Test-VideoFilePackaging.ps1" -WindowsExe $exe -JdkDir $JdkDir
+& "$PSScriptRoot/Test-TaskTools.ps1" -WindowsExe $exe -JdkDir $JdkDir
 & "$PSScriptRoot/Test-GameTools.ps1" -WindowsExe $exe -JdkDir $JdkDir
 & "$PSScriptRoot/Test-ExtractionModes.ps1" -WindowsExe $exe -JdkDir $JdkDir
 & "$PSScriptRoot/Test-PublicTransfers.ps1" -WindowsExe $exe -JdkDir $JdkDir

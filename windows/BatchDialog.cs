@@ -44,7 +44,39 @@ namespace DirectUnzip
         private readonly Button close = new Button { Text = "关闭", Width = 84 };
         private readonly Label status = AppTheme.Label("");
         private CancellationTokenSource operation;
+        private readonly Button add = new Button { Text = "添加文件" };
+        private readonly Button up = new Button { Text = "上移" };
+        private readonly Button down = new Button { Text = "下移" };
+        private readonly Button remove = new Button { Text = "移除" };
+        private readonly Button pause = new Button { Text = "暂停" };
+        private readonly PauseGate gate = new PauseGate();
+        private readonly ShellProgress shell = new ShellProgress();
+        private Item running;
+        private int lastProgress;
         private bool closeAfterOperation;
+        internal bool Busy { get { return operation != null; } }
+
+        internal void Append(string[] paths)
+        {
+            foreach (string path in paths)
+                if (!list.Items.Cast<Item>().Any(i => i.State == State.Pending && string.Equals(i.Path,path,StringComparison.OrdinalIgnoreCase)))
+                    list.Items.Add(new Item(path));
+            UpdateControls();
+        }
+
+        private void MovePending(int step)
+        {
+            var item = Selected;
+            if (item == null || item == running || item.State != State.Pending) return;
+            var pending = list.Items.Cast<Item>().Where(i => i.State == State.Pending && i != running).ToList();
+            int target = pending.IndexOf(item) + step;
+            if (target < 0 || target >= pending.Count) return;
+            int index = pending[target].Index;
+            list.Items.Remove(item);
+            list.Items.Insert(index,item);
+            item.Selected = true;
+            item.EnsureVisible();
+        }
 
         internal BatchDialog(string[] paths, string output)
         {
@@ -56,14 +88,15 @@ namespace DirectUnzip
             MinimumSize = new Size(545, 410);
             AutoScaleMode = AutoScaleMode.Dpi;
             StartPosition = FormStartPosition.CenterParent;
-            MinimizeBox = false;
-            ShowInTaskbar = false;
+            MinimizeBox = true;
+            ShowInTaskbar = true;
             destination.Text = output;
 
-            var layout = AppTheme.Grid(1, 5);
+            var layout = AppTheme.Grid(1, 6);
             layout.Padding = new Padding(16);
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 80));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 43));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
@@ -93,9 +126,33 @@ namespace DirectUnzip
             };
             foreach (string path in paths.Distinct(StringComparer.OrdinalIgnoreCase))
                 list.Items.Add(new Item(path));
-            layout.Controls.Add(list, 0, 2);
+            var toolbar = AppTheme.Grid(5,1);
+            foreach (var command in new[] { add, up, down, remove, pause })
+            {
+                toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,20));
+                command.Dock = DockStyle.Fill;
+                AppTheme.StyleButton(command, tinted:true);
+                toolbar.Controls.Add(command);
+            }
+            layout.Controls.Add(toolbar,0,2);
+            layout.Controls.Add(list, 0, 3);
+            add.Click += delegate {
+                using (var picker = new OpenFileDialog { Multiselect = true, Title = "选择压缩包或分卷" })
+                    if (picker.ShowDialog(this) == DialogResult.OK)
+                        try { Append(VolumeSet.Group(picker.FileNames, CancellationToken.None)); }
+                        catch (Exception ex) { MessageBox.Show(this, ex.Message); }
+            };
+            up.Click += delegate { MovePending(-1); };
+            down.Click += delegate { MovePending(1); };
+            remove.Click += delegate { var item = Selected; if (item != null && item != running) list.Items.Remove(item); UpdateControls(); };
+            pause.Click += delegate {
+                gate.Set(!gate.Paused);
+                pause.Text = gate.Paused ? "继续" : "暂停";
+                shell.Show(this,lastProgress,gate.Paused);
+                status.Text = gate.Paused ? "队列已暂停" : "正在继续…";
+            };
             status.ForeColor = AppTheme.Muted;
-            layout.Controls.Add(status, 0, 3);
+            layout.Controls.Add(status, 0, 4);
 
             var actions = new FlowLayoutPanel
             {
@@ -110,7 +167,7 @@ namespace DirectUnzip
                 actions.Controls.Add(button);
             }
             actions.Controls.Add(nested);
-            layout.Controls.Add(actions, 0, 4);
+            layout.Controls.Add(actions, 0, 5);
             AcceptButton = start;
             CancelButton = close;
             close.DialogResult = DialogResult.None;
@@ -122,7 +179,7 @@ namespace DirectUnzip
             };
             start.Click += async delegate
             {
-                await Run(list.Items.Cast<Item>().Where(item => item.State == State.Pending).ToArray(), null);
+                await Run(null, null);
             };
             retry.Click += async delegate { await RetrySelected(); };
             list.DoubleClick += async delegate { await RetrySelected(); };
@@ -178,7 +235,7 @@ namespace DirectUnzip
 
         private async Task Run(Item[] items, string password)
         {
-            if (operation != null || items.Length == 0) return;
+            if (operation != null) return;
             string output = destination.Text;
             if (!Directory.Exists(output))
             {
@@ -190,20 +247,31 @@ namespace DirectUnzip
             UpdateControls();
             try
             {
-                foreach (Item item in items)
+                while (true)
                 {
                     token.ThrowIfCancellationRequested();
+                    Item item = items == null ? list.Items.Cast<Item>().FirstOrDefault(i => i.State == State.Pending) : items[0];
+                    if (item == null) break;
+                    running = item;
+                    lastProgress = 0;
+                    shell.Show(this, 0);
+                    UpdateControls();
+                    item.SubItems[1].Text = "正在解压";
                     status.Text = "正在读取或解压 " + item.Text;
                     var options = ExtractionOptions.ForUser(nested.Checked);
                     var updates = new TransferProgress((value, detail) =>
                     {
-                        if (operation != null && !token.IsCancellationRequested && value < 100)
-                            status.Text = detail + "  " + item.Text;
-                    });
+                        if (running != item || token.IsCancellationRequested || gate.Paused || value >= 100) return;
+                        lastProgress = value;
+                        shell.Show(this,value);
+                        status.Text = detail + "  " + item.Text;
+                    }) { Gate = gate };
                     try
                     {
-                        string result = await Task.Run(() =>
-                            ArchiveReader.ExtractWithOptions(item.Path, output, password, updates, token, true, options), token);
+                        string result = await Task.Run(() => {
+                            gate.Check(token);
+                            return ArchiveReader.ExtractWithOptions(item.Path, output, password, updates, token, true, options);
+                        }, token);
                         if (result == null) item.Update(State.NeedsCode, "等待解压码", "选择此项后输入解压码。");
                         else {
                             GameSettings.Record(item.Path, result, options.Launcher);
@@ -215,11 +283,18 @@ namespace DirectUnzip
                     catch (IOException error) { item.Update(State.Failed, "失败", error.Message); }
                     catch (UnauthorizedAccessException error) { item.Update(State.Failed, "失败", error.Message); }
                     catch (System.Security.Cryptography.CryptographicException error) { item.Update(State.Failed, "失败", error.Message); }
+                    catch (OperationCanceledException) { item.Update(item.State, "已停止", "可再次开始。"); throw; }
+                    catch (Exception error) { item.Update(State.Failed, "失败", error.Message); }
+                    if (items != null) break;
                 }
             }
             catch (OperationCanceledException) { }
             finally
             {
+                running = null;
+                gate.Set(false);
+                pause.Text = "暂停";
+                shell.Show(this, -1);
                 operation.Dispose();
                 operation = null;
                 UpdateControls();
@@ -233,6 +308,9 @@ namespace DirectUnzip
             var items = list.Items.Cast<Item>().ToArray();
             AppTheme.EnablePrimary(start, idle && items.Any(item => item.State == State.Pending));
             retry.Enabled = idle && Selected != null && Selected.State == State.NeedsCode;
+            pause.Enabled = !idle;
+            remove.Enabled = Selected != null && Selected != running;
+            up.Enabled = down.Enabled = remove.Enabled && Selected.State == State.Pending;
             folder.Enabled = idle;
             nested.Enabled = idle;
             close.Text = idle ? "关闭" : "取消批次";

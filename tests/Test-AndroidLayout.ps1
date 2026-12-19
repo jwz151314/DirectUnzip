@@ -55,7 +55,7 @@ try {
         Invoke-Android shell am start -W -n "$app/cn.directunzip.mobile.MainActivity"
 
         $screen = Read-Screen
-        Assert-Labels $screen @('解读', '打开压缩包', '解压设置', '选择文件', '选择目录', '解压', '封装成视频', '批量解压', '自动解压内层包')
+        Assert-Labels $screen @('解读', '打开压缩包', '解压设置', '选择文件', '选择目录', '解压', '封装成视频', '批量解压', '自动解压内层包','完整性检测','本地密码本')
         if ($screen.SelectSingleNode("//node[contains(@text,'公用版') or contains(@text,'离线')]")) {
             throw 'Unexpected edition badge on Android.'
         }

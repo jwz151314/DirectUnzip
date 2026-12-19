@@ -10,7 +10,7 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("解读")]
 [assembly: System.Reflection.AssemblyDescription("在 Windows 上解压 ZIP、RAR、7z 和 MP4 内嵌 ZIP")]
-[assembly: System.Reflection.AssemblyVersion("1.17.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.18.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2")]
 
 namespace DirectUnzip
@@ -54,6 +54,12 @@ namespace DirectUnzip
         private readonly Button organize = new Button { Text = "整理与历史", Dock = DockStyle.Fill };
         private readonly Button advanced = new Button { Text = "高级设置", Dock = DockStyle.Fill };
         private readonly CheckBox nested = new CheckBox { Text = "自动解压内层包（视频沿用本次解压码）", AutoSize = true };
+        private readonly Button verify = new Button { Text = "完整性检测", Dock = DockStyle.Fill };
+        private readonly Button vault = new Button { Text = "本地密码本", Dock = DockStyle.Fill };
+        private readonly Button queue = new Button { Text = "任务队列", Dock = DockStyle.Fill };
+        private readonly ShellProgress shell = new ShellProgress();
+        private BatchDialog batch;
+        private PauseGate gate;
         private string result;
         private const string EncryptedHint = "输入解压码，然后点击「解压」。";
         private CancellationTokenSource operation;
@@ -81,7 +87,7 @@ namespace DirectUnzip
                 {
                     dialog.Title = "选择要识别的文件";
                     dialog.Multiselect = true;
-                    dialog.Filter = "压缩包和 MP4|*.zip;*.rar;*.7z;*.mp4;*.001;*.z01|所有文件|*.*";
+                    dialog.Filter = "所有文件（按内容识别）|*.*|压缩包和 MP4|*.zip;*.rar;*.7z;*.mp4;*.001;*.z01";
                     if (dialog.ShowDialog(this) == DialogResult.OK)
                         await OpenFiles(dialog.FileNames);
                 }
@@ -110,6 +116,14 @@ namespace DirectUnzip
             cancel.Click += delegate { RequestCancel(); };
             openResult.Click += delegate
             {
+                if (gate != null)
+                {
+                    gate.Set(!gate.Paused);
+                    openResult.Text = gate.Paused ? "继续" : "暂停";
+                    shell.Show(this, progress.Value, gate.Paused);
+                    SetStatus(gate.Paused ? "已暂停，点击「继续」恢复。" : "正在继续…");
+                    return;
+                }
                 try { Process.Start(new ProcessStartInfo(result) { UseShellExecute = true, Verb = "open" }); }
                 catch (Exception error) { SetStatus("无法打开输出目录。 " + error.Message, true); }
             };
@@ -127,6 +141,13 @@ namespace DirectUnzip
             };
             FormClosing += delegate(object sender, FormClosingEventArgs e)
             {
+                if (batch != null && !batch.IsDisposed && batch.Busy)
+                {
+                    e.Cancel = true;
+                    OpenQueue(new string[0]);
+                    SetStatus("请先完成或取消任务队列。");
+                    return;
+                }
                 if (operation == null) return;
                 e.Cancel = true;
                 closeAfterOperation = true;
@@ -232,11 +253,18 @@ namespace DirectUnzip
             var settings = AppTheme.Grid(1, 9);
             foreach (int height in new[] { 30, 25, 34, 25, 34, 43, 35, 0, 42 })
             {
-                int row = settings.RowStyles.Count;
-                if (row == 6) { settings.RowStyles.Add(new RowStyle(SizeType.Absolute, 0)); continue; }
+
                 settings.RowStyles.Add(height == 0 ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.Absolute, height));
             }
-            settings.Controls.Add(AppTheme.Label("解压设置", true), 0, 0);
+            var heading = AppTheme.Grid(2, 1);
+            heading.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            heading.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 100));
+            heading.Controls.Add(AppTheme.Label("解压设置", true), 0, 0);
+            AppTheme.StyleButton(queue, tinted: true);
+            queue.Margin = new Padding(0);
+            queue.Click += delegate { OpenQueue(new string[0]); };
+            heading.Controls.Add(queue, 1, 0);
+            settings.Controls.Add(heading, 0, 0);
             settings.Controls.Add(AppTheme.Label("输出目录"), 0, 1);
             settings.Controls.Add(FieldRow(destination, "输出目录", chooseDestination), 0, 2);
             settings.Controls.Add(AppTheme.Label("解压码（加密时填写）"), 0, 3);
@@ -258,6 +286,18 @@ namespace DirectUnzip
             tools.Controls.Add(advanced, 0, 0);
             tools.Controls.Add(organize, 1, 0);
             settings.Controls.Add(tools, 0, 5);
+            var checks = AppTheme.Grid(2, 1);
+            checks.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            checks.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            AppTheme.StyleButton(verify);
+            AppTheme.StyleButton(vault);
+            verify.Margin = new Padding(0, 2, 0, 0);
+            vault.Margin = new Padding(4, 2, 0, 0);
+            verify.Click += async delegate { await CheckArchive("verify"); };
+            vault.Click += delegate { ShowVault(); };
+            checks.Controls.Add(verify, 0, 0);
+            checks.Controls.Add(vault, 1, 0);
+            settings.Controls.Add(checks, 0, 6);
             nested.Anchor = AnchorStyles.Left;
             settings.Controls.Add(nested, 0, 7);
             AppTheme.StyleButton(extract, primary: true);
@@ -317,6 +357,77 @@ namespace DirectUnzip
             return row;
         }
 
+        private void OpenQueue(string[] paths)
+        {
+            if (batch == null || batch.IsDisposed)
+            {
+                string output = Directory.Exists(destination.Text) ? destination.Text :
+                    paths.Length > 0 ? Path.GetDirectoryName(paths[0]) : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+                batch = new BatchDialog(paths, output);
+                batch.Show();
+            }
+            else batch.Append(paths);
+            batch.WindowState = FormWindowState.Normal;
+            batch.Activate();
+        }
+
+        private void ShowVault()
+        {
+            var menu = new ContextMenuStrip();
+            bool encrypted = archive != null && archive.Encrypted && !archive.Unsupported;
+            menu.Items.Add("匹配并填入本包解压码", null, async delegate { await CheckArchive("read"); }).Enabled = encrypted;
+            menu.Items.Add("校验并保存本包解压码", null, async delegate { await CheckArchive("save"); }).Enabled = encrypted;
+            menu.Items.Add("忘记本包解压码", null, async delegate { await CheckArchive("forget"); }).Enabled = encrypted;
+            menu.Items.Add("清空本机密码本…", null, delegate {
+                if (MessageBox.Show(this, "删除当前 Windows 用户保存的所有解压码？", "本地密码本", MessageBoxButtons.OKCancel) != DialogResult.OK) return;
+                try { LocalVault.User.Clear(); password.Clear(); SetStatus("密码本已清空。"); }
+                catch (Exception ex) { SetStatus(ex.Message, true); }
+            });
+            menu.Items.Add("仅匹配内容相同的压缩包 · 当前用户加密").Enabled = false;
+            menu.Closed += delegate { if (IsHandleCreated) BeginInvoke((Action)menu.Dispose); };
+            menu.Show(vault, new Point(0, vault.Height));
+        }
+
+        private async Task CheckArchive(string action)
+        {
+            if (operation != null || archive == null) return;
+            string path = input.Text, code = password.Text;
+            bool verifyAll = action == "verify" || action == "save";
+            if (verifyAll && archive.Encrypted && code.Length == 0)
+            { SetStatus("请先填写解压码。", true); password.Focus(); return; }
+            var current = BeginWork(verifyAll ? "正在检测整包完整性…" : "正在匹配文件内容…", true);
+            IProgress<int> meter = new Progress<int>(n => {
+                if (operation != current || n == 100 || current.IsCancellationRequested) return;
+                progress.Style = ProgressBarStyle.Continuous;
+                progress.Value = n;
+                shell.Show(this,n);
+                SetStatus("正在检测整包完整性 " + n + "%");
+            });
+            try
+            {
+                string found = null;
+                int count = 0;
+                await Task.Run(() => {
+                    if (verifyAll) count = ArchiveReader.VerifyAll(path, code, meter, current.Token);
+                    if (action == "verify") return;
+                    string id = LocalVault.Identity(path, current.Token);
+                    current.Token.ThrowIfCancellationRequested();
+                    if (action == "save") LocalVault.User.Save(id,code);
+                    else if (action == "forget") LocalVault.User.Forget(id);
+                    else found = LocalVault.User.Read(id);
+                }, current.Token);
+                if (action == "read" && found != null) { showPassword.Checked = false; password.Text = found; }
+                if (action == "forget") password.Clear();
+                SetStatus(action == "verify" ? "整包检测通过，共 " + count + " 项。未写出文件。" :
+                    action == "save" ? "整包检测通过，解压码已加密保存。" :
+                    action == "forget" ? "已忘记本包解压码。" :
+                    found == null ? "本机没有匹配的解压码。" : "已填入本包解压码。");
+            }
+            catch (OperationCanceledException) { SetStatus("已取消。"); }
+            catch (Exception ex) { SetStatus("操作失败。 " + ex.Message, true); }
+            finally { EndWork(current); }
+        }
+
         private async Task OpenFiles(string[] files)
         {
             if (operation != null) return;
@@ -334,9 +445,7 @@ namespace DirectUnzip
                 await LoadFile(files[0]);
                 return;
             }
-            string output = Directory.Exists(destination.Text) ? destination.Text : Path.GetDirectoryName(files[0]);
-            using (var dialog = new BatchDialog(files, output))
-                dialog.ShowDialog(this);
+            OpenQueue(files);
         }
 
         private void ResetArchive()
@@ -378,10 +487,10 @@ namespace DirectUnzip
                 }, token);
                 input.Text = path;
                 ShowItems(archive);
-                SetStatus(archive.Unsupported ? "包内有暂不支持的加密、压缩方式或链接。"
+                SetStatus(ArchiveReader.FormatHint(path, archive) + (archive.Unsupported ? "包内有暂不支持的加密、压缩方式或链接。"
                     : archive.Encrypted ? EncryptedHint
                     : GamePlan.Risky(path) ? "路径较长或含特殊字符，可在「整理与历史」启用英文路径。"
-                    : "请选择输出目录，然后点击「解压」。", archive.Unsupported);
+                    : "请选择输出目录，然后点击「解压」。"), archive.Unsupported);
             }
             catch (OperationCanceledException) { SetStatus("已取消识别。"); }
             catch (Exception error) { SetStatus(error.Message, true); }
@@ -470,16 +579,19 @@ namespace DirectUnzip
             string output = destination.Text;
             string secret = archive.Encrypted ? password.Text : null;
             result = null;
+            gate = new PauseGate();
             var current = BeginWork("正在解压…", false);
+            shell.Show(this, 0);
             CancellationToken token = current.Token;
             IProgress<int> updates = new TransferProgress((percent, detail) =>
             {
-                if (operation != current || current.IsCancellationRequested) return;
+                if (operation != current || current.IsCancellationRequested || gate.Paused) return;
+                shell.Show(this, percent);
                 if (progress.Style == ProgressBarStyle.Marquee)
                     progress.Style = ProgressBarStyle.Continuous;
                 progress.Value = percent;
                 if (percent < 100) SetStatus(detail);
-            });
+            }) { Gate = gate };
             bool wrongPassword = false;
             try
             {
@@ -523,7 +635,9 @@ namespace DirectUnzip
 
         private void EndWork(CancellationTokenSource current)
         {
+            shell.Show(this, -1);
             operation = null;
+            gate = null;
             current.Dispose();
             progress.Style = ProgressBarStyle.Continuous;
             if (result == null) progress.Value = 0;
@@ -535,6 +649,7 @@ namespace DirectUnzip
         {
             if (operation == null || operation.IsCancellationRequested) return;
             operation.Cancel();
+            if (gate != null) { gate.Set(false); openResult.Enabled = false; }
             cancel.Enabled = false;
             SetStatus("正在取消…");
         }
@@ -553,7 +668,11 @@ namespace DirectUnzip
             showPassword.Enabled = password.Enabled;
             AppTheme.EnablePrimary(extract, ready && archive != null && !archive.Unsupported);
             cancel.Enabled = !ready;
-            openResult.Enabled = ready && result != null;
+            verify.Enabled = ready && archive != null && !archive.Unsupported;
+            vault.Enabled = ready;
+            queue.Enabled = ready;
+            openResult.Text = gate == null ? "打开结果" : "暂停";
+            openResult.Enabled = gate != null || ready && result != null;
         }
 
         private void SetStatus(string message, bool error = false)

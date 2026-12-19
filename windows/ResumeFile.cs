@@ -210,6 +210,7 @@ namespace DirectUnzip
                     while (input.Position < input.Length)
                     {
                         token.ThrowIfCancellationRequested();
+                        TransferProgress.Wait(progress, token);
                         byte[] bytes = ReadBlock(input, output.Position);
                         output.Write(bytes, 0, bytes.Length);
                         TransferProgress.Writing(progress, output.Position, expected);

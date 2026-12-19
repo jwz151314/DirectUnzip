@@ -64,6 +64,13 @@ final class ArchiveEngine {
         String format() { return nativeFormat != null ? nativeFormat : (mp4 ? "MP4 内嵌 " : "") + (zip64 ? "ZIP64" : "ZIP"); }
     }
 
+    static String formatHint(String label, Package archive) {
+        if (archive.format().contains("卷")) return "";
+        String ext = archive.mp4 ? ".mp4" : archive.nativeFormat == null ? ".zip" :
+                "7z".equals(archive.nativeFormat) ? ".7z" : ".rar";
+        return label.toLowerCase(Locale.ROOT).endsWith(ext) ? "" : "后缀不符，实际识别为 " + archive.format() + "。无需改名。";
+    }
+
     static void select(Package archive, Set<String> selected) throws IOException {
         if (selected == null) return;
         archive.items.removeIf(entry -> !selected.contains(entry.name));
@@ -416,6 +423,12 @@ final class ArchiveEngine {
         Package archive = inspect(file, cancel);
         if (!archive.mp4 || !archive.encrypted || archive.unsupported)
             throw new IOException("未找到可验证的加密视频封装。");
+        verifyContents(file, archive, code, progress, cancel);
+        return archive;
+    }
+
+    static void verifyContents(FileChannel file, Package archive, String code, Progress progress, Cancellation cancel)
+            throws IOException, GeneralSecurityException {
         OutputStream discard = new OutputStream() {
             @Override public void write(int value) { }
             @Override public void write(byte[] data, int offset, int length) { }
@@ -424,7 +437,7 @@ final class ArchiveEngine {
             @Override public void directory(String path) { }
             @Override public OutputStream file(String path) { return discard; }
         }, progress, cancel);
-        return archive;
+        cancel.check();
     }
 
     static String safeName(Entry e) throws IOException {

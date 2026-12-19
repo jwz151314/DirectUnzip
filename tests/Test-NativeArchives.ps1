@@ -105,6 +105,8 @@ try {
             }
             if (!$rejected) { throw "Incorrect code accepted: $($case[0])" }
         }
+        $checked = Invoke-ArchiveMethod ($reader.GetMethod('VerifyAll',$methods)) @($path,$case[1],$progress,$cancel)
+        if ($checked -lt 1) {throw "Native integrity test skipped: $path"}
         $nativeMember = if ($case[0] -like '*.7z') { $case[3].Replace('/','\') } else { $case[3] }
         $bytes = Invoke-ArchiveMethod ($reader.GetMethod('Preview',$methods)) @($path,$nativeMember,$case[1],$cancel)
         if ([Text.Encoding]::UTF8.GetString($bytes) -cne $case[4]) { throw "Preview changed: $($case[0])" }

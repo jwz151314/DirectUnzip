@@ -33,7 +33,7 @@ public final class MainActivity extends Activity {
     private static final int ACCENT = 0xff0c6c5e;
     private int INK, MUTED, ERROR, CANVAS, FIELD, BORDER;
     private boolean dark;
-    private Button members, theme, advanced, organize;
+    private Button members, theme, advanced, organize, pauseButton, verifyButton, vaultButton;
     private CheckBox nested;
     private Set<String> selection;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -60,8 +60,28 @@ public final class MainActivity extends Activity {
 
     interface Work { Runnable perform(Job job) throws Exception; }
 
-    final class Job implements ArchiveEngine.Cancellation {
-        volatile boolean cancelled;
+    final class Job extends TaskControl implements TransferService.Controls {
+        boolean foreground;
+        private volatile boolean resetSpeed;
+        @Override public boolean paused() { return paused; }
+        @Override public boolean stopped() { return cancelled; }
+        @Override public void toggle() {
+            if (active != this || cancelled) return;
+            if (paused) resetSpeed = true;
+            pause(!paused);
+            String label = paused ? "已暂停，点击「继续」恢复。" : "正在继续…";
+            pauseButton.setText(paused ? "继续" : "暂停");
+            setStatus(label,false);
+            TransferService.update(this,label,progress.getProgress());
+        }
+        @Override public void stopWork() {
+            if (active != this) return;
+            cancel();
+            stop.setEnabled(false);
+            pauseButton.setEnabled(false);
+            setStatus("正在取消…",false);
+            TransferService.update(this,"正在取消…",progress.getProgress());
+        }
         final boolean expand = nested.isChecked();
         final boolean english = config.getBoolean("english",false), compact = config.getBoolean("compact",false);
         String launcherHint = "";
@@ -88,28 +108,31 @@ public final class MainActivity extends Activity {
         @Override public void writing(long done, long total) { transfer(true, done, total); }
 
         private void transfer(boolean finalWrite, long done, long total) {
+            if (resetSpeed) { meter.reset(); resetSpeed = false; }
             String text = meter.update(operation, finalWrite, done, total, android.os.SystemClock.elapsedRealtime());
             if (text == null) return;
             progress(meter.percent());
             status((count > 1 ? (index + 1) + "/" + count + "  " : "") + text);
         }
 
-        @Override public void check() throws IOException {
-            if (cancelled) throw new InterruptedIOException("操作已取消。");
-        }
+
         void progress(int percent) {
             int overall = (int)((index * 100L + percent) / count);
             if (overall == lastPercent) return;
             lastPercent = overall;
             runOnUiThread(() -> {
-                if (active != this || cancelled) return;
+                if (active != this || cancelled || paused) return;
                 progress.setIndeterminate(false);
                 progress.setProgress(overall);
+                TransferService.update(this,null,overall);
             });
         }
         void status(String message) {
             runOnUiThread(() -> {
-                if (active == this && !cancelled) setStatus(message, false);
+                if (active == this && !cancelled && !paused) {
+                    setStatus(message, false);
+                    TransferService.update(this,message,progress.getProgress());
+                }
             });
         }
     }
@@ -225,6 +248,16 @@ public final class MainActivity extends Activity {
         });
         credentials.addView(show);
         settings.addView(credentials, spaced(6));
+        LinearLayout checks = row();
+        verifyButton = button("完整性检测",false);
+        verifyButton.setOnClickListener(view -> checkArchive("verify"));
+        vaultButton = button("本地密码本",false);
+        vaultButton.setOnClickListener(view -> vaultMenu());
+        checks.addView(verifyButton,weighted());
+        LinearLayout.LayoutParams vaultSize = weighted();
+        vaultSize.leftMargin = dp(8);
+        checks.addView(vaultButton,vaultSize);
+        settings.addView(checks,spaced(6));
 
         LinearLayout extraction = row();
         unpack = button("解压", true);
@@ -245,6 +278,9 @@ public final class MainActivity extends Activity {
         status = text("等待选择文件", 13, MUTED);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         footerStatus.addView(status, weighted());
+        pauseButton = button("暂停",false);
+        pauseButton.setOnClickListener(view -> { if (active != null) active.toggle(); });
+        footerStatus.addView(pauseButton);
         stop = button("取消", false);
         footerStatus.addView(stop);
         footer.addView(footerStatus, spaced(5));
@@ -259,9 +295,7 @@ public final class MainActivity extends Activity {
         pack.setOnClickListener(view -> packaging());
         stop.setOnClickListener(view -> {
             if (active == null) return;
-            active.cancelled = true;
-            stop.setEnabled(false);
-            setStatus("正在取消…", false);
+            active.stopWork();
         });
         updateControls();
     }
@@ -413,7 +447,12 @@ public final class MainActivity extends Activity {
         if (advanced != null) advanced.setEnabled(idle);
         members.setVisibility(archive == null ? View.GONE : View.VISIBLE);
         members.setEnabled(available);
-        batchButton.setEnabled(idle);
+        batchButton.setEnabled(idle || batch != null && batch.running);
+        verifyButton.setEnabled(available);
+        vaultButton.setEnabled(idle);
+        pauseButton.setVisibility(!idle && active.foreground ? View.VISIBLE : View.GONE);
+        pauseButton.setEnabled(!idle && !active.cancelled);
+        pauseButton.setText(!idle && active.paused ? "继续" : "暂停");
         organize.setEnabled(idle);
         folder.setEnabled(idle);
         pack.setEnabled(idle);
@@ -424,10 +463,23 @@ public final class MainActivity extends Activity {
         stop.setVisibility(idle ? View.GONE : View.VISIBLE);
     }
 
-    void begin(String message, Work work) {
+    void begin(String message, Work work) { startWork(message,work,false); }
+    void beginTransfer(String message, Work work) { startWork(message,work,true); }
+
+    private void startWork(String message, Work work, boolean foreground) {
         if (active != null) return;
         Job task = new Job();
         active = task;
+        task.foreground = foreground;
+        if (foreground) {
+            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED && !config.getBoolean("notificationAsked",false)) {
+                config.edit().putBoolean("notificationAsked",true).apply();
+                requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 118);
+            }
+            if (!TransferService.begin(this,task,message))
+                Toast.makeText(this,"后台服务不可用，请保持应用在前台。",Toast.LENGTH_LONG).show();
+        }
         progress.setProgress(0);
         progress.setIndeterminate(true);
         setStatus(message, false);
@@ -445,6 +497,8 @@ public final class MainActivity extends Activity {
             }
             Runnable complete = result;
             runOnUiThread(() -> {
+                if (task.foreground) TransferService.finish(task);
+                if (batch != null && batch.running) batch.running = false;
                 if (isDestroyed() || active != task) return;
                 active = null;
                 progress.setIndeterminate(false);
@@ -518,7 +572,8 @@ public final class MainActivity extends Activity {
                 for (Uri source : sources) packInputs.put(source, false);
                 if (packInputLabel != null) packInputLabel.setText(packSourceName());
             } else if (!sources.isEmpty()) {
-                batch = new BatchDialog(this, sources);
+                if (batch == null) batch = new BatchDialog(this, sources);
+                else batch.append(sources);
                 batch.show();
             }
             return;
@@ -621,8 +676,8 @@ public final class MainActivity extends Activity {
                     if (entry.keyBytes != 0) summary.append(" · AES-").append(entry.keyBytes * 8);
                 }
                 preview.setText(summary);
-                setStatus(found.unsupported ? "包内包含暂不支持的条目。"
-                        : found.encrypted ? "输入解压码，然后点「解压」。" : GamePlan.risky(selectedLabel) ? "路径较长或含特殊字符，可在「整理与历史」启用英文路径。" : "选择输出目录后即可解压。",
+                setStatus(ArchiveEngine.formatHint(selectedLabel,found) + (found.unsupported ? "包内包含暂不支持的条目。"
+                        : found.encrypted ? "输入解压码，然后点「解压」。" : GamePlan.risky(selectedLabel) ? "路径较长或含特殊字符，可在「整理与历史」启用英文路径。" : "选择输出目录后即可解压。"),
                         found.unsupported);
             };
         });
@@ -852,7 +907,7 @@ public final class MainActivity extends Activity {
         form.addView(clear, spaced(8));
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("高级设置").setView(scroll)
                 .setNeutralButton("关于", (dialogView, whichButton) -> new AlertDialog.Builder(this)
-                        .setTitle("解读 1.17.0")
+                        .setTitle("解读 1.18.0")
                         .setMessage("原创代码采用 GPL-3.0-only。文件和解压码在本机处理。\n\n"
                             + "7-Zip 26.06 © Igor Pavlov，含 LGPL、BSD 和 unRAR 相关条款。"
                             + "Android 组件来自 Termux，使用 LLVM libc++。\n"
@@ -875,6 +930,69 @@ public final class MainActivity extends Activity {
         dialog.show();
     }
 
+    private void vaultMenu() {
+        SharedPreferences book = getSharedPreferences("local-vault",MODE_PRIVATE);
+        boolean encrypted = canExtract() && archive.encrypted;
+        String[] choices = encrypted ? new String[]{"匹配并填入本包解压码","校验并保存本包解压码","忘记本包解压码","清空本机密码本"}
+                : new String[]{"清空本机密码本"};
+        new AlertDialog.Builder(this).setTitle("本地密码本 · " + book.getAll().size() + " 条")
+                .setItems(choices,(d,i) -> {
+                    if (i == choices.length-1) {
+                        new AlertDialog.Builder(this).setMessage("删除应用在本机保存的全部解压码？")
+                                .setNegativeButton("取消",null).setPositiveButton("清空",(window,which) -> {
+                                    book.edit().clear().apply();
+                                    code.setText("");
+                                    setStatus("密码本已清空。",false);
+                                }).show();
+                    } else checkArchive(new String[]{"read","save","forget"}[i]);
+                }).setNegativeButton("返回",null)
+                .setNeutralButton("说明",(d,w) -> new AlertDialog.Builder(this)
+                        .setMessage("打开加密压缩包后可保存或填入解压码。仅匹配内容相同的文件，分卷需选齐。密码用本机密钥加密，卸载前请自行备份。")
+                        .setPositiveButton("知道了",null).show()).show();
+    }
+
+    private void checkArchive(String action) {
+        if (!canExtract()) return;
+        String entered = code.getText().toString();
+        boolean verifyAll = action.equals("verify") || action.equals("save");
+        if (verifyAll && archive.encrypted && entered.isEmpty()) { setStatus("请先输入整包解压码。",true); return; }
+        beginTransfer(verifyAll ? "正在检测整包完整性…" : "正在匹配文件内容…", task -> {
+            task.startItem(verifyAll ? "完整性检测" : "匹配文件",0,1);
+            try (AndroidFiles.ArchiveInput file = openSelected(task)) {
+                if (verifyAll) {
+                    int count = file.verifyAll(entered,task::progress,task);
+                    if (action.equals("verify")) return () -> {
+                        progress.setProgress(100);
+                        setStatus("整包检测通过，共 " + count + " 项。未写出文件。",false);
+                    };
+                }
+                task.status("正在匹配文件内容…");
+                String id = file.identity(task);
+                task.check();
+                SharedPreferences book = getSharedPreferences("local-vault",MODE_PRIVATE);
+                String alias = "directunzip-user-vault-v1";
+                if (action.equals("save")) {
+                    String record = LocalVault.protect(PartKey.open(alias),id,entered);
+                    task.check();
+                    if (!book.edit().putString(id,record).commit()) throw new IOException("无法保存本地记录。");
+                    return () -> setStatus("整包检测通过，解压码已加密保存。",false);
+                }
+                if (action.equals("forget")) {
+                    if (!book.edit().remove(id).commit()) throw new IOException("无法删除本地记录。");
+                    return () -> { code.setText(""); setStatus("已忘记本包解压码。",false); };
+                }
+                String saved = book.getString(id,null);
+                if (saved == null) return () -> setStatus("本机没有匹配的解压码。",false);
+                String secret = LocalVault.read(PartKey.open(alias),id,saved);
+                return () -> {
+                    show.setChecked(false);
+                    code.setText(secret);
+                    setStatus("已填入本包解压码。",false);
+                };
+            }
+        });
+    }
+
     private void extract() {
         if (!canExtract()) return;
         String entered = code.getText().toString();
@@ -888,7 +1006,7 @@ public final class MainActivity extends Activity {
         if (outputTree == null) { chooseFolder(this::extract); return; }
         Uri destination = outputTree;
         String name = extractionName();
-        begin("正在解压…", task -> {
+        beginTransfer("正在解压…", task -> {
             try (AndroidFiles.ArchiveInput file = openSelected(task)) {
                 return saveExtraction(file, file.inspect(entered, task), entered, destination, name, task);
             }
@@ -1134,8 +1252,16 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle(title).setMessage(message).setPositiveButton("完成", null).show();
     }
 
+    @Override public void onBackPressed() {
+        if (active != null && active.foreground) moveTaskToBack(true);
+        else super.onBackPressed();
+    }
+
     @Override protected void onDestroy() {
-        if (active != null) active.cancelled = true;
+        if (active != null) {
+            active.cancel();
+            TransferService.finish(active);
+        }
         worker.shutdown();
         super.onDestroy();
     }

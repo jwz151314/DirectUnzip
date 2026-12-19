@@ -441,6 +441,7 @@ namespace DirectUnzip
                 {
                     Action<int, FileStream, byte[], CancellationToken> extract = (i, reader, buffer, stop) =>
                     {
+                        TransferProgress.Wait(progress, stop);
                         stop.ThrowIfCancellationRequested();
                         ZipItem item = archive.Items[i];
                         string target = paths[i];
@@ -472,6 +473,7 @@ namespace DirectUnzip
                                     int count;
                                     while ((count = stream.Read(buffer, 0, buffer.Length)) != 0)
                                     {
+                                        TransferProgress.Wait(progress, token);
                                         token.ThrowIfCancellationRequested();
                                         if (count > item.Size - written)
                                             throw new InvalidDataException("解压数据超出登记大小：" + item.Name);
@@ -482,7 +484,10 @@ namespace DirectUnzip
                                 }, token);
                                 if (written != item.Size) throw new InvalidDataException("解压数据长度不符：" + item.Name);
                             }
-                            else CopyZipMember(reader, output, item, memberCode, buffer, stop, reportBytes, pipeline);
+                            else CopyZipMember(reader, output, item, memberCode, buffer, stop, count => {
+                                TransferProgress.Wait(progress, stop);
+                                reportBytes(count);
+                            }, pipeline);
                             if (output.Position != item.Size || output.Length != item.Size)
                                 throw new InvalidDataException("解压文件长度不符。");
                         }
@@ -519,6 +524,7 @@ namespace DirectUnzip
                         }
                     }
                     token.ThrowIfCancellationRequested();
+                    TransferProgress.Wait(progress, token);
                     string directory = staging;
                     string prefix = baseName.EndsWith(".封装", StringComparison.OrdinalIgnoreCase)
                         ? baseName.Substring(0, baseName.Length - 3) : baseName;
@@ -580,6 +586,57 @@ namespace DirectUnzip
                     if (output.Length != item.Size) throw new InvalidDataException("文件长度不符。");
                     return output.ToArray();
                 }
+            }
+        }
+
+        internal static string FormatHint(string path, ZipPackage archive)
+        {
+            if (archive.Format.Contains("卷")) return "";
+            string suffix = Path.GetExtension(path);
+            string real = archive.IsMp4 ? ".mp4" : archive.NativeFormat == null ? ".zip" :
+                archive.NativeFormat == "7z" ? ".7z" : ".rar";
+            return string.Equals(real, suffix, StringComparison.OrdinalIgnoreCase) ? "" :
+                "后缀不符，实际识别为 " + archive.Format + "。无需改名。";
+        }
+
+        internal static int VerifyAll(string path, string password, IProgress<int> progress, CancellationToken token)
+        {
+            using (var input = File.OpenRead(VolumeSet.Find(path, null, token).Lead))
+            {
+                ZipPackage archive = ReadPackage(input, password, token);
+                if (archive.HiddenDirectory || archive.Encrypted && string.IsNullOrEmpty(password))
+                    throw new InvalidDataException("请先输入整包解压码。");
+                if (archive.Unsupported) throw new InvalidDataException("包内含不支持的条目。");
+                if (HighExpansion(archive.TotalSize, VolumeSet.Find(input.Name,null,token).Bytes))
+                    throw new InvalidDataException("解压体积异常，已停止检测。");
+                var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var entry in archive.Items)
+                {
+                    token.ThrowIfCancellationRequested();
+                    string name = SafePath(Path.GetTempPath().TrimEnd('\\') + "\\", entry);
+                    if (!entry.Directory && !names.Add(name)) throw new InvalidDataException("包内存在重名文件。");
+                }
+                if (archive.NativeFormat != null)
+                    NativeArchiveReader.Verify(input.Name, archive.NativeFormat, password, token);
+                else
+                {
+                    var block = new byte[BufferSize];
+                    long done = 0;
+                    int last = -1;
+                    foreach (var entry in archive.Items)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        if (entry.Directory) continue;
+                        CopyZipMember(input, Stream.Null, entry, password, block, token, count => {
+                            done += count;
+                            int percent = (int)(done * 99.0 / Math.Max(1, archive.TotalSize));
+                            if (last != percent) { progress.Report(percent); last = percent; }
+                        });
+                    }
+                }
+                token.ThrowIfCancellationRequested();
+                progress.Report(100);
+                return archive.Items.Count;
             }
         }
 

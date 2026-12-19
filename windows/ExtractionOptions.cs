@@ -77,6 +77,14 @@ namespace DirectUnzip
         private bool writing;
         private int lastPercent;
         internal string Operation = "解压";
+        internal PauseGate Gate;
+        private int revision;
+
+        internal static void Wait(IProgress<int> progress, CancellationToken token)
+        {
+            var meter = progress as TransferProgress;
+            if (meter != null && meter.Gate != null) meter.Gate.Check(token);
+        }
 
         internal TransferProgress(Action<int, string> update)
         {
@@ -120,6 +128,11 @@ namespace DirectUnzip
         private void Update(bool finalWrite, long done, long total)
         {
             if (total <= 0) return;
+            if (Gate != null && Gate.Revision != revision)
+            {
+                revision = Gate.Revision;
+                clock.Reset();
+            }
             // Extraction counts archive bytes. Publication counts the current file only.
             bool start = !clock.IsRunning || writing != finalWrite || done < previous || done == 0;
             if (start)

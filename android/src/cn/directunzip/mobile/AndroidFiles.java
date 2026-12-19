@@ -89,6 +89,30 @@ final class AndroidFiles {
         private final File snapshot;
         private final NativeArchiveReader nativeReader;
         private File parts;
+        private List<String> orderedVolumes;
+        String identity(ArchiveEngine.Cancellation task) throws IOException, GeneralSecurityException {
+            LocalVault vault = new LocalVault();
+            if (parts != null) {
+                for (String name : orderedVolumes)
+                    try (FileInputStream part = new FileInputStream(new File(parts, name))) { vault.add(part.getChannel(),task); }
+            } else if (snapshot != null) {
+                try (FileInputStream file = new FileInputStream(snapshot)) { vault.add(file.getChannel(),task); }
+            } else vault.add(original.channel,task);
+            return vault.finish();
+        }
+
+        int verifyAll(String password, ArchiveEngine.Progress progress, ArchiveEngine.Cancellation task)
+                throws IOException, GeneralSecurityException {
+            ArchiveEngine.Package archive = inspect(password,task);
+            if (archive.hiddenDirectory || archive.encrypted && password.isEmpty()) throw new IOException("请先填写整包解压码。");
+            if (archive.unsupported) throw new IOException("包内含不支持的条目。");
+            if (ArchiveEngine.highExpansion(archive.total,archive.end - archive.start))
+                throw new IOException("解压体积异常，已停止检测。");
+            if (nativeReader != null) nativeReader.verify(password,task);
+            else ArchiveEngine.verifyContents(original.channel,archive,password,progress,task);
+            task.check();
+            return archive.items.size();
+        }
 
         private ArchiveInput(Input original, File snapshot, NativeArchiveReader nativeReader) {
             this.original = original;
@@ -160,6 +184,7 @@ final class AndroidFiles {
             ArchiveInput result = new ArchiveInput(input, null,
                     new NativeArchiveReader(engine, lead, type, sources.size(), total));
             result.parts = folder;
+            result.orderedVolumes = set.names;
             ready = true;
             return result;
         } finally {

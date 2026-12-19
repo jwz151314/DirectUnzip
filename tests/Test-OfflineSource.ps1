@@ -9,6 +9,9 @@ if ($runtime | Where-Object Extension -in '.cs','.java','.xml' | Select-String -
     throw 'Client UI should not show the edition label.'
 }
 [xml]$manifest = Get-Content -LiteralPath "$root/android/AndroidManifest.xml" -Raw -Encoding utf8
+$service = $manifest.manifest.application.service
+if ($service.name -ne 'cn.directunzip.mobile.TransferService' -or $service.exported -ne 'false' -or
+    $service.foregroundServiceType -ne 'dataSync') {throw 'Unexpected Android foreground service declaration'}
 if ($manifest.manifest.application.label -cne '解读') { throw 'Unexpected Android launcher name.' }
 $native = $runtime | Where-Object { $_.BaseName -eq 'NativeArchiveReader' }
 if ($native.Count -ne 2 -or ($native | Select-String -SimpleMatch '"-p"')) { throw 'Check native archive password transport.' }

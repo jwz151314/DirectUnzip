@@ -12,6 +12,7 @@ namespace DirectUnzip
         internal string Lead, Format, Stem;
         internal int Count;
         internal long Bytes;
+        internal readonly List<string> Files = new List<string>();
         private static readonly Regex Pattern = new Regex(
             @"^(.+?)(?:\.part([0-9]+)\.rar|\.z([0-9]{2,})|\.([0-9]{3,})|\.zip)$",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -38,6 +39,7 @@ namespace DirectUnzip
             var input = new FileInfo(path);
             var single = new VolumeSet { Lead = path, Count = 1, Bytes = input.Length,
                 Stem = Path.GetFileNameWithoutExtension(path) };
+            single.Files.Add(path);
             var match = Pattern.Match(input.Name);
             if (!match.Success) return single;
             string stem = match.Groups[1].Value;
@@ -72,9 +74,12 @@ namespace DirectUnzip
             for (int i = 1; i <= Math.Max(1, parts.Count); i++)
                 if (!parts.ContainsKey(i)) throw new InvalidDataException("缺少第 " + i + " 卷，请将所有分卷放在同一目录。");
             if (parts.Count == 1 && group != 3) throw new InvalidDataException("只找到一卷，请将全部分卷放在同一目录。");
-            return new VolumeSet { Lead = (end ?? parts[1]).FullName, Count = parts.Count + (end == null ? 0 : 1),
+            var result = new VolumeSet { Lead = (end ?? parts[1]).FullName, Count = parts.Count + (end == null ? 0 : 1),
                 Bytes = bytes, Stem = group == 4 ? Regex.Replace(stem, @"\.(zip|7z)$", "", RegexOptions.IgnoreCase) : stem,
                 Format = group == 4 ? "Split" : group == 3 ? "zip" : "RAR" };
+            for (int i = 1; i <= parts.Count; i++) result.Files.Add(parts[i].FullName);
+            if (end != null) result.Files.Add(end.FullName);
+            return result;
         }
     }
 }

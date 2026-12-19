@@ -149,7 +149,7 @@ try {
         $formType = $app.GetType('DirectUnzip.MainForm', $true)
         $form = $formType.GetConstructor($windowFlags, $null, [type[]]@([string]), $null).Invoke([object[]]::new(1))
         $mainControls = @('解读', '打开压缩包', '解压设置', '选择文件…', '选择目录…', '解压', '封装成视频…', '目录树与选择…', '自动解压内层包（视频沿用本次解压码）')
-        if ($public) { $mainControls += @('高级设置','整理与历史') }
+        if ($public) { $mainControls += @('高级设置','整理与历史','任务队列','完整性检测','本地密码本') }
         try {
             $form.StartPosition = 'Manual'
             $form.Location = [Drawing.Point]::new(-16000, -16000)
@@ -291,7 +291,15 @@ try {
                 $batch.Location = $form.Location
                 $batch.Show($form)
                 $batch.Size = $batch.MinimumSize
-                Assert-ControlsFit $batch @('批量解压', '选择目录…', '开始解压', '输入解压码…', '关闭', '多层解压')
+                Assert-ControlsFit $batch @('批量解压', '选择目录…', '开始解压', '输入解压码…', '关闭', '多层解压','添加文件','上移','下移','移除','暂停')
+                $batchType.GetMethod('Append',$windowFlags).Invoke($batch,(,[string[]]@($zip,'queue-second.zip')))
+                $rows = $batchType.GetField('list',$windowFlags).GetValue($batch)
+                if ($rows.Items.Count -ne 2) {throw 'Queue did not deduplicate pending jobs'}
+                $rows.Items[1].Selected = $true
+                (Get-Controls $batch | Where-Object Text -CEQ '上移').PerformClick()
+                if ($rows.Items[0].Text -cne 'queue-second.zip') {throw 'Pending task failed to move'}
+                (Get-Controls $batch | Where-Object Text -CEQ '移除').PerformClick()
+                if ($rows.Items.Count -ne 1) {throw 'Pending task failed to leave queue'}
             } finally { $batch.Dispose() }
         } finally { $form.Dispose() }
     }

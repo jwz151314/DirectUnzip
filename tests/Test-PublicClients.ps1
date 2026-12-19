@@ -106,6 +106,9 @@ try {
         !($manifest -match "^application-icon-160:'res/drawable/ic_launcher.xml'")) {
         throw 'Unexpected Android launcher name or icon.'
     }
+    foreach ($permission in 'POST_NOTIFICATIONS','FOREGROUND_SERVICE','FOREGROUND_SERVICE_DATA_SYNC') {
+        if (!($manifest -match "android.permission.$permission'")) {throw "Missing notification permission $permission"}
+    }
     if ($manifest -match 'android.permission.INTERNET') { throw 'Public APK requests network access.' }
 } finally { Remove-Item -LiteralPath $tempApk -Force }
 

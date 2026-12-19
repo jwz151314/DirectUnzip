@@ -2,7 +2,7 @@
 
 Windows 和 Android 上的离线解压工具。可解压MP4内嵌的压缩包，可以预览、选择和解压 ZIP、ZIP64、单卷 RAR、7z，也可以把文件或文件夹加密后封装到 MP4。所有处理都在本机完成，Android 应用不申请网络权限。
 
-**1.17.0** · [构建与测试](docs/BUILD.md) · [使用指南](docs/GUIDE.md) · [安全说明](SECURITY.md) · [更新记录](CHANGELOG.md)
+**1.18.0** · [构建与测试](docs/BUILD.md) · [使用指南](docs/GUIDE.md) · [安全说明](SECURITY.md) · [更新记录](CHANGELOG.md)
 
 ![Windows 主界面](screenshots/windows-public.png)
 
@@ -16,6 +16,9 @@ Windows 和 Android 上的离线解压工具。可解压MP4内嵌的压缩包，
 
 - **Windows** 使用 Windows 10/11 和 .NET Framework 4.7.2 或更高版本，启动 EXE 后选择文件或拖入窗口。
 - **Android** 使用 Android 8.0 或更高版本，安装 APK 后通过系统文件选择器授权访问文件和输出目录。
+- **任务队列** Windows 打开「任务队列」或多选文件，Android 使用「批量解压」。可追加、调序、暂停和继续。Windows 任务栏和安卓通知栏会显示进度。[操作说明](docs/GUIDE.md#任务队列和暂停)
+- **识别与检测** 选择任意后缀的文件，查看实际识别格式。可点「完整性检测」检查整包，无需先解压到输出目录。
+- **本地密码本** 只保存主动提交且通过整包检测的解压码。按文件内容匹配，在本机加密保存，可逐条忘记或清空。
 - **分卷解压** 支持 `.7z.001`、`.zip.001`、`.part1.rar` 和 `.z01` 配 `.zip`。Windows 放在同一目录，Android 在「选择文件」中长按并选齐一组。
 - **包内预览** Windows 双击文件列表，或在两端「目录树与选择」中使用「预览」。支持常用文本、PNG 和 JPEG。
 - **整理与历史** 可选英文结果目录、合并共同外层目录，查看或清空本地历史。解压后提示可能的启动程序，需自行确认来源。[详细用法](docs/GUIDE.md#整理与历史)
