@@ -6,11 +6,6 @@ param(
 $ErrorActionPreference = 'Stop'
 $Destination = [IO.Path]::GetFullPath($Destination)
 [IO.Directory]::CreateDirectory($Destination) > $null
-# GNU tar on PATH may treat drive letters as remote hosts. Use Windows bsdtar for .deb and .tar.xz.
-$tar = Join-Path $env:SystemRoot 'System32/tar.exe'
-if ($InstallerExtractor -eq '7z.exe' -and (Test-Path -LiteralPath "$env:ProgramFiles/7-Zip/7z.exe")) {
-    $InstallerExtractor = "$env:ProgramFiles/7-Zip/7z.exe"
-}
 $release = 'https://github.com/ip7z/7zip/releases/download/26.06'
 $packages = 'https://packages.termux.dev/apt/termux-main/pool/main'
 
@@ -26,18 +21,19 @@ function Receive-ArchiveAsset([string]$Url, [string]$Hash) {
     return $path
 }
 
-function Expand-TermuxMember([string]$Package, [string]$Pattern, [string]$Target) {
+# Extract each layer explicitly. Windows Server tar can hang when reading these ar packages.
+function Expand-EngineFile([string]$Archive, [string]$Folder, [string[]]$Members, [string]$Mode = 'e') {
+    Write-Host "Extracting $([IO.Path]::GetFileName($Archive))"
+    & $InstallerExtractor $Mode -y "-o$Folder" $Archive @Members | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Failed to extract $Archive" }
+}
+
+function Expand-TermuxMember([string]$Package, [string]$Member, [string]$Target) {
     $scratch = Join-Path $Destination ([IO.Path]::GetFileNameWithoutExtension($Package))
-    [IO.Directory]::CreateDirectory($scratch) > $null
-    Write-Host "Extracting $([IO.Path]::GetFileName($Package)) with $tar"
-    & $tar -xf $Package -C $scratch data.tar.xz
-    if ($LASTEXITCODE -ne 0) { throw 'Unable to extract Android package.' }
-    $data = Join-Path $scratch 'data.tar.xz'
-    $matches = @(& $tar -tf $data | Where-Object { $_ -match $Pattern })
-    if ($LASTEXITCODE -ne 0 -or $matches.Count -ne 1) { throw 'Android package member missing.' }
-    & $tar -xf $data -C $scratch $matches[0]
-    if ($LASTEXITCODE -ne 0) { throw 'Unable to extract Android package member.' }
-    Copy-Item -LiteralPath (Join-Path $scratch $matches[0]) -Destination $Target -Force
+    Expand-EngineFile $Package $scratch 'data.tar.xz'
+    Expand-EngineFile "$scratch/data.tar.xz" $scratch 'data.tar'
+    Expand-EngineFile "$scratch/data.tar" $scratch ".\data\data\com.termux\files\usr\$Member"
+    Copy-Item -LiteralPath (Join-Path $scratch (Split-Path $Member -Leaf)) -Destination $Target -Force
 }
 
 $win64 = Receive-ArchiveAsset "$release/7z2606-x64.exe" '9b697f65ecc2d9b0152f5ee96d72dde522a7827690349d9307935dacf40f42ec'
@@ -65,8 +61,8 @@ foreach ($component in $android) {
     $runtime = Receive-ArchiveAsset "$packages/libc/libc++/libc++_30_${arch}.deb" $component[2]
     $target = Join-Path $Destination "android-binaries/$arch"
     [IO.Directory]::CreateDirectory($target) > $null
-    Expand-TermuxMember $engine '/bin/7zz$' (Join-Path $target 'libdirectunzip7z.so')
-    Expand-TermuxMember $runtime '/libc\+\+_shared\.so$' (Join-Path $target 'libc++_shared.so')
+    Expand-TermuxMember $engine 'bin\7zz' (Join-Path $target 'libdirectunzip7z.so')
+    Expand-TermuxMember $runtime 'lib\libc++_shared.so' (Join-Path $target 'libc++_shared.so')
 }
 
 $source = Receive-ArchiveAsset "$release/7z2606-src.tar.xz" 'a4e374c8f864f51df48c2cfd0e1413ec3b2ea030deae852d6a655402ebb61ac4'
@@ -74,8 +70,8 @@ $notices = Join-Path $Destination 'notices'
 $sources = Join-Path $notices ('source-' + [guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($sources) > $null
 Copy-Item -LiteralPath $source -Destination $sources -Force
-& $tar -xf $source -C $sources DOC/copying.txt DOC/License.txt DOC/unRarLicense.txt
-if ($LASTEXITCODE -ne 0) { throw 'Unable to extract 7-Zip licenses.' }
+Expand-EngineFile $source $Destination '7z2606-src.tar'
+Expand-EngineFile "$Destination/7z2606-src.tar" $sources @('DOC/copying.txt','DOC/License.txt','DOC/unRarLicense.txt') 'x'
 $licenseRoot = Join-Path (Split-Path $PSScriptRoot -Parent) 'licenses'
 foreach ($file in Get-ChildItem -File -LiteralPath $licenseRoot) {
     Copy-Item -LiteralPath $file.FullName -Destination $sources -Force

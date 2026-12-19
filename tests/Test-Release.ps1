@@ -9,6 +9,12 @@ $dist = Join-Path $project 'dist'
 $engine = Join-Path $project '.cache/engine'
 $exe = Join-Path $dist '公用版/解读.exe'
 $apk = Join-Path $dist '公用版/解读.apk'
+$notices = [IO.Compression.ZipFile]::OpenRead((Join-Path $engine 'notices/ArchiveEngineSources.zip'))
+try {
+    foreach ($file in 'DOC/copying.txt','DOC/License.txt','DOC/unRarLicense.txt','7z2606-src.tar.xz') {
+        if ($notices.Entries.FullName.Replace('\','/') -cnotcontains $file) { throw "Missing engine notice: $file" }
+    }
+} finally { $notices.Dispose() }
 foreach ($arch in 'aarch64','arm','i686','x86_64') {
     foreach ($library in 'libdirectunzip7z.so','libc++_shared.so') {
         $path = Join-Path $engine "android-binaries/$arch/$library"

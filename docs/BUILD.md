@@ -1,6 +1,6 @@
 # 在 Windows 上构建
 
-使用 Windows 10/11、PowerShell 7.2 以上版本、.NET Framework 4.7.2 以上版本和系统 Windows PowerShell 5.1。确认可用 `curl.exe`、`tar.exe` 和 `7z.exe`。构建脚本默认从 PATH 查找 7-Zip，也可指定已安装的 7-Zip 路径。
+使用 Windows 10/11、PowerShell 7.2 以上版本、.NET Framework 4.7.2 以上版本和系统 Windows PowerShell 5.1。确认可用 `curl.exe` 和 `7z.exe`。构建脚本默认从 PATH 查找 7-Zip，也可指定已安装的 7-Zip 路径。
 
 完整构建还需要 JDK 17、Android SDK Platform 35、Build Tools 35.0.0。自行安装 SDK 并按其许可配置环境。Android 界面测试另需 platform-tools 和可用的测试设备。使用与构建环境对应的实际路径替换下面的示例。
 
