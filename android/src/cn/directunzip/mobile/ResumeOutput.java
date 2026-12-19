@@ -97,17 +97,20 @@ final class ResumeOutput extends OutputStream implements VideoEngine.Checkpoint 
         try (OutputStream out = target; ProtectedParts file = saved) {
             if (file == null || invalid || position != length) return;
             cancel.check();
+            cancel.writing(0, length);
             file.sync();
             file.seek(0);
-            cancel.exporting();
             for (long left = length; left > 0; ) {
                 cancel.check();
                 int n = (int)Math.min(scratch.length, left);
                 file.readFully(scratch, 0, n);
                 out.write(scratch, 0, n);
                 left -= n;
+                cancel.writing(length - left, length);
             }
+            cancel.check();
             out.flush();
+            cancel.check();
             copied = true;
         }
         if (copied) part.delete();

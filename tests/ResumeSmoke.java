@@ -11,7 +11,19 @@ public final class ResumeSmoke {
 
     static class Interrupt implements ArchiveEngine.Cancellation {
         boolean stopped;
-        long resumed;
+        long resumed, writePosition = -1, writeTotal;
+        boolean sawPartialWrite;
+        public void writing(long done, long total) {
+            require(total > 0 && done >= 0 && done <= total);
+            if (done == 0) {
+                writeTotal = total;
+                sawPartialWrite = false;
+            } else {
+                require(total == writeTotal && done > writePosition);
+                if (done < total) sawPartialWrite = true;
+            }
+            writePosition = done;
+        }
         public void check() throws IOException {
             if (stopped) throw new InterruptedIOException();
         }
@@ -45,7 +57,24 @@ public final class ResumeSmoke {
         return bytes.toByteArray();
     }
 
+    static void checkProgress() {
+        TransferMeter meter = new TransferMeter();
+        long gib = 1024 * MIB;
+        require("解压 0%".equals(meter.update("解压", false, 0, 5 * gib, 0)));
+        require(meter.update("解压", false, 4 * gib, 5 * gib, 1000).contains("约剩 1 秒"));
+        require("最终写入 0%".equals(meter.update("解压", true, 0, 4 * gib, 1010)));
+        require(meter.update("解压", true, gib, 4 * gib, 2010).equals("最终写入 25%  1.00 GiB/秒 · 约剩 3 秒"));
+        require(meter.percent() == 25);
+        require(meter.update("解压", true, gib + 1, 4 * gib, 2011) == null);
+        String closing = meter.update("解压", true, 4 * gib, 4 * gib, 5000);
+        require(meter.percent() < 100 && closing.contains("正在保存") && !closing.contains("约剩"));
+        require("解压 90%".equals(meter.update("解压", false, 9 * gib / 2, 5 * gib, 5010)));
+        meter.reset();
+        require("封装 0%".equals(meter.update("封装", false, 0, gib, 5020)));
+    }
+
     public static void main(String[] args) throws Exception {
+        checkProgress();
         File root = new File(args[0]), video = new File(root, "android.mp4"), source = new File(root, "sample.bin");
         ResumeOutput.requireSpace(65 * MIB, MIB);
         try { ResumeOutput.requireSpace(65 * MIB - 1, MIB); throw new AssertionError(); }
@@ -60,6 +89,7 @@ public final class ResumeSmoke {
             require(length > 2 * MIB && length < source.length());
             write(root, data, cover, video, retry);
             require(retry.resumed == length && !checkpoint.exists());
+            require(retry.sawPartialWrite && retry.writePosition == video.length());
         }
         try { extract(root, video, new Interrupt()); throw new AssertionError(); }
         catch (InterruptedIOException expected) { }
@@ -84,8 +114,28 @@ public final class ResumeSmoke {
         bad.name = "../escape";
         try { ArchiveEngine.safeName(bad); throw new AssertionError(); }
         catch (IOException expected) { }
+        Interrupt stopWriting = new Interrupt() {
+            public void bytes(long done, long total) { }
+            public void writing(long done, long total) {
+                super.writing(done, total);
+                if (done > 0) stopped = true;
+            }
+        };
+        try { extract(root, video, stopWriting); throw new AssertionError(); }
+        catch (InterruptedIOException expected) { }
+        require(stopWriting.sawPartialWrite && stopWriting.writePosition < source.length());
+        require(checkpoint.exists() && ProtectedParts.logicalLength(checkpoint.length()) == source.length());
         require(Arrays.equals(Files.readAllBytes(source.toPath()), extract(root, video, retry)));
-        require(retry.resumed == length && !checkpoint.exists());
+        require(retry.resumed == source.length() && !checkpoint.exists());
+        require(retry.sawPartialWrite && retry.writePosition == source.length());
+
+        Interrupt direct = new Interrupt();
+        try (ResumeOutput out = new ResumeOutput(new ByteArrayOutputStream(), root, "small",
+                (size, extra) -> {}, direct)) {
+            out.prepare(1);
+            out.write(42);
+        }
+        require(direct.writePosition == -1);
         System.out.println("Android resumed interrupted packaging and extraction, matched all bytes and enforced the free-space reserve.");
     }
 }

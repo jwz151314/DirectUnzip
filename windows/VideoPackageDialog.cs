@@ -299,8 +299,8 @@ namespace DirectUnzip
                     {
                         if (operation != current || current.IsCancellationRequested || position != index) return;
                         progress.Value = (position * 100 + percent) / count;
-                        SetStatus("封装 " + (position + 1) + "/" + count + "  " + percent + "%  " + detail);
-                    });
+                        if (percent < 100) SetStatus((position + 1) + "/" + count + "  " + detail);
+                    }) { Operation = "封装" };
                     try
                     {
                         await Task.Run(() => EncryptedVideoWriter.CreateMany(batch ? new[] { source } : sources,

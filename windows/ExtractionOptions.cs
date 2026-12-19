@@ -67,6 +67,9 @@ namespace DirectUnzip
         private readonly IProgress<Tuple<int, string>> updates;
         private long previous;
         private double speed;
+        private bool writing;
+        private int lastPercent;
+        internal string Operation = "解压";
 
         internal TransferProgress(Action<int, string> update)
         {
@@ -90,28 +93,53 @@ namespace DirectUnzip
         internal static void Resuming(IProgress<int> progress, long size)
         {
             var meter = progress as TransferProgress;
-            if (meter != null) meter.updates.Report(Tuple.Create(0, "正在校验断点 " + MainForm.FormatSize(size)));
+            if (meter == null) return;
+            meter.clock.Reset();
+            meter.updates.Report(Tuple.Create(0, "正在校验断点 " + MainForm.FormatSize(size)));
         }
 
         internal static void Bytes(IProgress<int> progress, long done, long total)
         {
             var meter = progress as TransferProgress;
-            if (meter == null || total <= 0) return;
-            if (!meter.clock.IsRunning || done < meter.previous)
+            if (meter != null) meter.Update(false, done, total);
+        }
+
+        internal static void Writing(IProgress<int> progress, long done, long total)
+        {
+            var meter = progress as TransferProgress;
+            if (meter != null) meter.Update(true, done, total);
+        }
+
+        private void Update(bool finalWrite, long done, long total)
+        {
+            if (total <= 0) return;
+            // Extraction counts archive bytes. Publication counts the current file only.
+            bool start = !clock.IsRunning || writing != finalWrite || done < previous || done == 0;
+            if (start)
             {
-                meter.previous = 0;
-                meter.speed = 0;
-                meter.clock.Restart();
+                writing = finalWrite;
+                speed = 0;
+                previous = done;
+                clock.Restart();
             }
-            double elapsed = meter.clock.Elapsed.TotalSeconds;
-            if (elapsed < 0.25 || done <= meter.previous) return;
-            double current = (done - meter.previous) / elapsed;
-            meter.speed = meter.speed == 0 ? current : meter.speed * 0.7 + current * 0.3;
-            meter.previous = done;
-            meter.clock.Restart();
-            string detail = MainForm.FormatSize((long)meter.speed) + "/秒 · 约剩 " +
-                Math.Ceiling(Math.Max(0, total - done) / meter.speed).ToString("N0") + " 秒";
-            meter.updates.Report(Tuple.Create(Math.Min(99, (int)(done * 100.0 / total)), detail));
+            double elapsed = clock.Elapsed.TotalSeconds;
+            int percent = Math.Min(99, (int)(done * 100.0 / total));
+            if (!start && done < total && elapsed < 0.25 && percent - lastPercent < 10) return;
+            lastPercent = percent;
+            if (elapsed >= 0.25 && done > previous)
+            {
+                double current = (done - previous) / elapsed;
+                speed = speed == 0 ? current : speed * 0.7 + current * 0.3;
+                previous = done;
+                clock.Restart();
+            }
+            string text = (writing ? "最终写入" : Operation) + " " + percent + "%";
+            if (done == total)
+                text += writing ? "  正在保存文件…" : "  正在校验…";
+            else if (speed > 0)
+                text += "  " + MainForm.FormatSize((long)speed) + "/秒 · 约剩 " +
+                    Math.Ceiling((total - done) / speed).ToString("N0") + " 秒";
+            updates.Report(Tuple.Create(percent, text));
         }
     }
 }

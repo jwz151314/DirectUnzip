@@ -194,9 +194,10 @@ namespace DirectUnzip
             base.Dispose(disposing);
         }
 
-        internal static void Publish(string cache, string target, long expected, CancellationToken token)
+        internal static void Publish(string cache, string target, long expected, CancellationToken token, IProgress<int> progress)
         {
             token.ThrowIfCancellationRequested();
+            TransferProgress.Writing(progress, 0, expected);
             PublicTransfers.CheckSpace(Path.GetDirectoryName(target), expected);
             string temp = Path.Combine(Path.GetDirectoryName(target), Path.GetRandomFileName());
             bool created = false;
@@ -211,8 +212,10 @@ namespace DirectUnzip
                         token.ThrowIfCancellationRequested();
                         byte[] bytes = ReadBlock(input, output.Position);
                         output.Write(bytes, 0, bytes.Length);
+                        TransferProgress.Writing(progress, output.Position, expected);
                     }
                     if (output.Position != expected) throw Invalid();
+                    token.ThrowIfCancellationRequested();
                     output.Flush(true);
                 }
                 token.ThrowIfCancellationRequested();

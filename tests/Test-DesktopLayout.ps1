@@ -56,6 +56,43 @@ function Wait-ClientTask($Task) {
     $Task.GetAwaiter().GetResult() > $null
 }
 
+function Assert-ExtractionPhases($App, $Meter, $PhaseLog) {
+    $root = Join-Path ([IO.Path]::GetTempPath()) ('directunzip-progress-' + [guid]::NewGuid().ToString('N'))
+    $static = [Reflection.BindingFlags]'Static,NonPublic'
+    $policy = $App.GetType('DirectUnzip.PublicTransfers', $true)
+    $settings = $policy.GetField('Current', $static)
+    $saved = $settings.GetValue($null)
+    [IO.Directory]::CreateDirectory($root) > $null
+    try {
+        $settings.SetValue($null, [Activator]::CreateInstance($policy, $true))
+        $path = Join-Path $root 'progress.zip'
+        $archive = [IO.Compression.ZipFile]::Open($path, 'Create')
+        try {
+            $entry = $archive.CreateEntry('large.bin').Open()
+            try { $entry.Write([byte[]]::new(9MB),0,9MB) } finally { $entry.Dispose() }
+            $entry = $archive.CreateEntry('tail.bin').Open()
+            try { $entry.WriteByte(42) } finally { $entry.Dispose() }
+        } finally { $archive.Dispose() }
+        $phaseLog.Clear()
+        $extract = $App.GetType('DirectUnzip.ArchiveReader', $true).GetMethod('Extract', $static)
+        $result = $extract.Invoke($null, @($path.PSObject.BaseObject,$root.PSObject.BaseObject,'',$meter,[Threading.CancellationToken]::None))
+        [Windows.Forms.Application]::DoEvents()
+        $trace = $phaseLog -join '|'
+        if ($trace -notmatch '^解压 .*最终写入 0%.*最终写入 [1-9][0-9]?%.*正在保存.*解压 .*\|done$' -or
+            ($phaseLog -match '^最终写入 0%').Count -ne 1 -or
+            [IO.File]::ReadAllBytes((Join-Path $result 'tail.bin'))[0] -ne 42) {
+            throw "Unexpected multi-file extraction phases: $trace"
+        }
+    } finally {
+        $settings.SetValue($null, $saved)
+        $dir = Get-Item -LiteralPath $root
+        if ($dir.Parent.FullName -eq [IO.Path]::GetTempPath().TrimEnd('\') -and
+            $dir.Name -match '^directunzip-progress-[0-9a-f]{32}$' -and !($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            Remove-Item -LiteralPath $dir.FullName -Recurse -Force
+        }
+    }
+}
+
 function Assert-BatchPackaging($Dialog, $DialogType) {
     $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('directunzip-ui-pack-' + [Guid]::NewGuid().ToString('N'))
     [IO.Directory]::CreateDirectory($testRoot) > $null
@@ -119,7 +156,12 @@ try {
                 throw 'The Windows header should contain only the app name and format description.'
             }
             $sample = @{ Detail = ''; Percent = 0 }
-            $listener = [Action[int,string]]{ param($percent, $detail) $sample.Detail = $detail; $sample.Percent = $percent }
+            $phaseLog = [Collections.Generic.List[string]]::new()
+            $listener = [Action[int,string]]{ param($percent, $detail)
+                $sample.Detail = $detail
+                $sample.Percent = $percent
+                if ($percent -eq 100) { $phaseLog.Add('done') } else { $phaseLog.Add($detail) }
+            }
             $meter = $meterType.GetConstructors($windowFlags)[0].Invoke(@($listener))
             $bytesMethod = $meterType.GetMethod('Bytes', [Reflection.BindingFlags]'Static,NonPublic')
             $bytesMethod.Invoke($null, @($meter, [long]0, [long]4096))
@@ -129,6 +171,25 @@ try {
             if ($sample.Percent -ne 50 -or $sample.Detail -notmatch '/秒 · 约剩 .+ 秒') {
                 throw 'The transfer meter failed to report speed and remaining time.'
             }
+            $writing = $meterType.GetMethod('Writing', [Reflection.BindingFlags]'Static,NonPublic')
+            $writing.Invoke($null, @($meter, [long]0, [long]5GB))
+            [Windows.Forms.Application]::DoEvents()
+            if ($sample.Percent -ne 0 -or $sample.Detail -ne '最终写入 0%') { throw 'Write phase retained the old ETA.' }
+            Start-Sleep -Milliseconds 300
+            $writing.Invoke($null, @($meter, [long]3GB, [long]5GB))
+            [Windows.Forms.Application]::DoEvents()
+            if ($sample.Percent -ne 60 -or $sample.Detail -notmatch '^最终写入 60% .+/秒 · 约剩') {
+                throw 'Incorrect 64-bit final write progress.'
+            }
+            $writing.Invoke($null, @($meter, [long]5GB, [long]5GB))
+            [Windows.Forms.Application]::DoEvents()
+            if ($sample.Percent -ge 100 -or $sample.Detail -notmatch '正在保存' -or $sample.Detail -match '约剩') {
+                throw 'File reported complete before publication.'
+            }
+            $bytesMethod.Invoke($null, @($meter, [long]3072, [long]4096))
+            [Windows.Forms.Application]::DoEvents()
+            if ($sample.Percent -ne 75 -or $sample.Detail -ne '解压 75%') { throw 'Did not resume extraction after writing.' }
+            Assert-ExtractionPhases $app $meter $phaseLog
             Assert-ControlsFit $form ($mainControls + '选择文件后可预览包内内容')
             $normalSize = $form.Size
             $form.Size = $form.MinimumSize

@@ -448,7 +448,7 @@ namespace DirectUnzip
                             if (output.Position != item.Size || output.Length != item.Size)
                                 throw new InvalidDataException("解压文件长度不符。");
                         }
-                        if (checkpoint != null) ResumeFile.Publish(checkpoint, target, item.Size, token);
+                        if (checkpoint != null) ResumeFile.Publish(checkpoint, target, item.Size, token, progress);
                     }
                     token.ThrowIfCancellationRequested();
                     if (options != null && options.ExpandNested)

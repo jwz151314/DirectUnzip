@@ -148,7 +148,7 @@ namespace DirectUnzip
                     }
                 }
                 token.ThrowIfCancellationRequested();
-                if (resumable) ResumeFile.Publish(staging, outputPath, size, token);
+                if (resumable) ResumeFile.Publish(staging, outputPath, size, token, progress);
                 else
                     File.Move(staging, outputPath);
                 ownsStaging = false;

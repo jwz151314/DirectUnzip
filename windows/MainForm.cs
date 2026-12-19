@@ -10,7 +10,7 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("解读")]
 [assembly: System.Reflection.AssemblyDescription("在 Windows 上解压 ZIP、RAR、7z 和 MP4 内嵌 ZIP")]
-[assembly: System.Reflection.AssemblyVersion("1.15.2.0")]
+[assembly: System.Reflection.AssemblyVersion("1.15.3.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2")]
 
 namespace DirectUnzip
@@ -436,7 +436,7 @@ namespace DirectUnzip
                 if (progress.Style == ProgressBarStyle.Marquee)
                     progress.Style = ProgressBarStyle.Continuous;
                 progress.Value = percent;
-                if (percent < 100) SetStatus("解压 " + percent + "%  " + detail);
+                if (percent < 100) SetStatus(detail);
             });
             bool wrongPassword = false;
             try

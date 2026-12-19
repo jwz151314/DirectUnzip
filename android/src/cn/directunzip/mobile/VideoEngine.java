@@ -86,7 +86,7 @@ final class VideoEngine {
         ArchiveEngine.Progress addBytes = bytes -> {
             done[0] += bytes;
             cancel.bytes(done[0], total);
-            int percent = (int)(done[0] / (double)total * 99);
+            int percent = Math.min(99, (int)(done[0] * 100.0 / total));
             if (reported[0] != percent) { reported[0] = percent; progress.update(percent); }
         };
         video.position(0);

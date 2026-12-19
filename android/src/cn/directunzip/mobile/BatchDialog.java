@@ -96,7 +96,7 @@ final class BatchDialog {
             for (int i = 0; i < selected.size(); i++) {
                 if (task.cancelled) break;
                 Item item = selected.get(i);
-                int index = i;
+                task.startItem("解压", i, selected.size());
                 task.status("正在读取或解压 " + item.name);
                 try (AndroidFiles.ArchiveInput file = AndroidFiles.openArchive(activity, item.source, task)) {
                     ArchiveEngine.Package archive = file.inspect(code, task);
@@ -106,7 +106,7 @@ final class BatchDialog {
                     } else {
                         String name = AndroidFiles.fileName(AndroidFiles.withoutExtension(item.name), "解压结果");
                         String result = activity.publishExtraction(file, archive, code, destination, name,
-                                percent -> task.progress((index * 100 + percent) / selected.size()), task);
+                                task::progress, task);
                         item.details = "已保存到「" + result + "」。";
                         item.state = State.COMPLETED;
                     }

@@ -1,6 +1,7 @@
 package cn.directunzip.mobile;
 
 import android.app.Activity;
+import static cn.directunzip.mobile.TransferMeter.formatSize;
 import android.app.AlertDialog;
 import android.content.*;
 import android.content.res.ColorStateList;
@@ -62,34 +63,44 @@ public final class MainActivity extends Activity {
         final boolean expand = nested.isChecked();
         final TransferPolicy policy = new TransferPolicy(MainActivity.this, config);
         final AndroidFiles.Tree.Expansion budget = policy.budget;
-        @Override public void resuming(long size) { status("正在校验断点 " + formatSize(size)); }
-        @Override public void exporting() { status("正在保存到输出目录…"); }
-        long lastTime, lastDone;
-        double speed;
-        @Override public void bytes(long done, long total) {
-            long now = android.os.SystemClock.elapsedRealtime();
-            if (lastTime == 0 || done < lastDone) {
-                lastTime = now;
-                lastDone = done;
-                speed = 0;
-                return;
-            }
-            if (now - lastTime < 300 || done <= lastDone) return;
-            double current = (done - lastDone) * 1000.0 / (now - lastTime);
-            speed = speed == 0 ? current : speed * 0.7 + current * 0.3;
-            lastTime = now;
-            lastDone = done;
-            long seconds = (long)Math.ceil(Math.max(0, total - done) / speed);
-            status(formatSize((long)speed) + "/秒 · 约剩 " + seconds + " 秒");
+        private String operation = "解压";
+        private int index, count = 1, lastPercent = -1;
+        private final TransferMeter meter = new TransferMeter();
+
+        void startItem(String label, int position, int items) {
+            operation = label;
+            index = position;
+            count = items;
+            meter.reset();
+            lastPercent = -1;
         }
+
+        @Override public void resuming(long size) {
+            meter.reset();
+            status("正在校验断点 " + formatSize(size));
+        }
+
+        @Override public void bytes(long done, long total) { transfer(false, done, total); }
+        @Override public void writing(long done, long total) { transfer(true, done, total); }
+
+        private void transfer(boolean finalWrite, long done, long total) {
+            String text = meter.update(operation, finalWrite, done, total, android.os.SystemClock.elapsedRealtime());
+            if (text == null) return;
+            progress(meter.percent());
+            status((count > 1 ? (index + 1) + "/" + count + "  " : "") + text);
+        }
+
         @Override public void check() throws IOException {
             if (cancelled) throw new InterruptedIOException("操作已取消。");
         }
         void progress(int percent) {
+            int overall = (int)((index * 100L + percent) / count);
+            if (overall == lastPercent) return;
+            lastPercent = overall;
             runOnUiThread(() -> {
                 if (active != this || cancelled) return;
                 progress.setIndeterminate(false);
-                progress.setProgress(percent);
+                progress.setProgress(overall);
             });
         }
         void status(String message) {
@@ -664,7 +675,7 @@ public final class MainActivity extends Activity {
         form.addView(clear, spaced(8));
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("高级设置").setView(scroll)
                 .setNeutralButton("关于", (dialogView, whichButton) -> new AlertDialog.Builder(this)
-                        .setTitle("解读 1.15.2")
+                        .setTitle("解读 1.15.3")
                         .setMessage("原创代码采用 GPL-3.0-only。文件和解压码在本机处理。\n\n"
                             + "7-Zip 26.06 © Igor Pavlov，含 LGPL、BSD 和 unRAR 相关条款。"
                             + "Android 组件来自 Termux，使用 LLVM libc++。\n"
@@ -857,7 +868,7 @@ public final class MainActivity extends Activity {
                         task.check();
                         List<VideoEngine.SourceEntry> group = groups.get(i);
                         if (group == null) continue;
-                        int index = i;
+                        task.startItem("封装", i, groups.size());
                         Uri target = null;
                         boolean success = false;
                         try {
@@ -874,7 +885,7 @@ public final class MainActivity extends Activity {
                             String identity = packVideo + "\n" + (batchMode ? inputs.get(i) : inputs);
                             try (OutputStream destination = task.policy.video(raw, target, identity, task)) {
                                 VideoEngine.create(group, video.channel, secret, destination,
-                                        percent -> task.progress((index * 100 + percent) / groups.size()), task);
+                                        task::progress, task);
                             }
                             completed.add(target);
                             success = true;
@@ -909,11 +920,11 @@ public final class MainActivity extends Activity {
         begin("正在校验封装内的文件…", task -> {
             long count = 0, size = 0;
             for (int i = 0; i < videos.size(); i++) {
-                int index = i;
+                task.startItem("验证", i, videos.size());
                 Uri uri = videos.get(i);
                 try (AndroidFiles.Input video = AndroidFiles.open(this, uri, task)) {
                     ArchiveEngine.Package verified = ArchiveEngine.verifyVideo(video.channel, secret,
-                            percent -> task.progress((index * 100 + percent) / videos.size()), task);
+                            task::progress, task);
                     count += verified.items.size();
                     size += verified.total;
                 } catch (Exception error) {
@@ -933,16 +944,6 @@ public final class MainActivity extends Activity {
     private void showVerification(String title, String message, boolean error) {
         setStatus(title + "。 " + message, error);
         new AlertDialog.Builder(this).setTitle(title).setMessage(message).setPositiveButton("完成", null).show();
-    }
-
-    private static String formatSize(long bytes) {
-        if (bytes < 1024) return bytes + " B";
-        double size = bytes;
-        for (String unit : new String[] { "KiB", "MiB", "GiB", "TiB" }) {
-            size /= 1024;
-            if (size < 1024 || "TiB".equals(unit)) return String.format(Locale.ROOT, "%.2f %s", size, unit);
-        }
-        return bytes + " B";
     }
 
     @Override protected void onDestroy() {

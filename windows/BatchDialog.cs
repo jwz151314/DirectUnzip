@@ -198,7 +198,7 @@ namespace DirectUnzip
                     var updates = new TransferProgress((value, detail) =>
                     {
                         if (operation != null && !token.IsCancellationRequested && value < 100)
-                            status.Text = "解压 " + value + "%  " + detail + "  " + item.Text;
+                            status.Text = detail + "  " + item.Text;
                     });
                     try
                     {

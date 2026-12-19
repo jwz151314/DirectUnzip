@@ -24,7 +24,7 @@ final class ArchiveEngine {
         void check() throws IOException;
         default void bytes(long done, long total) { }
         default void resuming(long size) { }
-        default void exporting() { }
+        default void writing(long done, long total) { }
     }
     interface Progress { void update(int percent); }
     interface OutputTree {
@@ -284,7 +284,7 @@ final class ArchiveEngine {
                     written += count;
                     done += count;
                     cancel.bytes(done, archive.total);
-                    int percent = (int)(done / (double)archive.total * 99);
+                    int percent = Math.min(99, (int)(done * 100.0 / archive.total));
                     if (percent != reported) { progress.update(percent); reported = percent; }
                 }
                 packed.verify(cancel);
