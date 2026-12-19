@@ -69,13 +69,16 @@ namespace DirectUnzip
 
         internal static ZipPackage Inspect(string path, CancellationToken token)
         {
-            using (var input = File.OpenRead(path))
+            using (var input = File.OpenRead(VolumeSet.Find(path).Lead))
                 return ReadPackage(input, null, token);
         }
 
         internal static ZipPackage ReadPackage(FileStream input, string password, CancellationToken token)
         {
-            string format = NativeArchiveReader.Detect(input);
+            var parts = VolumeSet.Find(input.Name);
+            string format = parts.Format == "RAR" || parts.Format == null ? NativeArchiveReader.Detect(input) : parts.Format;
+            if (parts.Format == "RAR" && format != "Rar" && format != "Rar5")
+                throw new InvalidDataException("分卷 RAR 文件头无效。");
             return format == null ? ReadDirectory(input, token) : NativeArchiveReader.Inspect(input.Name, format, password, token);
         }
 
@@ -329,6 +332,8 @@ namespace DirectUnzip
             IProgress<int> progress, CancellationToken token, bool deferEncrypted,
             ExtractionOptions options = null, int depth = 0)
         {
+            var volumes = VolumeSet.Find(path);
+            path = volumes.Lead;
             using (var input = File.OpenRead(path))
             {
                 // Inspect nested files before deciding whether to reuse the outer video's code.
@@ -357,7 +362,7 @@ namespace DirectUnzip
                 destination = Path.GetFullPath(destination);
                 if (!Directory.Exists(destination))
                     throw new DirectoryNotFoundException("请选择一个存在的输出目录。");
-                string baseName = Path.GetFileNameWithoutExtension(path).TrimEnd(' ', '.');
+                string baseName = volumes.Stem.TrimEnd(' ', '.');
                 if (string.IsNullOrEmpty(baseName)) baseName = "解压结果";
                 string staging;
                 do
@@ -378,8 +383,8 @@ namespace DirectUnzip
                     paths.Add(target);
                 }
 
-                string identity = "extract\n" + input.Name + "\n" + input.Length + "\n" + destination + "\n";
-                if (HighExpansion(archive.TotalSize, input.Length))
+                string identity = "extract\n" + input.Name + "\n" + volumes.Bytes + "\n" + destination + "\n";
+                if (HighExpansion(archive.TotalSize, volumes.Bytes))
                     throw new InvalidDataException("解压体积异常，已停止。请检查来源，或仅选择需要的少量文件。");
                 if (options != null)
                     foreach (ZipItem member in archive.Items)

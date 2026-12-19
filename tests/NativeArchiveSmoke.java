@@ -1,5 +1,6 @@
 package cn.directunzip.mobile;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -19,7 +20,36 @@ final class NativeArchiveSmoke {
         check(engine, root, "encrypted-rar4.rar", "12345678", false, "foo.txt", "data of foo.txt\n");
         check(engine, root, "headers-rar4.rar", "12345678", true, "bar.txt", "data of bar.txt\n");
         check(engine, root, "headers-rar5.rar", "Demo-Code-For-Test", true, "secure.txt", "RAR5 integration fixture\n");
+        for (String[] group : new String[][] {{"demo.part2.rar","demo.part1.rar"}, {"demo.zip","demo.z01"}})
+            checkVolumes(engine, root, group);
+        for (String type : new String[]{"zip","7z"}) {
+            String[] group = root.toFile().list((dir, name) -> name.startsWith("pieces." + type + "."));
+            checkVolumes(engine, root, group);
+        }
+        for (String[] bad : new String[][] {{"demo.z01","other.zip"},{"x.001","x.003"},{"x.part1.rar","x.part1.rar"}}) {
+            try { new VolumeSet(Arrays.asList(bad)); throw new AssertionError("Invalid volumes accepted"); }
+            catch (IOException expected) { }
+        }
         System.out.println("Android adapter extracted plain and encrypted RAR and 7z and rejected incorrect codes.");
+    }
+
+    private static void checkVolumes(File engine, Path root, String[] group) throws Exception {
+        VolumeSet set = new VolumeSet(Arrays.asList(group));
+        Path folder = Files.createTempDirectory(root, "parts");
+        long total = 0;
+        for (int i = 0; i < group.length; i++)
+            total += Files.size(Files.copy(root.resolve(group[set.indices.get(i)]), folder.resolve(set.names.get(i))));
+        File lead = folder.resolve(set.names.get(set.lead)).toFile();
+        NativeArchiveReader reader = new NativeArchiveReader(engine, lead, set.type.equals("RAR") ? "Rar" : set.type,
+                group.length, total);
+        ArchiveEngine.Package archive = reader.inspect(null, () -> {});
+        if (archive.end != total || archive.unsupported || archive.items.size() != 1) throw new AssertionError("Volume index");
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        reader.extract(archive, null, new ArchiveEngine.OutputTree() {
+            public void directory(String path) { throw new AssertionError(path); }
+            public OutputStream file(String path) { return bytes; }
+        }, percent -> {}, () -> {});
+        if (!bytes.toString("UTF-8").equals("hello volumes!")) throw new AssertionError("Split data mismatch");
     }
 
     private static void check(File engine, Path root, String name, String code, boolean hidden,

@@ -53,7 +53,30 @@ try {
     $extract = $reader.GetMethod('Extract', $methods)
     $cancel = [Threading.CancellationToken]::None
     $progress = [Progress[int]]::new()
+    # Two stored members spanning their volume boundary: "hello volumes!" in demo.txt.
+    [IO.File]::WriteAllBytes("$work/demo.part1.rar",[Convert]::FromHexString('526172211a07005a6e7311010d0000000000000073297402802800070000000e0000000254ed573f00002150143008002000000064656d6f2e74787468656c6c6f207661d77b01000700'))
+    [IO.File]::WriteAllBytes("$work/demo.part2.rar",[Convert]::FromHexString('526172211a0700197a7311000d00000000000000e3ba7401802800070000000e000000024661863e00002150143008002000000064656d6f2e7478746f6c756d65732104b07b00000700'))
+    [IO.File]::WriteAllBytes("$work/demo.z01",[Convert]::FromHexString('504b0708504b0304140000000000000021504661863e0e0000000e0000000800000064656d6f2e74787468656c6c6f2076'))
+    [IO.File]::WriteAllBytes("$work/demo.zip",[Convert]::FromHexString('6f6c756d657321504b01021400140000000000000021504661863e0e0000000e00000008000000000000000000000000000400000064656d6f2e747874504b0506010001000100010036000000070000000000'))
+    [IO.File]::WriteAllText("$work/demo.txt",'hello volumes!')
+    foreach ($kind in 'zip','7z') {
+        & $engine a "-t$kind" -v80b -bso0 "$work/pieces.$kind" "$work/demo.txt"
+        if ($LASTEXITCODE) {throw 'Unable to create numbered volumes'}
+    }
+    foreach ($bad in 'missing.002','missing.z01','missing.part2.rar') {
+        [IO.File]::WriteAllText("$work/$bad",'bad')
+        try {
+            $null = Invoke-ArchiveMethod $inspect @("$work/$bad",$cancel)
+            throw 'Missing volume accepted'
+        } catch {
+            if ($_.Exception.GetBaseException().Message -notmatch '缺少') { throw }
+        }
+    }
     $cases = @(
+        @('demo.z01', $null, $false, 'demo.txt', 'hello volumes!'),
+        @('demo.part2.rar', $null, $false, 'demo.txt', 'hello volumes!'),
+        @('pieces.zip.001', $null, $false, 'demo.txt', 'hello volumes!'),
+        @('pieces.7z.002', $null, $false, 'demo.txt', 'hello volumes!'),
         @('plain.7z', $null, $false, '包/示例 [1].txt', "7z integration fixture`n"),
         @('encrypted.7z', $password, $true, '包/示例 [1].txt', "7z integration fixture`n"),
         @('plain-rar5.rar', $null, $false, 'helloworld.txt', "hello libarchive test suite!`n"),
@@ -84,7 +107,7 @@ try {
 
     $android = Join-Path $project 'android/src/cn/directunzip/mobile'
     & (Join-Path $JdkDir 'bin/javac.exe') -encoding UTF-8 -d $work `
-        (Join-Path $android 'ArchiveEngine.java') (Join-Path $android 'NativeArchiveReader.java') `
+        (Join-Path $android 'ArchiveEngine.java') (Join-Path $android 'NativeArchiveReader.java') (Join-Path $android 'VolumeSet.java') `
         (Join-Path $PSScriptRoot 'NativeArchiveSmoke.java')
     if ($LASTEXITCODE -ne 0) { throw 'Unable to compile the Android archive integration test.' }
     $password | Set-Content -LiteralPath "$work/fixture-code.txt" -Encoding utf8NoBOM

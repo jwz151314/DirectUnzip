@@ -88,6 +88,7 @@ final class AndroidFiles {
         private final Input original;
         private final File snapshot;
         private final NativeArchiveReader nativeReader;
+        private File parts;
 
         private ArchiveInput(Input original, File snapshot, NativeArchiveReader nativeReader) {
             this.original = original;
@@ -107,7 +108,62 @@ final class AndroidFiles {
 
         @Override public void close() throws IOException {
             try { original.close(); }
-            finally { if (snapshot != null && snapshot != original.temporary) snapshot.delete(); }
+            finally {
+                if (snapshot != null && snapshot != original.temporary) snapshot.delete();
+                if (parts != null) cleanParts(parts);
+            }
+        }
+    }
+
+    private static void cleanParts(File folder) {
+        File[] files = folder.listFiles();
+        if (files != null) for (File file : files) file.delete();
+        folder.delete();
+    }
+
+    static ArchiveInput openVolumes(Context context, List<Uri> sources, VolumeSet set,
+            ArchiveEngine.Cancellation cancel) throws IOException {
+        File folder = new File(context.getCacheDir(), "parts-" + UUID.randomUUID());
+        if (!folder.mkdir()) throw new IOException("无法创建分卷缓存。");
+        boolean ready = false;
+        Input input = null;
+        try {
+            byte[] buffer = new byte[ArchiveEngine.BLOCK];
+            long total = 0;
+            for (int i = 0; i < set.names.size(); i++) {
+                cancel.check();
+                Uri uri = sources.get(set.indices.get(i));
+                File part = new File(folder, set.names.get(i));
+                try (InputStream from = context.getContentResolver().openInputStream(uri);
+                     OutputStream to = new FileOutputStream(part)) {
+                    if (from == null) throw new IOException("无法打开分卷。");
+                    long untilCheck = 0;
+                    for (int count; (count = from.read(buffer)) >= 0;) {
+                        cancel.check();
+                        if (untilCheck <= 0) {
+                            untilCheck = 8L << 20;
+                            ResumeOutput.requireSpace(folder.getUsableSpace(), untilCheck);
+                        }
+                        to.write(buffer, 0, count);
+                        untilCheck -= count;
+                    }
+                }
+                if (part.length() == 0) throw new IOException("分卷为空。");
+                total = Math.addExact(total, part.length());
+            }
+            File lead = new File(folder, set.names.get(set.lead));
+            input = new Input(new FileInputStream(lead), null);
+            String type = "RAR".equals(set.type) ? NativeArchiveReader.detect(input.channel) : set.type;
+            if (type == null || ("RAR".equals(set.type) && !type.startsWith("Rar")))
+                throw new IOException("分卷 RAR 文件头无效。");
+            File engine = new File(context.getApplicationInfo().nativeLibraryDir, "libdirectunzip7z.so");
+            ArchiveInput result = new ArchiveInput(input, null,
+                    new NativeArchiveReader(engine, lead, type, sources.size(), total));
+            result.parts = folder;
+            ready = true;
+            return result;
+        } finally {
+            if (!ready) try { if (input != null) input.close(); } finally { cleanParts(folder); }
         }
     }
 

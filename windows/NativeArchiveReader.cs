@@ -26,7 +26,9 @@ namespace DirectUnzip
 
         internal static ZipPackage Inspect(string path, string format, string password, CancellationToken token)
         {
-            var package = new ZipPackage { NativeFormat = format, Format = format == "7z" ? "7z" : "RAR" };
+            var volumes = VolumeSet.Find(path);
+            var package = new ZipPackage { NativeFormat = format, Format = format == "7z" ? "7z" :
+                format == "Split" || format == "zip" ? "分卷" : "RAR" };
             string listing = null;
             try
             {
@@ -43,9 +45,22 @@ namespace DirectUnzip
             int marker = listing.IndexOf("----------\n", StringComparison.Ordinal);
             if (marker < 0) throw new InvalidDataException("无法读取压缩包的文件列表。");
             string header = listing.Substring(0, marker);
-            if (header.Split('\n').Any(line => line == "Volume = +" || line == "Multivolume = +"
-                || line.StartsWith("Volumes = ", StringComparison.Ordinal) && line != "Volumes = 1"))
-                throw new InvalidDataException("当前只支持单卷 RAR 和 7z 压缩包。");
+            string[] lines = header.Split('\n');
+            if (lines.Any(line => line == "ERRORS:" || line.StartsWith("Missing volume", StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException("缺卷或分卷已损坏。");
+            if (volumes.Count > 1)
+            {
+                if (!lines.Contains("Volumes = " + volumes.Count))
+                    throw new InvalidDataException("分卷数量不符，请检查缺卷或多余文件。");
+                if (format == "Split" && (!lines.Contains("Type = Split") ||
+                    !lines.Contains("Type = 7z") && !lines.Contains("Type = zip")))
+                    throw new InvalidDataException("数字分卷仅支持 ZIP、7z。");
+                package.Format = (lines.Contains("Type = 7z") ? "7z" : lines.Contains("Type = zip") ? "ZIP" : "RAR")
+                    + " · " + volumes.Count + " 卷";
+            }
+            else if (lines.Any(line => line == "Volume = +" || line == "Multivolume = +" ||
+                line.StartsWith("Volumes = ", StringComparison.Ordinal) && line != "Volumes = 1"))
+                throw new InvalidDataException("请从第一卷打开并检查分卷是否齐全。");
 
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (string record in listing.Substring(marker + 11).Split(new[] { "\n\n" }, StringSplitOptions.RemoveEmptyEntries))
@@ -105,6 +120,7 @@ namespace DirectUnzip
             if (!string.IsNullOrEmpty(password) && (password.IndexOfAny(new[] { '\r', '\n', '\0' }) >= 0 || Encoding.UTF8.GetByteCount(password) > 4096))
                 throw new InvalidDataException("原生引擎需要单行密码，最多 4096 字节。");
             var arguments = new List<string> { command, "-t" + format, "-sccUTF-8", "-bsp0", "-y" };
+            if (format == "Split") arguments.Remove("-tSplit");
             arguments.AddRange(options);
             arguments.Add("--");
             arguments.Add(path);
@@ -135,6 +151,8 @@ namespace DirectUnzip
                     if (process.ExitCode == 0) return;
                     if (message.IndexOf("wrong password", StringComparison.OrdinalIgnoreCase) >= 0)
                         throw new ArchivePasswordException();
+                    if (format == "Split" || format == "zip" || VolumeSet.Find(path).Count > 1)
+                        throw new InvalidDataException("无法读取分卷，请检查是否缺卷、损坏或编号不连续。");
                     throw new InvalidDataException("无法读取所选 " + (format == "7z" ? "7z" : "RAR") + " 压缩包或其中的文件。");
                 }
                 catch (IOException) { token.ThrowIfCancellationRequested(); throw; }

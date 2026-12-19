@@ -10,8 +10,16 @@ import java.util.concurrent.FutureTask;
 final class NativeArchiveReader {
     private final File engine, source;
     private final String type;
+    private final int volumes;
+    private final long length;
 
     NativeArchiveReader(File engine, File source, String type) {
+        this(engine, source, type, 1, source.length());
+    }
+
+    NativeArchiveReader(File engine, File source, String type, int volumes, long length) {
+        this.volumes = volumes;
+        this.length = length;
         this.engine = engine;
         this.source = source;
         this.type = type;
@@ -30,7 +38,8 @@ final class NativeArchiveReader {
     ArchiveEngine.Package inspect(String code, ArchiveEngine.Cancellation cancel) throws IOException {
         ArchiveEngine.Package archive = new ArchiveEngine.Package();
         archive.nativeFormat = "7z".equals(type) ? "7z" : "RAR";
-        archive.end = source.length();
+        archive.end = length;
+        if (volumes > 1) archive.nativeFormat = "分卷";
         String[] listing = { "" };
         try {
             run("l", code, cancel, input -> listing[0] = text(input, 16 * 1024 * 1024, false), "-slt");
@@ -42,10 +51,19 @@ final class NativeArchiveReader {
         }
         int marker = listing[0].indexOf("----------\n");
         if (marker < 0) throw new IOException("无法读取压缩包的文件列表。");
-        for (String line : listing[0].substring(0, marker).split("\n")) {
+        List<String> header = Arrays.asList(listing[0].substring(0, marker).split("\n"));
+        if (header.contains("ERRORS:")) throw new IOException("缺卷或分卷损坏。");
+        if (volumes > 1) {
+            if (!header.contains("Volumes = " + volumes)) throw new IOException("分卷数量不符，请检查缺卷或多余文件。");
+            if ("Split".equals(type) && (!header.contains("Type = Split") ||
+                    !header.contains("Type = 7z") && !header.contains("Type = zip")))
+                throw new IOException("数字分卷仅支持 ZIP、7z。");
+            archive.nativeFormat = (header.contains("Type = 7z") ? "7z" : header.contains("Type = zip") ? "ZIP" : "RAR")
+                    + " · " + volumes + " 卷";
+        } else for (String line : header) {
             if ("Volume = +".equals(line) || "Multivolume = +".equals(line)
                     || (line.startsWith("Volumes = ") && !"Volumes = 1".equals(line)))
-                throw new IOException("当前只支持单卷 RAR 和 7z 压缩包。");
+                throw new IOException("请在「选择文件」中一次选齐全部分卷。");
         }
         Set<String> names = new HashSet<>();
         for (String record : listing[0].substring(marker + 11).split("\n\n")) {
@@ -129,6 +147,7 @@ final class NativeArchiveReader {
         if (!engine.isFile()) throw new IOException("软件缺少内置的 RAR、7z 解压组件。");
         List<String> args = new ArrayList<>(Arrays.asList(engine.getAbsolutePath(), command, "-t" + type, "-sccUTF-8",
                 "-bsp0", "-y"));
+        if ("Split".equals(type)) args.remove("-tSplit");
         Collections.addAll(args, switches);
         args.add("--");
         args.add(source.getAbsolutePath());
@@ -166,6 +185,7 @@ final class NativeArchiveReader {
             cancel.check();
             if (status == 0) return;
             if (message.toLowerCase(Locale.ROOT).contains("wrong password")) throw new ArchiveEngine.WrongCode();
+            if (volumes > 1) throw new IOException("无法读取分卷，请检查是否缺卷、损坏或编号不连续。");
             throw new IOException("无法读取所选 " + ("7z".equals(type) ? "7z" : "RAR") + " 压缩包或其中的文件。");
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();

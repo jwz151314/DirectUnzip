@@ -80,7 +80,7 @@ namespace DirectUnzip
                 {
                     dialog.Title = "选择要识别的文件";
                     dialog.Multiselect = true;
-                    dialog.Filter = "压缩包和 MP4|*.zip;*.rar;*.7z;*.mp4|所有文件|*.*";
+                    dialog.Filter = "压缩包和 MP4|*.zip;*.rar;*.7z;*.mp4;*.001;*.z01|所有文件|*.*";
                     if (dialog.ShowDialog(this) == DialogResult.OK)
                         await OpenFiles(dialog.FileNames);
                 }
@@ -301,6 +301,8 @@ namespace DirectUnzip
 
         private async Task OpenFiles(string[] files)
         {
+            try { files = await Task.Run(() => files.Select(p => VolumeSet.Find(p).Lead).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()); }
+            catch (Exception error) { SetStatus(error.Message, true); return; }
             if (files.Length == 1)
             {
                 await LoadFile(files[0]);
@@ -320,7 +322,8 @@ namespace DirectUnzip
                 return;
             }
 
-            path = Path.GetFullPath(path);
+            try { path = VolumeSet.Find(path).Lead; }
+            catch (Exception error) { SetStatus(error.Message, true); return; }
             input.Text = path;
             destination.Text = Path.GetDirectoryName(path);
             password.Clear();

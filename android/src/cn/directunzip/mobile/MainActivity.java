@@ -48,6 +48,8 @@ public final class MainActivity extends Activity {
     private final LinkedHashMap<Uri, Boolean> packInputs = new LinkedHashMap<>();
     private CheckBox separate;
     private String selectedLabel, videoCode;
+    private List<Uri> parts;
+    private VolumeSet volumes;
     private ArchiveEngine.Package archive;
     private Job active;
     private Runnable afterFolder;
@@ -159,7 +161,7 @@ public final class MainActivity extends Activity {
         sourceTitle.addView(batchButton);
         fileSection.addView(sourceTitle, wide());
         LinearLayout pick = row();
-        selectedName = text("尚未选择文件", 14, MUTED);
+        selectedName = text("分卷请长按并选齐整组", 14, MUTED);
         selectedName.setMaxLines(2);
         selectedName.setEllipsize(TextUtils.TruncateAt.END);
         pick.addView(selectedName, weighted());
@@ -450,7 +452,7 @@ public final class MainActivity extends Activity {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*");
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-        if (action == BATCH || action == PACK_SOURCE) intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        if (action == BATCH || action == PACK_SOURCE || action == OPEN) intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         startActivityForResult(intent, action);
     }
 
@@ -466,13 +468,13 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (result != RESULT_OK || data == null || (request != BATCH && request != PACK_SOURCE && data.getData() == null)) {
+        if (result != RESULT_OK || data == null || (request != OPEN && request != BATCH && request != PACK_SOURCE && data.getData() == null)) {
             if (request == FOLDER) afterFolder = null;
             if (request == SAVE_VIDEO || request == PACK_OUTPUT) videoCode = null;
             return;
         }
         Uri uri = data.getData();
-        if (request == BATCH || request == PACK_SOURCE) {
+        if (request == BATCH || request == PACK_SOURCE || (request == OPEN && data.getClipData() != null)) {
             Set<Uri> sources = new LinkedHashSet<>();
             ClipData clips = data.getClipData();
             if (clips != null) {
@@ -482,7 +484,19 @@ public final class MainActivity extends Activity {
                 }
             }
             if (uri != null) sources.add(uri);
-            if (request == PACK_SOURCE) {
+            if (request == OPEN) {
+                if (sources.size() == 1) load(sources.iterator().next());
+                else if (!sources.isEmpty()) {
+                    try {
+                        List<String> labels = new ArrayList<>();
+                        for (Uri source : sources) labels.add(label(source));
+                        VolumeSet group = new VolumeSet(labels);
+                        parts = new ArrayList<>(sources);
+                        volumes = group;
+                        loadSelected(parts.get(group.indices.get(group.lead)));
+                    } catch (IOException error) { setStatus(error.getMessage(), true); }
+                }
+            } else if (request == PACK_SOURCE) {
                 for (Uri source : sources) packInputs.put(source, false);
                 if (packInputLabel != null) packInputLabel.setText(packSourceName());
             } else if (!sources.isEmpty()) {
@@ -491,6 +505,7 @@ public final class MainActivity extends Activity {
             }
             return;
         }
+        if (uri == null) return;
         if (request != SAVE_VIDEO) {
             try { getContentResolver().takePersistableUriPermission(uri,
                     data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION)); }
@@ -547,7 +562,19 @@ public final class MainActivity extends Activity {
                 : "输出目录 · " + AndroidFiles.name(getContentResolver(), AndroidFiles.root(outputTree), "已授权目录"));
     }
 
+    private AndroidFiles.ArchiveInput openSelected(Job task) throws IOException {
+        if (volumes == null) return AndroidFiles.openArchive(this, selected, task);
+        task.status("正在缓存 " + parts.size() + " 卷，请留出足够空间…");
+        return AndroidFiles.openVolumes(this, parts, volumes, task);
+    }
+
     private void load(Uri uri) {
+        parts = null;
+        volumes = null;
+        loadSelected(uri);
+    }
+
+    private void loadSelected(Uri uri) {
         if (active != null) return;
         selected = uri;
         selection = null;
@@ -559,7 +586,9 @@ public final class MainActivity extends Activity {
         preview.setText("识别后可预览包内内容");
         begin("正在识别压缩包…", task -> {
             ArchiveEngine.Package found;
-            try (AndroidFiles.ArchiveInput file = AndroidFiles.openArchive(this, uri, task)) {
+            if (volumes == null && selectedLabel.matches("(?i).+\\.(part[0-9]+\\.rar|z[0-9]{2,}|[0-9]{3,})"))
+                throw new IOException("请长按文件，一次选齐同一组分卷，包括 ZIP 末卷。");
+            try (AndroidFiles.ArchiveInput file = openSelected(task)) {
                 found = file.inspect(null, task);
             }
             return () -> {
@@ -590,7 +619,7 @@ public final class MainActivity extends Activity {
         String entered = code.getText().toString();
         if (entered.isEmpty()) { setStatus("请输入解压码以查看加密目录。", true); return; }
         begin("正在读取加密目录…", task -> {
-            try (AndroidFiles.ArchiveInput file = AndroidFiles.openArchive(this, selected, task)) {
+            try (AndroidFiles.ArchiveInput file = openSelected(task)) {
                 ArchiveEngine.Package unlocked = file.inspect(entered, task);
                 if (unlocked.hiddenDirectory) throw new IOException("无法读取加密目录。");
                 return () -> {
@@ -614,7 +643,7 @@ public final class MainActivity extends Activity {
     }
 
     String extractionName() {
-        return AndroidFiles.fileName(AndroidFiles.withoutExtension(selectedLabel), "解压结果");
+        return AndroidFiles.fileName(volumes == null ? AndroidFiles.withoutExtension(selectedLabel) : volumes.stem, "解压结果");
     }
 
     private EditText limitField(LinearLayout form, String title, String key, int fallback) {
@@ -737,7 +766,7 @@ public final class MainActivity extends Activity {
         Uri source = selected, destination = outputTree;
         String name = extractionName();
         begin("正在解压…", task -> {
-            try (AndroidFiles.ArchiveInput file = AndroidFiles.openArchive(this, source, task)) {
+            try (AndroidFiles.ArchiveInput file = openSelected(task)) {
                 return saveExtraction(file, file.inspect(entered, task), entered, destination, name, task);
             }
         });
