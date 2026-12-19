@@ -10,7 +10,7 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("解读")]
 [assembly: System.Reflection.AssemblyDescription("在 Windows 上解压 ZIP、RAR、7z 和 MP4 内嵌 ZIP")]
-[assembly: System.Reflection.AssemblyVersion("1.16.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.17.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2")]
 
 namespace DirectUnzip
@@ -51,6 +51,7 @@ namespace DirectUnzip
         private ZipPackage archive;
         private HashSet<string> selection;
         private readonly Button pickMembers = new Button { Text = "目录树与选择…" };
+        private readonly Button organize = new Button { Text = "整理与历史", Dock = DockStyle.Fill };
         private readonly Button advanced = new Button { Text = "高级设置", Dock = DockStyle.Fill };
         private readonly CheckBox nested = new CheckBox { Text = "自动解压内层包（视频沿用本次解压码）", AutoSize = true };
         private string result;
@@ -176,7 +177,7 @@ namespace DirectUnzip
             };
             title.Controls.Add(theme, 1, 0);
             source.Controls.Add(title, 0, 0);
-            var hint = AppTheme.Label("拖入或选择文件。多选可批量解压。");
+            var hint = AppTheme.Label("双击预览文本和图片。多选可批量解压。");
             hint.ForeColor = AppTheme.Muted;
             source.Controls.Add(hint, 0, 1);
             source.Controls.Add(FieldRow(input, "压缩包", browse), 0, 2);
@@ -209,6 +210,10 @@ namespace DirectUnzip
             entries.AccessibleName = "包内文件";
             entries.BorderStyle = BorderStyle.FixedSingle;
             AppTheme.StyleList(entries);
+            entries.ItemActivate += delegate {
+                if (operation == null && archive != null && entries.SelectedIndices.Count == 1)
+                    FilePreview.Show(this, input.Text, archive.Items[entries.SelectedIndices[0]].Name, password.Text);
+            };
             entries.Visible = false;
             entries.SizeChanged += delegate
             {
@@ -239,7 +244,20 @@ namespace DirectUnzip
             AppTheme.StyleButton(advanced, tinted: true);
             advanced.Margin = new Padding(0, 8, 0, 2);
             advanced.Click += delegate { using (var dialog = new TransferSettingsDialog()) dialog.ShowDialog(this); };
-            settings.Controls.Add(advanced, 0, 5);
+            var tools = AppTheme.Grid(2, 1);
+            tools.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            tools.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            organize.Margin = new Padding(4, 8, 0, 2);
+            AppTheme.StyleButton(organize, tinted: true);
+            organize.Click += delegate {
+                try {
+                    using (var dialog = new OrganizeDialog(input.Text + destination.Text))
+                        if (dialog.ShowDialog(this) == DialogResult.OK) SetStatus("目录整理设置已保存。");
+                } catch (Exception error) { SetStatus(error.Message, true); }
+            };
+            tools.Controls.Add(advanced, 0, 0);
+            tools.Controls.Add(organize, 1, 0);
+            settings.Controls.Add(tools, 0, 5);
             nested.Anchor = AnchorStyles.Left;
             settings.Controls.Add(nested, 0, 7);
             AppTheme.StyleButton(extract, primary: true);
@@ -301,8 +319,16 @@ namespace DirectUnzip
 
         private async Task OpenFiles(string[] files)
         {
-            try { files = await Task.Run(() => files.Select(p => VolumeSet.Find(p).Lead).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()); }
-            catch (Exception error) { SetStatus(error.Message, true); return; }
+            if (operation != null) return;
+            if (files.Length > 1)
+            {
+                var current = BeginWork("正在检查分卷…", true);
+                try { files = await Task.Run(() => VolumeSet.Group(files, current.Token), current.Token); }
+                catch (OperationCanceledException) { SetStatus("已取消识别。"); return; }
+                catch (Exception error) { ResetArchive(); SetStatus(error.Message, true); return; }
+                finally { EndWork(current); }
+                if (IsDisposed) return;
+            }
             if (files.Length == 1)
             {
                 await LoadFile(files[0]);
@@ -313,19 +339,9 @@ namespace DirectUnzip
                 dialog.ShowDialog(this);
         }
 
-        private async Task LoadFile(string path)
+        private void ResetArchive()
         {
-            if (operation != null) return;
-            if (!File.Exists(path))
-            {
-                SetStatus("无法读取这个文件。请选择一个可访问的文件。", true);
-                return;
-            }
-
-            try { path = VolumeSet.Find(path).Lead; }
-            catch (Exception error) { SetStatus(error.Message, true); return; }
-            input.Text = path;
-            destination.Text = Path.GetDirectoryName(path);
+            input.Clear();
             password.Clear();
             showPassword.Checked = false;
             archive = null;
@@ -336,14 +352,35 @@ namespace DirectUnzip
             emptyPreview.Text = "选择文件后可预览包内内容";
             emptyPreview.Visible = true;
             entries.Visible = false;
+        }
+
+        private async Task LoadFile(string path)
+        {
+            if (operation != null) return;
+            ResetArchive();
+            if (!File.Exists(path))
+            {
+                UpdateControls();
+                SetStatus("无法读取这个文件。请选择一个可访问的文件。", true);
+                return;
+            }
+
+            input.Text = Path.GetFullPath(path);
+            destination.Text = Path.GetDirectoryName(input.Text);
             var current = BeginWork("正在识别压缩包…", true);
             CancellationToken token = current.Token;
             try
             {
-                archive = await Task.Run(() => ArchiveReader.Inspect(path, token), token);
+                archive = await Task.Run(() => {
+                    path = VolumeSet.Find(path, null, token).Lead;
+                    using (var source = File.OpenRead(path))
+                        return ArchiveReader.ReadPackage(source, null, token);
+                }, token);
+                input.Text = path;
                 ShowItems(archive);
                 SetStatus(archive.Unsupported ? "包内有暂不支持的加密、压缩方式或链接。"
                     : archive.Encrypted ? EncryptedHint
+                    : GamePlan.Risky(path) ? "路径较长或含特殊字符，可在「整理与历史」启用英文路径。"
                     : "请选择输出目录，然后点击「解压」。", archive.Unsupported);
             }
             catch (OperationCanceledException) { SetStatus("已取消识别。"); }
@@ -376,6 +413,7 @@ namespace DirectUnzip
             if (IsDisposed || archive.HiddenDirectory || archive.Unsupported) return;
             using (var picker = new MemberPicker(archive, selection))
             {
+                picker.Preview = name => FilePreview.Show(picker, input.Text, name, password.Text);
                 if (picker.ShowDialog(this) != DialogResult.OK) return;
                 selection = picker.Selected.Count == archive.Items.Count ? null : picker.Selected;
                 summary.Text = "已选 " + picker.Selected.Count + " / " + archive.Items.Count + " 项";
@@ -418,7 +456,8 @@ namespace DirectUnzip
         private async Task ExtractFile()
         {
             if (operation != null || archive == null || archive.Unsupported) return;
-            var options = new ExtractionOptions { Selection = selection, ExpandNested = nested.Checked };
+            var options = ExtractionOptions.ForUser(nested.Checked);
+            options.Selection = selection;
             bool needsCode = archive.Encrypted && (selection == null ||
                 archive.Items.Any(item => selection.Contains(item.Name) && item.Encrypted));
             if (needsCode && password.Text.Length == 0)
@@ -447,7 +486,11 @@ namespace DirectUnzip
                 result = await Task.Run(() => ArchiveReader.ExtractWithOptions(path, output, secret, updates, token, false, options), token);
                 {
                     progress.Value = 100;
+                    GameSettings.Record(path, result, options.Launcher);
                     SetStatus("解压完成。" + options.Summary() + " 已保存到 " + result);
+                    if (options.Launcher != null && !closeAfterOperation)
+                        MessageBox.Show(this, "可能的启动程序\n" + options.Launcher + "\n\n已保存到 " + result +
+                            "\n仅按文件名识别，请确认来源后再自行打开。", "解压完成");
                     password.Clear();
                     showPassword.Checked = false;
                 }
@@ -503,6 +546,7 @@ namespace DirectUnzip
             pickMembers.Enabled = ready && archive != null && !archive.Unsupported;
             nested.Enabled = ready;
             advanced.Enabled = ready;
+            organize.Enabled = ready;
             packageVideo.Enabled = ready;
             chooseDestination.Enabled = ready && archive != null;
             password.Enabled = ready && archive != null && archive.Encrypted && !archive.Unsupported;

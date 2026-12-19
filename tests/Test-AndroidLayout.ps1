@@ -68,6 +68,11 @@ try {
                 if ($screen.SelectSingleNode("//node[@text='$action']")) { throw "Public app exposed $action" }
             }
             Save-Preview 'android-public.png'
+            Tap-Label $screen '整理与历史'
+            $tools = Read-Screen
+            Assert-Labels $tools @('智能英文路径','智能目录整理','解压历史','清空历史','保存')
+            Tap-Label $tools '取消'
+            $screen = Read-Screen
             Tap-Label $screen '高级设置'
             $limits = Read-Screen
             Assert-Labels $limits @('内层累计上限（GiB）', '同密码视频深度', '普通内层包深度', '解除容量限制，仍检查磁盘空间', '解压模式', '极速', '稳定', '智能', '关于')

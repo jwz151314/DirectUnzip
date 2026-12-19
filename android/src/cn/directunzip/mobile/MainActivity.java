@@ -33,7 +33,7 @@ public final class MainActivity extends Activity {
     private static final int ACCENT = 0xff0c6c5e;
     private int INK, MUTED, ERROR, CANVAS, FIELD, BORDER;
     private boolean dark;
-    private Button members, theme, advanced;
+    private Button members, theme, advanced, organize;
     private CheckBox nested;
     private Set<String> selection;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -63,6 +63,8 @@ public final class MainActivity extends Activity {
     final class Job implements ArchiveEngine.Cancellation {
         volatile boolean cancelled;
         final boolean expand = nested.isChecked();
+        final boolean english = config.getBoolean("english",false), compact = config.getBoolean("compact",false);
+        String launcherHint = "";
         final TransferPolicy policy = new TransferPolicy(MainActivity.this, config);
         final AndroidFiles.Tree.Expansion budget = policy.budget;
         private String operation = "解压";
@@ -158,6 +160,9 @@ public final class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 28) sourceHeading.setAccessibilityHeading(true);
         sourceTitle.addView(sourceHeading, weighted());
         batchButton = button("批量解压", false);
+        organize = button("整理与历史", false);
+        organize.setOnClickListener(view -> organizeSettings());
+        sourceTitle.addView(organize);
         sourceTitle.addView(batchButton);
         fileSection.addView(sourceTitle, wide());
         LinearLayout pick = row();
@@ -409,6 +414,7 @@ public final class MainActivity extends Activity {
         members.setVisibility(archive == null ? View.GONE : View.VISIBLE);
         members.setEnabled(available);
         batchButton.setEnabled(idle);
+        organize.setEnabled(idle);
         folder.setEnabled(idle);
         pack.setEnabled(idle);
         unpack.setEnabled(available);
@@ -494,7 +500,19 @@ public final class MainActivity extends Activity {
                         parts = new ArrayList<>(sources);
                         volumes = group;
                         loadSelected(parts.get(group.indices.get(group.lead)));
-                    } catch (IOException error) { setStatus(error.getMessage(), true); }
+                    } catch (IOException error) {
+                        selected = null;
+                        selection = null;
+                        archive = null;
+                        parts = null;
+                        volumes = null;
+                        selectedName.setText("分卷请长按并选齐整组");
+                        preview.setText("选择文件后可预览包内内容");
+                        code.setText("");
+                        show.setChecked(false);
+                        updateControls();
+                        setStatus(error.getMessage(), true);
+                    }
                 }
             } else if (request == PACK_SOURCE) {
                 for (Uri source : sources) packInputs.put(source, false);
@@ -604,9 +622,73 @@ public final class MainActivity extends Activity {
                 }
                 preview.setText(summary);
                 setStatus(found.unsupported ? "包内包含暂不支持的条目。"
-                        : found.encrypted ? "输入解压码，然后点「解压」。" : "选择输出目录后即可解压。",
+                        : found.encrypted ? "输入解压码，然后点「解压」。" : GamePlan.risky(selectedLabel) ? "路径较长或含特殊字符，可在「整理与历史」启用英文路径。" : "选择输出目录后即可解压。",
                         found.unsupported);
             };
+        });
+    }
+
+    void previewMember(String name) {
+        if (!canExtract()) return;
+        String password = code.getText().toString();
+        Job task = new Job();
+        active = task;
+        updateControls();
+        AlertDialog wait = new AlertDialog.Builder(this).setTitle("文件预览")
+                .setMessage("正在读取并校验文件…").setNegativeButton("取消", null).create();
+        wait.setCancelable(false);
+        wait.show();
+        wait.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v -> {
+            task.cancelled = true;
+            wait.setMessage("正在取消…");
+        });
+        worker.execute(() -> {
+            Bitmap image = null;
+            String message = "";
+            try (AndroidFiles.ArchiveInput file = openSelected(task)) {
+                ArchiveEngine.Package fresh = file.inspect(password, task);
+                FilePreview output = new FilePreview(fresh, name, password);
+                file.extract(fresh, password, output, ignored -> {}, task);
+                task.check();
+                if (output.image) {
+                    byte[] bytes = output.bytes.toByteArray();
+                    BitmapFactory.Options options = new BitmapFactory.Options();
+                    options.inJustDecodeBounds = true;
+                    BitmapFactory.decodeByteArray(bytes,0,bytes.length,options);
+                    if (!("image/jpeg".equals(options.outMimeType) || "image/png".equals(options.outMimeType))
+                            || options.outWidth <= 0 || options.outHeight <= 0 || (long)options.outWidth * options.outHeight > 12000000)
+                        throw new IOException("图片格式无效或超过 1200 万像素。");
+                    options.inJustDecodeBounds = false;
+                    options.inSampleSize = 1;
+                    while (Math.max(options.outWidth,options.outHeight) / options.inSampleSize > 2048) options.inSampleSize *= 2;
+                    image = BitmapFactory.decodeByteArray(bytes,0,bytes.length,options);
+                    if (image == null) throw new IOException("图片解码失败。");
+                } else message = output.text();
+            } catch (Exception error) { image = null; message = "无法预览。 " + error.getMessage(); }
+            String contents = message;
+            Bitmap bitmap = image;
+            runOnUiThread(() -> {
+                if (isDestroyed() || active != task) return;
+                active = null;
+                wait.dismiss();
+                updateControls();
+                if (task.cancelled) return;
+                AlertDialog.Builder view = new AlertDialog.Builder(this).setTitle(name).setPositiveButton("关闭",null);
+                if (bitmap != null) {
+                    ImageView picture = new ImageView(this);
+                    picture.setAdjustViewBounds(true);
+                    picture.setImageBitmap(bitmap);
+                    view.setView(picture);
+                } else {
+                    ScrollView scroll = new ScrollView(this);
+                    TextView text = text(contents,14,INK);
+                    text.setPadding(dp(20),dp(12),dp(20),dp(12));
+                    text.setTextIsSelectable(true);
+                    scroll.addView(text);
+                    view.setView(scroll);
+                }
+                view.show();
+            });
         });
     }
 
@@ -671,6 +753,47 @@ public final class MainActivity extends Activity {
         return 0;
     }
 
+    private CheckBox option(LinearLayout parent, String title, String key, boolean fallback) {
+        CheckBox box = new CheckBox(this);
+        box.setTextColor(INK);
+        box.setText(title);
+        box.setChecked(config.getBoolean(key, fallback));
+        parent.addView(box, spaced(6));
+        return box;
+    }
+
+    private void organizeSettings() {
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout form = column();
+        form.setPadding(dp(20),dp(6),dp(20),dp(12));
+        scroll.addView(form);
+        CheckBox english = option(form,"智能英文路径","english",false);
+        String parent = outputTree == null ? "" : DocumentsContract.getTreeDocumentId(outputTree);
+        form.addView(text("用 Game 或 Game_启动程序名作为结果目录，包内文件不改名。"
+                + (GamePlan.risky(parent) ? "建议选择简短的英文父目录。" : ""),13,MUTED));
+        CheckBox compact = option(form,"智能目录整理","compact",false);
+        form.addView(text("合并所选内容共同的外层目录，保留分支和空目录。",13,MUTED));
+        CheckBox remember = option(form,"本机保留最近 30 条成功记录","remember",true);
+        form.addView(text("仅记录时间、文件名、结果位置和启动程序提示。不保存密码。",13,MUTED));
+        form.addView(heading("解压历史",16,INK),spaced(12));
+        TextView rows = text(config.getString("history","暂无解压记录").replace("\n","\n\n"),14,MUTED);
+        rows.setTextIsSelectable(true);
+        Button clear = button("清空历史", false);
+        clear.setOnClickListener(v -> new AlertDialog.Builder(this).setMessage("清空本机解压记录？不会删除解压文件。")
+                .setNegativeButton("取消",null).setPositiveButton("清空",(d,w) -> {
+                    config.edit().remove("history").apply();
+                    rows.setText("暂无解压记录");
+                }).show());
+        form.addView(clear,spaced(6));
+        form.addView(rows,spaced(10));
+        new AlertDialog.Builder(this).setTitle("目录整理与解压历史").setView(scroll)
+                .setNegativeButton("取消",null).setPositiveButton("保存",(d,w) -> {
+                    config.edit().putBoolean("english",english.isChecked()).putBoolean("compact",compact.isChecked())
+                            .putBoolean("remember",remember.isChecked()).apply();
+                    setStatus("目录整理设置已保存。",false);
+                }).show();
+    }
+
     private void advancedSettings() {
         ScrollView scroll = new ScrollView(this);
         LinearLayout form = column();
@@ -729,7 +852,7 @@ public final class MainActivity extends Activity {
         form.addView(clear, spaced(8));
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("高级设置").setView(scroll)
                 .setNeutralButton("关于", (dialogView, whichButton) -> new AlertDialog.Builder(this)
-                        .setTitle("解读 1.16.0")
+                        .setTitle("解读 1.17.0")
                         .setMessage("原创代码采用 GPL-3.0-only。文件和解压码在本机处理。\n\n"
                             + "7-Zip 26.06 © Igor Pavlov，含 LGPL、BSD 和 unRAR 相关条款。"
                             + "Android 组件来自 Termux，使用 LLVM libc++。\n"
@@ -763,7 +886,7 @@ public final class MainActivity extends Activity {
             return;
         }
         if (outputTree == null) { chooseFolder(this::extract); return; }
-        Uri source = selected, destination = outputTree;
+        Uri destination = outputTree;
         String name = extractionName();
         begin("正在解压…", task -> {
             try (AndroidFiles.ArchiveInput file = openSelected(task)) {
@@ -776,21 +899,24 @@ public final class MainActivity extends Activity {
             Uri destination, String name, Job task) throws IOException, java.security.GeneralSecurityException {
         if (archive.hiddenDirectory) archive = file.inspect(password, task);
         ArchiveEngine.select(archive, selection);
-        String published = publishExtraction(file, archive, password, destination, name, task::progress, task);
+        String published = publishExtraction(file, archive, password, destination, name, selectedLabel, task::progress, task);
         return () -> {
             progress.setProgress(100);
             code.setText("");
             show.setChecked(false);
-            setStatus("解压完成。已保存到「" + published + "」。" + task.budget.warning() + (task.expand ? task.budget.summary() : ""), false);
+            setStatus("解压完成。已保存到「" + published + "」。" + task.launcherHint + task.budget.warning() + (task.expand ? task.budget.summary() : ""), false);
         };
     }
 
     String publishExtraction(AndroidFiles.ArchiveInput file, ArchiveEngine.Package archive, String password,
-            Uri destination, String name, ArchiveEngine.Progress progress, Job task)
+            Uri destination, String name, String originalName, ArchiveEngine.Progress progress, Job task)
             throws IOException, java.security.GeneralSecurityException {
         task.budget.inspect(archive);
         try (AndroidFiles.Tree tree = new AndroidFiles.Tree(getContentResolver(), destination)) {
-            name = tree.prepare(archive, name);
+            GamePlan plan = new GamePlan(archive, name, task.english, task.compact);
+            tree.applyPlan(plan);
+            if (!task.compact && !task.english) name = plan.folder;
+            task.launcherHint = plan.launcher == null ? "" : " 可能的启动程序 " + plan.launcher + "。";
             ArchiveEngine.OutputTree target = task.policy.extraction(tree, archive, name, destination, task);
             file.extract(archive, password, target, progress, task);
             if (task.expand) {
@@ -798,7 +924,14 @@ public final class MainActivity extends Activity {
                 tree.expand(this, task.budget, 0, password, task);
             }
             task.check();
-            return tree.publish(name);
+            String published = tree.publish(AndroidFiles.fileName(plan.folder,"Game"));
+            if (config.getBoolean("remember",true)) {
+                String row = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT).format(new java.util.Date())
+                        + "   " + originalName + " → " + AndroidFiles.name(getContentResolver(), AndroidFiles.root(destination),"")
+                        + "/" + published + task.launcherHint;
+                config.edit().putString("history",GamePlan.prepend(row,config.getString("history",""))).apply();
+            }
+            return published;
         }
     }
 

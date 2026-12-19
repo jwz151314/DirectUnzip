@@ -1,6 +1,6 @@
 using System;
 using System.IO;
-using System.Linq;
+using System.Threading;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
 
@@ -16,7 +16,23 @@ namespace DirectUnzip
             @"^(.+?)(?:\.part([0-9]+)\.rar|\.z([0-9]{2,})|\.([0-9]{3,})|\.zip)$",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-        internal static VolumeSet Find(string path)
+        internal static string[] Group(string[] files, CancellationToken token)
+        {
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var result = new List<string>();
+            foreach (string file in files)
+            {
+                token.ThrowIfCancellationRequested();
+                string full = Path.GetFullPath(file);
+                if (seen.Contains(full)) continue;
+                VolumeSet group = Find(full, seen, token);
+                result.Add(group.Lead);
+                seen.Add(full);
+            }
+            return result.ToArray();
+        }
+
+        internal static VolumeSet Find(string path, HashSet<string> seen = null, CancellationToken token = default(CancellationToken))
         {
             path = Path.GetFullPath(path);
             var input = new FileInfo(path);
@@ -34,6 +50,7 @@ namespace DirectUnzip
             long bytes = 0;
             foreach (var file in input.Directory.EnumerateFiles())
             {
+                token.ThrowIfCancellationRequested();
                 if (group == 3 && string.Equals(file.Name, stem + ".zip", StringComparison.OrdinalIgnoreCase))
                     end = file;
                 else
@@ -48,6 +65,7 @@ namespace DirectUnzip
                 }
                 if ((file.Attributes & FileAttributes.ReparsePoint) != 0 || file.Length == 0)
                     throw new InvalidDataException("分卷为空或是链接：" + file.Name);
+                if (seen != null) seen.Add(file.FullName);
                 bytes = checked(bytes + file.Length);
             }
             if (group == 3 && end == null) throw new InvalidDataException("缺少末卷 " + stem + ".zip");

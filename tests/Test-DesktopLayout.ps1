@@ -149,7 +149,7 @@ try {
         $formType = $app.GetType('DirectUnzip.MainForm', $true)
         $form = $formType.GetConstructor($windowFlags, $null, [type[]]@([string]), $null).Invoke([object[]]::new(1))
         $mainControls = @('解读', '打开压缩包', '解压设置', '选择文件…', '选择目录…', '解压', '封装成视频…', '目录树与选择…', '自动解压内层包（视频沿用本次解压码）')
-        if ($public) { $mainControls += '高级设置' }
+        if ($public) { $mainControls += @('高级设置','整理与历史') }
         try {
             $form.StartPosition = 'Manual'
             $form.Location = [Drawing.Point]::new(-16000, -16000)
@@ -193,6 +193,13 @@ try {
             if ($sample.Percent -ne 75 -or $sample.Detail -ne '解压 75%') { throw 'Did not resume extraction after writing.' }
             Assert-ExtractionPhases $app $meter $phaseLog
             Assert-ControlsFit $form ($mainControls + '选择文件后可预览包内内容')
+            $organize = $app.GetType('DirectUnzip.OrganizeDialog',$true).GetConstructors($windowFlags)[0].Invoke(@('D:\测试\game.zip'))
+            try {
+                $organize.Show($form)
+                Assert-ControlsFit $organize @('智能英文路径','智能目录整理','解压历史','清空历史','保存')
+                $organize.Size = $organize.MinimumSize
+                Assert-ControlsFit $organize @('智能英文路径','智能目录整理','解压历史','清空历史','保存')
+            } finally { $organize.Dispose() }
             $normalSize = $form.Size
             $form.Size = $form.MinimumSize
             Assert-ControlsFit $form $mainControls
@@ -255,7 +262,7 @@ try {
                 $picker.StartPosition = 'Manual'
                 $picker.Location = $form.Location
                 $picker.Show($form)
-                Assert-ControlsFit $picker @('全选','清空','确认选择')
+                Assert-ControlsFit $picker @('全选','清空','预览','确认选择')
                 $tree = Get-Controls $picker | Where-Object { $_ -is [Windows.Forms.TreeView] }
                 if (!$tree.Nodes[0].Checked) { throw 'Tree did not initially select all files.' }
                 (Get-Controls $picker | Where-Object Text -CEQ '清空').PerformClick()

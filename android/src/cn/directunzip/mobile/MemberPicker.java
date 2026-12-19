@@ -107,6 +107,11 @@ final class MemberPicker extends BaseAdapter {
             else { node.expanded = !node.expanded; refresh(); }
         });
         row.addView(label, MainActivity.weighted());
+        if (node.entry != null && !node.entry.directory && FilePreview.supported(node.entry.name)) {
+            Button preview = activity.button("预览", false);
+            preview.setOnClickListener(v -> activity.previewMember(node.entry.name));
+            row.addView(preview);
+        }
         return row;
     }
 

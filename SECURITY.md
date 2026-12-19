@@ -6,6 +6,8 @@
 
 ## 本机数据处理
 
+- 「整理与历史」默认在本地保存最近 30 次成功解压的时间、包名、输出位置和可能的启动程序名。Windows 存在当前用户 LocalAppData 下的 DirectUnzipPublic/history.txt，Android 使用应用私有偏好设置。不记录解压码。若文件名涉及隐私，可关闭记录并清空已有历史。
+- 预览只在程序内显示文本和图片。Android 处理分卷时需要应用私有临时副本。操作异常中止可能留下缓存，建议在没有运行任务时清理。
 - 程序不包含远程密码查询、遥测或自动更新。所选目录可能由系统或第三方文件提供器同步，敏感内容建议保存在受控本地目录。
 - RAR 和 7z 使用独立的 7-Zip 进程，通过标准输入发送单行密码。密码不会被写进命令行。密码在操作期间会出现在进程内存中。
 - Windows 断点使用 [DPAPI](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.protecteddata) 当前账号范围保护，保存在用户 LocalAppData 下的 DirectUnzipPublic/Resume。Android 使用 [Android Keystore](https://developer.android.com/privacy-and-security/keystore) 管理 AES-GCM 密钥，断点保存在应用的 noBackupFilesDir。卸载或丢失密钥可能导致无法续传。

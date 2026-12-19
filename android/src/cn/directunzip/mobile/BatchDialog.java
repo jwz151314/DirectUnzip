@@ -105,9 +105,9 @@ final class BatchDialog {
                         item.state = State.NEEDS_CODE;
                     } else {
                         String name = AndroidFiles.fileName(AndroidFiles.withoutExtension(item.name), "解压结果");
-                        String result = activity.publishExtraction(file, archive, code, destination, name,
+                        String result = activity.publishExtraction(file, archive, code, destination, name, item.name,
                                 task::progress, task);
-                        item.details = "已保存到「" + result + "」。";
+                        item.details = "已保存到「" + result + "」。" + task.launcherHint;
                         item.state = State.COMPLETED;
                     }
                 } catch (ArchiveEngine.WrongCode wrong) {

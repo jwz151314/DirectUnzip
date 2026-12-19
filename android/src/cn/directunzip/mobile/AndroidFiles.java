@@ -326,6 +326,15 @@ final class AndroidFiles {
             }
         }
 
+        void applyPlan(GamePlan plan) {
+            if (plan.prefix.isEmpty()) return;
+            String path = "";
+            for (String part : plan.prefix.split("/")) {
+                path = path.isEmpty() ? part : path + "/" + part;
+                directories.put(path, staged);
+            }
+        }
+
         String prepare(ArchiveEngine.Package archive, String name) throws IOException {
             flatten = ArchiveEngine.matchingRoot(archive, name);
             if (flatten == null) return name;

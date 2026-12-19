@@ -194,7 +194,7 @@ namespace DirectUnzip
                 {
                     token.ThrowIfCancellationRequested();
                     status.Text = "正在读取或解压 " + item.Text;
-                    var options = new ExtractionOptions { ExpandNested = nested.Checked };
+                    var options = ExtractionOptions.ForUser(nested.Checked);
                     var updates = new TransferProgress((value, detail) =>
                     {
                         if (operation != null && !token.IsCancellationRequested && value < 100)
@@ -205,7 +205,10 @@ namespace DirectUnzip
                         string result = await Task.Run(() =>
                             ArchiveReader.ExtractWithOptions(item.Path, output, password, updates, token, true, options), token);
                         if (result == null) item.Update(State.NeedsCode, "等待解压码", "选择此项后输入解压码。");
-                        else item.Update(State.Completed, options.Skipped > 0 ? "已解压，内层有跳过" : "已解压", result + options.Summary());
+                        else {
+                            GameSettings.Record(item.Path, result, options.Launcher);
+                            item.Update(State.Completed, options.Skipped > 0 ? "已解压，内层有跳过" : "已解压", result + options.Summary());
+                        }
                     }
                     catch (ArchivePasswordException error) { item.Update(State.NeedsCode, "解压码错误", error.Message); }
                     catch (InvalidDataException error) { item.Update(State.Failed, "失败", error.Message); }

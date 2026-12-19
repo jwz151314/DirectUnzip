@@ -10,6 +10,12 @@ namespace DirectUnzip
     {
         internal HashSet<string> Selection;
         internal bool ExpandNested;
+        internal bool English, Compact;
+        internal string Launcher;
+        internal static ExtractionOptions ForUser(bool nested)
+        {
+            return new ExtractionOptions { ExpandNested = nested, English = GameSettings.Current.English, Compact = GameSettings.Current.Compact };
+        }
         internal int Expanded, Skipped, DifferentCode;
         internal int RemainingArchives = 64;
         internal int RemainingEntries = 20000;
@@ -53,6 +59,7 @@ namespace DirectUnzip
         internal string Summary()
         {
             string warning = HasRunnable ? " 含可执行文件或安装包，请核对来源后再打开。" : "";
+            if (Launcher != null) warning = " 可能的启动程序 " + Launcher + "。" + warning;
             if (!ExpandNested) return warning;
             return warning + " 内层已解压 " + Expanded + " 个，跳过 " + Skipped + " 个。"
                 + (Limited == 0 ? "" : "达到内层上限 " + Limited + " 个。")

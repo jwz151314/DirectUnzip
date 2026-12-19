@@ -70,6 +70,12 @@ final class NativeArchiveSmoke {
                     throw new AssertionError("Incorrect code was accepted: " + name);
                 } catch (ArchiveEngine.WrongCode rejected) { }
             }
+            ArchiveEngine.Package fresh = reader.inspect(code, cancel);
+            String target = fresh.items.stream().filter(item -> item.name.replace('\\','/').equals(member))
+                    .findFirst().get().name;
+            FilePreview view = new FilePreview(fresh, target, code == null ? "" : code);
+            reader.extract(fresh,code,view,p -> {},cancel);
+            if (!view.text().equals(expected)) throw new AssertionError("Native preview mismatch");
             Path destination = Files.createDirectory(root.resolve("java-" + name));
             reader.extract(archive, code, new ArchiveEngine.OutputTree() {
                 public void directory(String path) throws IOException {

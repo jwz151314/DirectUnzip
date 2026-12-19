@@ -364,6 +364,9 @@ namespace DirectUnzip
                     throw new DirectoryNotFoundException("请选择一个存在的输出目录。");
                 string baseName = volumes.Stem.TrimEnd(' ', '.');
                 if (string.IsNullOrEmpty(baseName)) baseName = "解压结果";
+                bool organize = depth == 0 && options != null;
+                var plan = GamePlan.Create(archive, baseName, organize && options.English, organize && options.Compact);
+                baseName = plan.Folder;
                 string staging;
                 do
                 {
@@ -377,7 +380,7 @@ namespace DirectUnzip
                 foreach (ZipItem item in archive.Items)
                 {
                     token.ThrowIfCancellationRequested();
-                    string target = SafePath(root, item);
+                    string target = SafePath(root, item, plan);
                     if (!item.Directory && !files.Add(target))
                         throw new InvalidDataException("压缩包内有重名文件，无法安全解压。");
                     paths.Add(target);
@@ -520,12 +523,17 @@ namespace DirectUnzip
                     string prefix = baseName.EndsWith(".封装", StringComparison.OrdinalIgnoreCase)
                         ? baseName.Substring(0, baseName.Length - 3) : baseName;
                     string[] roots = Directory.GetFileSystemEntries(staging);
-                    if (roots.Length == 1 && Directory.Exists(roots[0]) &&
+                    if (!(organize && (options.English || options.Compact)) && roots.Length == 1 && Directory.Exists(roots[0]) &&
                         (string.Equals(Path.GetFileName(roots[0]), prefix, StringComparison.OrdinalIgnoreCase) ||
                          string.Equals(Path.GetFileName(roots[0]), baseName, StringComparison.OrdinalIgnoreCase)))
                     {
                         directory = roots[0];
                         baseName = Path.GetFileName(directory);
+                    }
+                    if (organize && plan.Launcher != null)
+                    {
+                        options.Launcher = plan.Relative(plan.Launcher);
+                        if (directory != staging) options.Launcher = options.Launcher.Substring(options.Launcher.IndexOf('/') + 1);
                     }
                     string result = Publish(directory, destination, baseName);
                     if (depth == 0) progress.Report(100);
@@ -540,6 +548,37 @@ namespace DirectUnzip
                     }
                     catch (IOException) { }
                     catch (UnauthorizedAccessException) { }
+                }
+            }
+        }
+
+        internal static byte[] Preview(string path, string name, string code, CancellationToken token)
+        {
+            using (var input = File.OpenRead(VolumeSet.Find(path).Lead))
+            {
+                ZipPackage archive = ReadPackage(input, code, token);
+                var found = archive.Items.FindAll(member => !member.Directory && member.Name == name);
+                if (found.Count != 1 || archive.Unsupported) throw new InvalidDataException("无法安全识别所选文件。");
+                ZipItem item = found[0];
+                SafePath(Path.GetTempPath().TrimEnd('\\') + "\\", item);
+                FilePreview.Check(name, item.Size);
+                if (item.Encrypted && string.IsNullOrEmpty(code)) throw new InvalidDataException("请先在主界面填写解压码。");
+                using (var output = new MemoryStream((int)item.Size))
+                {
+                    byte[] block = new byte[65536];
+                    if (archive.NativeFormat == null)
+                        CopyZipMember(input, output, item, code, block, token, count => {});
+                    else NativeArchiveReader.ReadMember(input.Name, archive.NativeFormat, code, item, stream => {
+                        int count;
+                        while ((count = stream.Read(block,0,block.Length)) > 0)
+                        {
+                            token.ThrowIfCancellationRequested();
+                            if (count > item.Size - output.Length) throw new InvalidDataException("预览数据超出登记大小。");
+                            output.Write(block,0,count);
+                        }
+                    }, token);
+                    if (output.Length != item.Size) throw new InvalidDataException("文件长度不符。");
+                    return output.ToArray();
                 }
             }
         }
@@ -652,7 +691,7 @@ namespace DirectUnzip
             return crc ^ uint.MaxValue;
         }
 
-        private static string SafePath(string root, ZipItem item)
+        private static string SafePath(string root, ZipItem item, GamePlan plan = null)
         {
             string relative = item.Name.Replace('/', '\\');
             if (item.Directory && relative.EndsWith("\\", StringComparison.Ordinal))
@@ -664,6 +703,11 @@ namespace DirectUnzip
                     part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
                     DeviceNames.Contains(part.Split('.')[0].TrimEnd()))
                     throw new InvalidDataException("压缩包内有不安全或不符合 Windows 规则的文件名：" + item.Name);
+            }
+            if (plan != null && plan.Prefix.Length > 0)
+            {
+                relative = plan.Relative(item.Name).Replace('/', '\\');
+                if (item.Directory && relative.Length == 0) return root;
             }
             string path = Path.GetFullPath(Path.Combine(root, relative));
             if (!path.StartsWith(root, StringComparison.OrdinalIgnoreCase))

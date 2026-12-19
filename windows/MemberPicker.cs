@@ -9,6 +9,7 @@ namespace DirectUnzip
     {
         private readonly TreeView tree = new TreeView { CheckBoxes = true, Dock = DockStyle.Fill };
         private readonly Button confirm = new Button { Text = "确认选择", Width = 108 };
+        internal Action<string> Preview;
         private bool changing;
         internal readonly HashSet<string> Selected = new HashSet<string>(StringComparer.Ordinal);
 
@@ -20,13 +21,13 @@ namespace DirectUnzip
             ForeColor = AppTheme.Ink;
             StartPosition = FormStartPosition.CenterParent;
             ClientSize = new Size(550, 470);
-            MinimumSize = new Size(395, 320);
+            MinimumSize = new Size(460, 320);
             var layout = AppTheme.Grid(1, 3);
             layout.Padding = new Padding(14);
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
-            layout.Controls.Add(AppTheme.Label("勾选要解压的文件或文件夹，保留原有路径。"), 0, 0);
+            layout.Controls.Add(AppTheme.Label("勾选要解压的内容。选中文本或图片后点击「预览」。"), 0, 0);
             tree.BackColor = AppTheme.Field;
             tree.ForeColor = AppTheme.Ink;
             tree.ItemHeight = 24;
@@ -35,7 +36,14 @@ namespace DirectUnzip
             var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
             var all = new Button { Text = "全选" };
             var clear = new Button { Text = "清空" };
-            foreach (Button button in new[] { all, clear, confirm })
+            var preview = new Button { Text = "预览" };
+            preview.Click += delegate {
+                var node = tree.SelectedNode;
+                if (node == null || node.Tag == null || node.Nodes.Count != 0)
+                    MessageBox.Show(this, "请先选中文件名。");
+                else if (Preview != null) Preview((string)node.Tag);
+            };
+            foreach (Button button in new[] { all, clear, preview, confirm })
             {
                 AppTheme.StyleButton(button, primary: button == confirm);
                 button.Height = 34;

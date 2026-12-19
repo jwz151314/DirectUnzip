@@ -63,6 +63,11 @@ try {
         & $engine a "-t$kind" -v80b -bso0 "$work/pieces.$kind" "$work/demo.txt"
         if ($LASTEXITCODE) {throw 'Unable to create numbered volumes'}
     }
+    $group = $windows.GetType('DirectUnzip.VolumeSet',$true).GetMethod('Group',$methods)
+    $inputs = [string[]]@("$work/demo.z01","$work/demo.zip","$work/demo.part2.rar","$work/demo.part1.rar","$work/plain.7z")
+    $grouped = Invoke-ArchiveMethod $group @($inputs,$cancel)
+    if ($grouped.Count -ne 3 -or (Split-Path $grouped[0] -Leaf) -ne 'demo.zip' -or
+        (Split-Path $grouped[1] -Leaf) -ne 'demo.part1.rar') {throw 'Duplicate jobs for selected volumes'}
     foreach ($bad in 'missing.002','missing.z01','missing.part2.rar') {
         [IO.File]::WriteAllText("$work/$bad",'bad')
         try {
@@ -100,6 +105,9 @@ try {
             }
             if (!$rejected) { throw "Incorrect code accepted: $($case[0])" }
         }
+        $nativeMember = if ($case[0] -like '*.7z') { $case[3].Replace('/','\') } else { $case[3] }
+        $bytes = Invoke-ArchiveMethod ($reader.GetMethod('Preview',$methods)) @($path,$nativeMember,$case[1],$cancel)
+        if ([Text.Encoding]::UTF8.GetString($bytes) -cne $case[4]) { throw "Preview changed: $($case[0])" }
         $result = Invoke-ArchiveMethod $extract @($path, $work, $case[1], $progress, $cancel)
         if ([IO.File]::ReadAllText((Join-Path $result $case[3])) -cne $case[4]) { throw "Output changed: $($case[0])" }
     }
@@ -107,7 +115,7 @@ try {
 
     $android = Join-Path $project 'android/src/cn/directunzip/mobile'
     & (Join-Path $JdkDir 'bin/javac.exe') -encoding UTF-8 -d $work `
-        (Join-Path $android 'ArchiveEngine.java') (Join-Path $android 'NativeArchiveReader.java') (Join-Path $android 'VolumeSet.java') `
+        (Join-Path $android 'ArchiveEngine.java') (Join-Path $android 'NativeArchiveReader.java') (Join-Path $android 'VolumeSet.java') (Join-Path $android 'FilePreview.java') `
         (Join-Path $PSScriptRoot 'NativeArchiveSmoke.java')
     if ($LASTEXITCODE -ne 0) { throw 'Unable to compile the Android archive integration test.' }
     $password | Set-Content -LiteralPath "$work/fixture-code.txt" -Encoding utf8NoBOM
