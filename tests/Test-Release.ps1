@@ -9,6 +9,14 @@ $dist = Join-Path $project 'dist'
 $engine = Join-Path $project '.cache/engine'
 $exe = Join-Path $dist '公用版/解读.exe'
 $apk = Join-Path $dist '公用版/解读.apk'
+foreach ($arch in 'aarch64','arm','i686','x86_64') {
+    foreach ($library in 'libdirectunzip7z.so','libc++_shared.so') {
+        $path = Join-Path $engine "android-binaries/$arch/$library"
+        if (!(Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item -LiteralPath $path).Length -eq 0) {
+            throw "Missing extracted Android component: $arch/$library"
+        }
+    }
+}
 & "$PSScriptRoot/Test-OfflineSource.ps1"
 & "$PSScriptRoot/Test-PublicClients.ps1" -WindowsExe $exe -AndroidApk $apk -BuildToolsDir $BuildToolsDir
 & "$PSScriptRoot/Test-VideoFilePackaging.ps1" -WindowsExe $exe -JdkDir $JdkDir
