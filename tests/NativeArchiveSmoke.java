@@ -14,7 +14,7 @@ final class NativeArchiveSmoke {
         File engine = new File(args[0]);
         Path root = Paths.get(args[1]);
         check(engine, root, "plain.7z", null, false, "包/示例 [1].txt", "7z integration fixture\n");
-        check(engine, root, "encrypted.7z", args[2], true, "包/示例 [1].txt", "7z integration fixture\n");
+        check(engine, root, "encrypted.7z", Files.readAllLines(root.resolve("fixture-code.txt")).get(0), true, "包/示例 [1].txt", "7z integration fixture\n");
         check(engine, root, "plain-rar5.rar", null, false, "helloworld.txt", "hello libarchive test suite!\n");
         check(engine, root, "encrypted-rar4.rar", "12345678", false, "foo.txt", "data of foo.txt\n");
         check(engine, root, "headers-rar4.rar", "12345678", true, "bar.txt", "data of bar.txt\n");

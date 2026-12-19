@@ -87,7 +87,8 @@ try {
         (Join-Path $android 'ArchiveEngine.java') (Join-Path $android 'NativeArchiveReader.java') `
         (Join-Path $PSScriptRoot 'NativeArchiveSmoke.java')
     if ($LASTEXITCODE -ne 0) { throw 'Unable to compile the Android archive integration test.' }
-    & (Join-Path $JdkDir 'bin/java.exe') -cp $work cn.directunzip.mobile.NativeArchiveSmoke $engine $work $password
+    $password | Set-Content -LiteralPath "$work/fixture-code.txt" -Encoding utf8NoBOM
+    & (Join-Path $JdkDir 'bin/java.exe') -cp $work cn.directunzip.mobile.NativeArchiveSmoke $engine $work
     if ($LASTEXITCODE -ne 0) { throw 'Android archive integration test failed.' }
 } finally {
     $folder = Get-Item -LiteralPath $work -Force

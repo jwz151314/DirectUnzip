@@ -185,7 +185,10 @@ try {
         (Join-Path $android 'ArchiveEngine.java') `
         (Join-Path $android 'VideoEngine.java') (Join-Path $PSScriptRoot 'VideoFilePackagingSmoke.java')
     if ($LASTEXITCODE -ne 0) { throw 'Unable to compile Android packaging test.' }
-    & (Join-Path $JdkDir 'bin/java.exe') -cp $testDir cn.directunzip.mobile.VideoFilePackagingSmoke $testDir $code $folderName @names
+    # The Windows JDK 17 launcher can replace Chinese arguments on non-Chinese systems.
+    $fixtureArgs = @($testDir, $code, $folderName) + $names
+    $fixtureArgs | Set-Content -LiteralPath "$testDir/packaging-args.txt" -Encoding utf8NoBOM
+    & (Join-Path $JdkDir 'bin/java.exe') -cp $testDir cn.directunzip.mobile.VideoFilePackagingSmoke $testDir
     if ($LASTEXITCODE -ne 0) { throw 'Android packaging test failed.' }
 
     for ($index = 0; $index -lt $names.Count; $index++) {

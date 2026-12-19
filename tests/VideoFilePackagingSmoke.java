@@ -16,7 +16,8 @@ import java.util.Set;
 import java.util.stream.Stream;
 
 final class VideoFilePackagingSmoke {
-    public static void main(String[] args) throws Exception {
+    public static void main(String[] inputArgs) throws Exception {
+        String[] args = Files.readAllLines(Paths.get(inputArgs[0], "packaging-args.txt")).toArray(new String[0]);
         Path root = Paths.get(args[0]);
         Path cover = root.resolve("cover.mp4");
         String code = args[1];
