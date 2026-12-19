@@ -7,6 +7,8 @@ import java.nio.charset.*;
 import java.security.*;
 import java.util.*;
 import java.util.zip.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.crypto.*;
 import javax.crypto.spec.SecretKeySpec;
 
@@ -28,6 +30,8 @@ final class ArchiveEngine {
     }
     interface Progress { void update(int percent); }
     interface OutputTree {
+        // Only staged, independent file outputs may be written concurrently.
+        default boolean direct() { return false; }
         void directory(String path) throws IOException;
         OutputStream file(String path) throws IOException;
     }
@@ -261,36 +265,149 @@ final class ArchiveEngine {
             paths.add(path);
         }
 
-        long done = 0;
-        int reported = -1;
-        byte[] buffer = new byte[BLOCK];
-        for (int i = 0; i < archive.items.size(); i++) {
+        int useful = 0;
+        for (Entry entry : archive.items) if (!entry.directory && entry.size >= 65536) useful++;
+        Runtime runtime = Runtime.getRuntime();
+        int cores = runtime.availableProcessors();
+        boolean constrained = cores <= 2 || runtime.maxMemory() < (128L << 20);
+        int workers = target.direct() && archive.total >= (4L << 20)
+                ? Math.max(1, Math.min(useful, Math.min(cores, constrained ? 2 : 4))) : 1;
+        int block = archive.total < (1L << 20) ? 32768 : constrained ? 65536 : workers > 1 ? BLOCK : 262144;
+        Extraction job = new Extraction(archive.total, progress, cancel);
+        if (workers == 1) {
+            boolean pipeline = target.direct() && archive.total >= (8L << 20);
+            ExecutorService writer = pipeline ? Executors.newSingleThreadExecutor() : null;
+            try {
+                byte[] buffer = new byte[block];
+                for (int i = 0; i < paths.size(); i++)
+                    job.copy(file, archive.items.get(i), code, target, paths.get(i), buffer, writer);
+            } finally {
+                if (writer != null) join(writer);
+            }
+        } else {
+            ExecutorService pool = Executors.newFixedThreadPool(workers);
+            try {
+                for (int worker = 0; worker < workers; worker++) {
+                    pool.execute(() -> {
+                        try {
+                            byte[] buffer = new byte[block];
+                            int i;
+                            while (job.failure.get() == null && (i = job.next()) < paths.size())
+                                job.copy(file, archive.items.get(i), code, target, paths.get(i), buffer, null);
+                        } catch (Throwable failure) { job.failure.compareAndSet(null, failure); }
+                    });
+                }
+            } finally { join(pool); }
+            Throwable error = job.failure.get();
+            if (error instanceof GeneralSecurityException) throw (GeneralSecurityException)error;
+            if (error != null) throw asIOException(error);
+        }
+    }
+
+    // Never close a provider stream or delete staging until its worker has stopped.
+    private static void join(ExecutorService pool) throws IOException {
+        pool.shutdown();
+        boolean interrupted = false;
+        while (!pool.isTerminated()) {
+            try { pool.awaitTermination(1, TimeUnit.SECONDS); }
+            catch (InterruptedException ex) { interrupted = true; }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
+            throw new InterruptedIOException("操作已取消。");
+        }
+    }
+
+    private static IOException asIOException(Throwable error) {
+        if (error instanceof Error) throw (Error)error;
+        if (error instanceof RuntimeException) throw (RuntimeException)error;
+        return error instanceof IOException ? (IOException)error : new IOException(error);
+    }
+
+    private static void finishWrite(Future<?> write) throws IOException {
+        if (write == null) return;
+        boolean interrupted = false;
+        try {
+            for (;;) {
+                try { write.get(); break; }
+                catch (InterruptedException ex) { interrupted = true; }
+                catch (ExecutionException ex) { throw asIOException(ex.getCause()); }
+            }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt();
+        }
+        if (interrupted) throw new InterruptedIOException("操作已取消。");
+    }
+
+    private static final class Extraction {
+        final long total;
+        final Progress progress;
+        final Cancellation cancel;
+        final AtomicReference<Throwable> failure = new AtomicReference<>();
+        private long done;
+        private int reported = -1, index;
+
+        Extraction(long total, Progress progress, Cancellation cancel) {
+            this.total = total;
+            this.progress = progress;
+            this.cancel = cancel;
+        }
+
+        synchronized int next() { return index++; }
+
+        synchronized void advance(int count) {
+            done += count;
+            cancel.bytes(done, total);
+            int percent = Math.min(99, (int)(done * 100.0 / total));
+            if (percent != reported) { progress.update(percent); reported = percent; }
+        }
+
+        void copy(FileChannel file, Entry entry, String code, OutputTree target, String path,
+                byte[] buffer, ExecutorService writer) throws IOException, GeneralSecurityException {
             cancel.check();
-            Entry entry = archive.items.get(i);
-            if (entry.directory) { target.directory(paths.get(i)); continue; }
+            if (entry.directory) {
+                synchronized (target) { target.directory(path); }
+                return;
+            }
             Packed packed = new Packed(file, entry, code);
             Inflater inflater = entry.method == 8 ? new Inflater(true) : null;
-            try (InputStream unpacked = inflater == null ? packed : new InflaterInputStream(packed, inflater, 32768);
-                 OutputStream output = target.file(paths.get(i))) {
+            int inputBlock = entry.packed < 32768 ? 8192 : Math.min(BLOCK, buffer.length);
+            try (InputStream unpacked = inflater == null ? packed : new InflaterInputStream(packed, inflater, inputBlock);
+                 OutputStream output = open(target, path)) {
                 CRC32 crc = new CRC32();
                 long written = 0;
-                while (true) {
-                    cancel.check();
-                    int count = unpacked.read(buffer);
-                    if (count < 0) break;
-                    if (count > entry.size - written) throw new IOException("解压数据超出记录大小。");
-                    output.write(buffer, 0, count);
-                    if (entry.aesVersion != 2) crc.update(buffer, 0, count);
-                    written += count;
-                    done += count;
-                    cancel.bytes(done, archive.total);
-                    int percent = Math.min(99, (int)(done * 100.0 / archive.total));
-                    if (percent != reported) { progress.update(percent); reported = percent; }
-                }
+                byte[] spare = writer != null && entry.size >= (8L << 20) ? new byte[buffer.length] : null;
+                Future<?> pending = null;
+                try {
+                    while (true) {
+                        cancel.check();
+                        if (failure.get() != null) return;
+                        int count = unpacked.read(buffer);
+                        if (count < 0) break;
+                        if (count > entry.size - written) throw new IOException("解压数据超出记录大小。");
+                        if (spare != null) {
+                            finishWrite(pending);
+                            byte[] chunk = buffer;
+                            pending = writer.submit(() -> { output.write(chunk, 0, count); return null; });
+                        } else output.write(buffer, 0, count);
+                        if (entry.aesVersion != 2) crc.update(buffer, 0, count);
+                        written += count;
+                        advance(count);
+                        if (spare != null) {
+                            byte[] swap = buffer;
+                            buffer = spare;
+                            spare = swap;
+                        }
+                    }
+                } finally { finishWrite(pending); }
                 packed.verify(cancel);
                 if (written != entry.size || (entry.aesVersion != 2 && crc.getValue() != entry.crc))
                     throw new IOException("文件校验失败：" + entry.name);
             } finally { if (inflater != null) inflater.end(); }
+        }
+
+        private OutputStream open(OutputTree target, String path) throws IOException {
+            synchronized (target) { return target.file(path); }
         }
     }
 
@@ -368,17 +485,17 @@ final class ArchiveEngine {
         final Mac auth;
         final Counter counter;
         final byte[] data;
-        long remaining;
+        long remaining, position;
         int buffered, used;
 
         Packed(FileChannel file, Entry entry, String code) throws IOException, GeneralSecurityException {
             this.file = file;
-            file.position(entry.data);
+            position = entry.data;
             remaining = entry.packed;
             if (entry.keyBytes == 0) { auth = null; counter = null; data = null; return; }
             int bits = entry.keyBytes, saltLength = bits / 2;
             byte[] header = new byte[saltLength + 2];
-            ArchiveEngine.read(file, header, 0, header.length);
+            readAt(header, 0, header.length);
             byte[] key = keys(code, Arrays.copyOf(header, saltLength), bits * 2 + 2);
             try {
                 if (((header[saltLength] ^ key[bits * 2]) | (header[saltLength + 1] ^ key[bits * 2 + 1])) != 0)
@@ -401,7 +518,7 @@ final class ArchiveEngine {
             if (auth == null) {
                 if (remaining == 0) return -1;
                 int length = (int)Math.min(remaining, count);
-                ArchiveEngine.read(file, output, offset, length);
+                readAt(output, offset, length);
                 remaining -= length;
                 return length;
             }
@@ -409,7 +526,7 @@ final class ArchiveEngine {
                 if (remaining == 0) return -1;
                 buffered = (int)Math.min(remaining, data.length);
                 used = 0;
-                ArchiveEngine.read(file, data, 0, buffered);
+                readAt(data, 0, buffered);
                 auth.update(data, 0, buffered);
                 counter.apply(data, buffered);
                 remaining -= buffered;
@@ -420,6 +537,16 @@ final class ArchiveEngine {
             return length;
         }
 
+        // Each ZIP member has its own cursor even though the descriptor is shared.
+        private void readAt(byte[] bytes, int offset, int count) throws IOException {
+            ByteBuffer buffer = ByteBuffer.wrap(bytes, offset, count);
+            while (buffer.hasRemaining()) {
+                int n = file.read(buffer, position);
+                if (n <= 0) throw new EOFException("数据不完整。");
+                position += n;
+            }
+        }
+
         void verify(Cancellation cancel) throws IOException {
             if (auth == null) {
                 if (remaining != 0) throw new IOException("压缩数据长度不符。");
@@ -428,12 +555,12 @@ final class ArchiveEngine {
             while (remaining > 0) {
                 cancel.check();
                 int count = (int)Math.min(remaining, data.length);
-                ArchiveEngine.read(file, data, 0, count);
+                readAt(data, 0, count);
                 auth.update(data, 0, count);
                 remaining -= count;
             }
             byte[] expected = new byte[10];
-            ArchiveEngine.read(file, expected, 0, expected.length);
+            readAt(expected, 0, expected.length);
             if (!MessageDigest.isEqual(expected, Arrays.copyOf(auth.doFinal(), expected.length)))
                 throw new IOException("加密数据校验失败。");
         }

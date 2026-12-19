@@ -64,7 +64,9 @@ function Assert-ExtractionPhases($App, $Meter, $PhaseLog) {
     $saved = $settings.GetValue($null)
     [IO.Directory]::CreateDirectory($root) > $null
     try {
-        $settings.SetValue($null, [Activator]::CreateInstance($policy, $true))
+        $stable = [Activator]::CreateInstance($policy, $true)
+        $policy.GetField('Mode', $windowFlags).SetValue($stable,1)
+        $settings.SetValue($null, $stable)
         $path = Join-Path $root 'progress.zip'
         $archive = [IO.Compression.ZipFile]::Open($path, 'Create')
         try {
@@ -212,7 +214,14 @@ try {
                     $limits.Location = $form.Location
                     $limits.Show($form)
                     Assert-ControlsFit $limits @('内层累计解压上限（GiB）','普通内层包深度（1–64）','同密码视频深度（1–64）',
-                        '解除内层容量限制，仍检查磁盘空间','大文件断点续传（8 MiB 起）','清除断点','保存','关于与开源许可')
+                        '解除内层容量限制，仍检查磁盘空间','解压模式','视频封装断点续传（8 MiB 起）','清除断点','保存','关于与开源许可')
+                    $mode = $limits.Controls | Where-Object { $_ -is [Windows.Forms.ComboBox] }
+                    if (($mode.Items -join ',') -ne '极速模式,稳定模式,智能模式') { throw 'Extraction choices missing.' }
+                    foreach ($index in 0..2) {
+                        $mode.SelectedIndex = $index
+                        $hint = @('直接写入','加密断点','4 GiB')[$index]
+                        if (!($limits.Controls | Where-Object { $_.Text -like "*$hint*" })) { throw "Missing hint: $hint" }
+                    }
                     $toggle = $limits.Controls | Where-Object Text -CEQ '解除内层容量限制，仍检查磁盘空间'
                     $size = $limits.Controls | Where-Object { $_ -is [Windows.Forms.NumericUpDown] -and $_.Maximum -gt 64 }
                     $toggle.Checked = $true

@@ -16,13 +16,17 @@ import java.util.Map;
 final class TransferPolicy {
     final Context context;
     final boolean enabled;
-    final File cache;
+    static final int FAST = 0, STABLE = 1, SMART = 2;
+    final int mode;
+    final File videoCache;
+    boolean canResume;
     final AndroidFiles.Tree.Expansion budget = new AndroidFiles.Tree.Expansion();
 
     TransferPolicy(Context context, SharedPreferences prefs) {
         this.context = context;
         enabled = "cn.directunzip.publicapp".equals(context.getPackageName());
-        cache = enabled && prefs.getBoolean("resume", true) ? directory(context) : null;
+        videoCache = enabled && prefs.getBoolean("resume", true) ? directory(context) : null;
+        mode = prefs.getInt("extractionMode", FAST);
         if (!enabled) return;
         budget.depth = prefs.getInt("depth", 3);
         budget.videoDepth = prefs.getInt("videoDepth", 64);
@@ -82,25 +86,43 @@ final class TransferPolicy {
 
     OutputStream video(OutputStream stream, Uri destination, String identity, ArchiveEngine.Cancellation task) {
         OutputStream buffered = new BufferedOutputStream(stream, 32768);
-        return enabled ? new ResumeOutput(buffered, cache, "pack\n" + identity,
+        canResume = videoCache != null;
+        return enabled ? new ResumeOutput(buffered, videoCache, "pack\n" + identity,
                 (size, extra) -> check(destination, size, extra), task) : buffered;
     }
 
     ArchiveEngine.OutputTree extraction(AndroidFiles.Tree tree, ArchiveEngine.Package archive,
             String identity, Uri destination, ArchiveEngine.Cancellation task) throws IOException {
         check(destination, archive.total, 0);
-        if (cache == null) return tree;
+        canResume = false;
+        if (!enabled || mode == FAST) return tree;
+        File cache = directory(context);
+        String prefix = "extract\n" + identity + "\n" + destination + "\n";
         Map<String, Long> sizes = new HashMap<>();
-        for (ArchiveEngine.Entry entry : archive.items)
-            if (!entry.directory && entry.size >= ResumeOutput.MINIMUM)
-                sizes.put(ArchiveEngine.safeName(entry), entry.size);
+        for (ArchiveEngine.Entry entry : archive.items) {
+            task.check();
+            if (entry.directory || entry.size < ResumeOutput.MINIMUM) continue;
+            String path = ArchiveEngine.safeName(entry);
+            if (mode == SMART && !ResumeOutput.location(cache, prefix + path).isFile()) {
+                if (entry.size < (4L << 30)) continue;
+                try {
+                    long overhead = (entry.size / (512 * 1024) + 1) * 28;
+                    check(destination, archive.total, Math.addExact(entry.size, overhead));
+                } catch (IOException | ArithmeticException insufficient) {
+                    continue; // Destination was already checked. Skip the optional cache.
+                }
+            }
+            sizes.put(path, entry.size);
+        }
+        if (sizes.isEmpty()) return tree;
+        canResume = true;
         return new ArchiveEngine.OutputTree() {
             @Override public void directory(String path) throws IOException { tree.directory(path); }
             @Override public OutputStream file(String path) throws IOException {
                 OutputStream target = tree.file(path);
                 Long bytes = sizes.get(path);
                 if (bytes == null) return target;
-                ResumeOutput output = new ResumeOutput(target, cache, "extract\n" + identity + "\n" + destination + "\n" + path,
+                ResumeOutput output = new ResumeOutput(target, cache, prefix + path,
                         (size, extra) -> check(destination, size, extra), task);
                 try {
                     output.prepare(bytes);

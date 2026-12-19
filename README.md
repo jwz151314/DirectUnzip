@@ -2,7 +2,7 @@
 
 Windows 和 Android 上的离线解压工具。可解压MP4内嵌的压缩包，可以预览、选择和解压 ZIP、ZIP64、单卷 RAR、7z，也可以把文件或文件夹加密后封装到 MP4。所有处理都在本机完成，Android 应用不申请网络权限。
 
-**1.15.3** · [构建与测试](docs/BUILD.md) · [使用指南](docs/GUIDE.md) · [安全说明](SECURITY.md) · [更新记录](CHANGELOG.md)
+**1.16.0** · [构建与测试](docs/BUILD.md) · [使用指南](docs/GUIDE.md) · [安全说明](SECURITY.md) · [更新记录](CHANGELOG.md)
 
 ![Windows 主界面](screenshots/windows-public.png)
 
@@ -16,6 +16,7 @@ Windows 和 Android 上的离线解压工具。可解压MP4内嵌的压缩包，
 
 - **Windows** 使用 Windows 10/11 和 .NET Framework 4.7.2 或更高版本，启动 EXE 后选择文件或拖入窗口。
 - **Android** 使用 Android 8.0 或更高版本，安装 APK 后通过系统文件选择器授权访问文件和输出目录。
+- **解压模式** 在「高级设置」中选择。极速模式直接写入，稳定模式为大文件保留加密断点，智能模式根据已有断点、文件大小和剩余空间自动选择。详见[模式说明](docs/GUIDE.md#怎么选解压模式)。
 - **选择解压** 可以只提取勾选的目录和文件。勾选「自动解压内层包」后，同密码的加密 MP4 会沿用本次输入。未解开的分支会保留原包。
 - **封装视频** 选择一个或多个文件、文件夹和带视频轨道的 MP4，设置解压码，另存为新 MP4。
 

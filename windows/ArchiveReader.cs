@@ -6,6 +6,8 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
+using System.Runtime.ExceptionServices;
 
 namespace DirectUnzip
 {
@@ -384,6 +386,26 @@ namespace DirectUnzip
                         if (!member.Directory && ExtractionOptions.Runnable(member.Name)) options.HasRunnable = true;
                 long required = archive.TotalSize;
                 PublicTransfers.CheckSpace(destination, required);
+                bool[] checkpoints = new bool[archive.Items.Count];
+                bool direct = true;
+                int useful = 0;
+                for (int i = 0; i < archive.Items.Count; i++)
+                {
+                    ZipItem member = archive.Items[i];
+                    if (member.Directory) continue;
+                    if (member.Size >= 64 * 1024) useful++;
+                    if (depth == 0 && member.Size >= PublicTransfers.Threshold &&
+                        PublicTransfers.Current.UseCheckpoint(identity + member.Name, destination, member.Size, required))
+                    {
+                        checkpoints[i] = true;
+                        direct = false;
+                    }
+                }
+                int cores = Environment.ProcessorCount;
+                int workers = direct && archive.NativeFormat == null && required >= 4 * PublicTransfers.MiB
+                    ? Math.Max(1, Math.Min(Math.Min(cores, 4), useful)) : 1;
+                int block = required < PublicTransfers.MiB ? 32768 :
+                    (cores <= 2 || !Environment.Is64BitProcess ? BufferSize : workers > 1 ? 262144 : 524288);
                 long completed = 0;
                 int reported = 0;
                 var timer = Stopwatch.StartNew();
@@ -399,31 +421,39 @@ namespace DirectUnzip
                         timer.Restart();
                     }
                 };
-                byte[] buffer = new byte[BufferSize];
+                // Only the counters and UI meter are shared between ZIP workers.
+                if (workers > 1)
+                {
+                    var gate = new object();
+                    var update = reportBytes;
+                    reportBytes = count => { lock (gate) update(count); };
+                }
                 Directory.CreateDirectory(staging);
                 try
                 {
-                    for (int i = 0; i < archive.Items.Count; i++)
+                    Action<int, FileStream, byte[], CancellationToken> extract = (i, reader, buffer, stop) =>
                     {
-                        token.ThrowIfCancellationRequested();
+                        stop.ThrowIfCancellationRequested();
                         ZipItem item = archive.Items[i];
                         string target = paths[i];
                         if (item.Directory)
                         {
                             Directory.CreateDirectory(target);
-                            continue;
+                            return;
                         }
 
                         Directory.CreateDirectory(Path.GetDirectoryName(target));
                         string checkpoint = null;
                         Stream sink;
-                        if (depth == 0 && ResumeFile.Enabled(item.Size))
+                        bool pipeline = direct && workers == 1 && archive.NativeFormat == null &&
+                            item.Size >= PublicTransfers.Threshold;
+                        if (checkpoints[i])
                         {
                             sink = ResumeFile.Open(identity + item.Name, item.Size, progress);
                             checkpoint = ((ResumeFile)sink).Name;
                         }
                         else
-                            sink = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None, BufferSize);
+                            sink = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None, 16384, pipeline);
                         using (var output = sink)
                         {
                             if (archive.NativeFormat != null)
@@ -444,12 +474,18 @@ namespace DirectUnzip
                                 }, token);
                                 if (written != item.Size) throw new InvalidDataException("解压数据长度不符：" + item.Name);
                             }
-                            else CopyZipMember(input, output, item, memberCode, buffer, token, reportBytes);
+                            else CopyZipMember(reader, output, item, memberCode, buffer, stop, reportBytes, pipeline);
                             if (output.Position != item.Size || output.Length != item.Size)
                                 throw new InvalidDataException("解压文件长度不符。");
                         }
                         if (checkpoint != null) ResumeFile.Publish(checkpoint, target, item.Size, token, progress);
+                    };
+                    if (workers == 1)
+                    {
+                        byte[] buffer = new byte[block];
+                        for (int i = 0; i < archive.Items.Count; i++) extract(i, input, buffer, token);
                     }
+                    else ExtractParallel(input.Name, archive.Items.Count, workers, block, extract, token);
                     token.ThrowIfCancellationRequested();
                     if (options != null && options.ExpandNested)
                     {
@@ -521,8 +557,39 @@ namespace DirectUnzip
             }
         }
 
+        private static void ExtractParallel(string path, int count, int workers, int block,
+            Action<int, FileStream, byte[], CancellationToken> extract, CancellationToken token)
+        {
+            int next = -1;
+            ExceptionDispatchInfo failure = null;
+            using (var stop = CancellationTokenSource.CreateLinkedTokenSource(token))
+            {
+                // Each worker has its own seek position. Join all workers before cleaning up staging.
+                Parallel.For(0, workers, worker =>
+                {
+                    try
+                    {
+                        using (var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, block))
+                        {
+                            var buffer = new byte[block];
+                            int i;
+                            while (!stop.IsCancellationRequested && (i = Interlocked.Increment(ref next)) < count)
+                                extract(i, input, buffer, stop.Token);
+                        }
+                    }
+                    catch (Exception error)
+                    {
+                        Interlocked.CompareExchange(ref failure, ExceptionDispatchInfo.Capture(error), null);
+                        stop.Cancel();
+                    }
+                });
+                if (failure != null) failure.Throw();
+                token.ThrowIfCancellationRequested();
+            }
+        }
+
         private static void CopyZipMember(FileStream input, Stream output, ZipItem item, string password,
-            byte[] buffer, CancellationToken token, Action<int> reportBytes)
+            byte[] buffer, CancellationToken token, Action<int> reportBytes, bool pipeline = false)
         {
             input.Position = item.DataOffset;
             using (var packed = new PackedStream(input, item.PackedSize, item.KeyBytes, password))
@@ -531,9 +598,9 @@ namespace DirectUnzip
                 if (item.Method == 8)
                 {
                     using (var unpacked = new DeflateStream(packed, CompressionMode.Decompress, true))
-                        crc = CopyItem(unpacked, output, item, buffer, token, reportBytes);
+                        crc = CopyItem(unpacked, output, item, buffer, token, reportBytes, pipeline);
                 }
-                else crc = CopyItem(packed, output, item, buffer, token, reportBytes);
+                else crc = CopyItem(packed, output, item, buffer, token, reportBytes, pipeline);
                 packed.Verify(token);
                 if (item.AesVersion != 2 && crc != item.Crc)
                     throw new InvalidDataException("文件校验失败：" + item.Name);
@@ -541,23 +608,40 @@ namespace DirectUnzip
         }
 
         private static uint CopyItem(Stream source, Stream output, ZipItem item, byte[] buffer,
-            CancellationToken token, Action<int> onBytes)
+            CancellationToken token, Action<int> onBytes, bool pipeline)
         {
             long written = 0;
             uint crc = uint.MaxValue;
-            while (true)
+            byte[] spare = pipeline ? new byte[buffer.Length] : null;
+            Task pending = null;
+            try
             {
-                token.ThrowIfCancellationRequested();
-                int read = source.Read(buffer, 0, buffer.Length);
-                if (read == 0) break;
-                if (read > item.Size - written)
-                    throw new InvalidDataException("解压数据超出登记大小：" + item.Name);
-                output.Write(buffer, 0, read);
-                if (item.AesVersion != 2)
-                    crc = Crc32.Update(crc, buffer, read);
-                written += read;
-                onBytes(read);
+                while (true)
+                {
+                    token.ThrowIfCancellationRequested();
+                    int read = source.Read(buffer, 0, buffer.Length);
+                    if (read == 0) break;
+                    if (read > item.Size - written)
+                        throw new InvalidDataException("解压数据超出登记大小：" + item.Name);
+                    if (pipeline)
+                    {
+                        // One write in flight while CRC and decompression work on different buffers.
+                        if (pending != null) pending.GetAwaiter().GetResult();
+                        pending = output.WriteAsync(buffer, 0, read, token);
+                    }
+                    else output.Write(buffer, 0, read);
+                    if (item.AesVersion != 2) crc = Crc32.Update(crc, buffer, read);
+                    written += read;
+                    onBytes(read);
+                    if (pipeline)
+                    {
+                        var previous = buffer;
+                        buffer = spare;
+                        spare = previous;
+                    }
+                }
             }
+            finally { if (pending != null) pending.GetAwaiter().GetResult(); }
             if (written != item.Size)
                 throw new InvalidDataException("解压数据长度不符：" + item.Name);
             return crc ^ uint.MaxValue;

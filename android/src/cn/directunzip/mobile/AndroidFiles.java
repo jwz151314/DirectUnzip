@@ -322,6 +322,7 @@ final class AndroidFiles {
             }
         }
 
+        @Override public boolean direct() { return true; }
         @Override public void directory(String path) throws IOException { directoryUri(path); }
 
         private Uri directoryUri(String path) throws IOException {

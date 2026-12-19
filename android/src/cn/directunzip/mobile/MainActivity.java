@@ -432,7 +432,7 @@ public final class MainActivity extends Activity {
             } catch (Exception failure) {
                 String detail = failure.getMessage();
                 boolean cancelled = task.cancelled;
-                result = () -> setStatus(cancelled ? "操作已取消。" + (task.policy.cache != null ? "大文件可用相同设置重试续传。" : "")
+                result = () -> setStatus(cancelled ? "操作已取消。" + (task.policy.canResume ? "大文件可用相同设置重试续传。" : "")
                         : detail == null || detail.isEmpty() ? "操作失败。" : detail, !cancelled);
             }
             Runnable complete = result;
@@ -659,12 +659,37 @@ public final class MainActivity extends Activity {
         EditText depth = limitField(form, "普通内层包深度", "depth", 3);
         EditText video = limitField(form, "同密码视频深度", "videoDepth", 64);
         form.addView(text("深度 1–64 层。内层最多 64 个包、2 万项，预留 64 MiB。", 13, MUTED));
+        form.addView(heading("解压模式", 15, INK), spaced(10));
+        RadioGroup modes = new RadioGroup(this);
+        modes.setOrientation(RadioGroup.HORIZONTAL);
+        for (String label : new String[] { "极速", "稳定", "智能" }) {
+            RadioButton option = new RadioButton(this);
+            option.setId(View.generateViewId());
+            option.setText(label);
+            option.setTextColor(INK);
+            option.setTextSize(14);
+            option.setButtonTintList(ColorStateList.valueOf(ACCENT));
+            modes.addView(option, new RadioGroup.LayoutParams(0, dp(44), 1));
+        }
+        form.addView(modes, wide());
+        TextView explanation = text("", 13, MUTED);
+        form.addView(explanation, wide());
+        modes.setOnCheckedChangeListener((group, id) -> {
+            int mode = group.indexOfChild(group.findViewById(id));
+            explanation.setText(mode == TransferPolicy.STABLE
+                    ? "稳定模式：单个文件从 8 MiB 起使用加密断点。中断后用原设置重试，额外占用空间和写入时间。"
+                    : mode == TransferPolicy.SMART
+                    ? "智能模式：优先续传已有断点。单个文件达到 4 GiB 且缓存空间充足时自动启用断点。"
+                    : "极速模式：直接写入，不创建断点。适合日常解压，中断后需重新开始。");
+        });
+        int selectedMode = config.getInt("extractionMode", TransferPolicy.FAST);
+        modes.check(modes.getChildAt(selectedMode >= 0 && selectedMode < 3 ? selectedMode : 0).getId());
         CheckBox resume = new CheckBox(this);
-        resume.setText("大文件断点续传（8 MiB 起）");
+        resume.setText("视频封装断点续传（8 MiB 起）");
         resume.setTextColor(INK);
         resume.setChecked(config.getBoolean("resume", true));
         form.addView(resume, spaced(10));
-        form.addView(text("中断后用相同来源、目录和密码重试，校验后续写。断点使用设备密钥加密，7 天后自动清理。", 13, MUTED));
+        form.addView(text("断点使用设备密钥加密，超过 7 天自动清理。", 13, MUTED));
         TextView usage = text("断点占用 " + formatSize(TransferPolicy.usage(this)), 13, MUTED);
         form.addView(usage, spaced(4));
         Button clear = button("清除断点", false);
@@ -675,7 +700,7 @@ public final class MainActivity extends Activity {
         form.addView(clear, spaced(8));
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("高级设置").setView(scroll)
                 .setNeutralButton("关于", (dialogView, whichButton) -> new AlertDialog.Builder(this)
-                        .setTitle("解读 1.15.3")
+                        .setTitle("解读 1.16.0")
                         .setMessage("原创代码采用 GPL-3.0-only。文件和解压码在本机处理。\n\n"
                             + "7-Zip 26.06 © Igor Pavlov，含 LGPL、BSD 和 unRAR 相关条款。"
                             + "Android 组件来自 Termux，使用 LLVM libc++。\n"
@@ -690,6 +715,7 @@ public final class MainActivity extends Activity {
             int videos = readLimit(video, 64);
             if (videos == 0) return;
             config.edit().putInt("capacity", cap).putInt("depth", levels).putInt("videoDepth", videos)
+                    .putInt("extractionMode", modes.indexOfChild(modes.findViewById(modes.getCheckedRadioButtonId())))
                     .putBoolean("unlimited", unlimited.isChecked()).putBoolean("resume", resume.isChecked()).apply();
             dialog.dismiss();
             setStatus("高级设置已保存。", false);

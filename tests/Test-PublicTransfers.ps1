@@ -19,6 +19,9 @@ try {
     $policy = $assembly.GetType('DirectUnzip.PublicTransfers',$true)
     $current = [Activator]::CreateInstance($policy,$true)
     $policy.GetField('Current',$static).SetValue($null,$current)
+    $mode = $policy.GetField('Mode',$instance)
+    if ($mode.GetValue($current) -ne 0) { throw 'Fast extraction should be the default.' }
+    $mode.SetValue($current,1)
     $policy.GetField('GiB',$instance).SetValue($current,9)
     $budget = $policy.GetProperty('Budget',$instance)
     if ($budget.GetValue($current) -ne 9GB) { throw 'Custom capacity not applied' }
@@ -63,6 +66,15 @@ try {
     $id = "extract`n$movie`n$length`n$dir`nsample.bin"
     $stream = Invoke-Transfer ResumeFile Open @($id,[long]$data.Length,$progress)
     try { $stream.Write($data,0,2MB+13) } finally { $stream.Dispose() }
+    $use = $policy.GetMethod('UseCheckpoint',$instance)
+    $values = @($id,$dir.PSObject.BaseObject,[long]$data.Length,[long]$data.Length)
+    $mode.SetValue($current,0)
+    if ($use.Invoke($current,$values)) { throw 'Fast mode used a checkpoint' }
+    $mode.SetValue($current,2)
+    if (!$use.Invoke($current,$values)) { throw 'Smart mode missed an existing checkpoint' }
+    $values[0] = $id + '.new'
+    if ($use.Invoke($current,$values)) { throw 'Smart mode created a small checkpoint' }
+    $mode.SetValue($current,1)
     $good = [IO.File]::ReadAllBytes($part)
     if ([Convert]::ToHexString($good,0,64) -eq [Convert]::ToHexString($data,0,64)) { throw 'Unprotected checkpoint.' }
     $bad = $good.Clone()

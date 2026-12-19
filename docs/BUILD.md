@@ -20,6 +20,14 @@ $env:ANDROID_HOME = 'C:\Android\Sdk'
 4. 产物与 SHA-256 清单位于 `dist/公用版`。签名和构建时间会影响二进制摘要。
 5. `-Test` 运行源码隔离、离线包、文件和视频往返、损坏数据、断点恢复、安全限制、RAR/7z 以及 Windows 窗口测试。CI 使用临时签名，不上传产物。
 
+## 解压模式测试
+
+`-Test` 会校验单文件和多文件的内容，检查损坏包的清理、取消和写入失败。需要对比速度时，在构建后运行下列命令。每组生成 64 MiB 随机数据，计时不含生成压缩包和事后对比文件摘要。Windows 部分在 PowerShell 进程内调用解压引擎，Android 部分在本机 JVM 测试直接写入，手机的实际速度需另行测量。
+
+```powershell
+./tests/Test-ExtractionModes.ps1 -WindowsExe ./dist/公用版/解读.exe -JdkDir $env:JAVA_HOME -Benchmark
+```
+
 ## 安卓界面测试
 
 使用专用模拟器。测试会在指定设备上安装构建的 APK、打开界面和切换主题。设备序列号可通过 adb devices 查询。

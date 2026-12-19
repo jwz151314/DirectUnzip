@@ -70,7 +70,16 @@ try {
             Save-Preview 'android-public.png'
             Tap-Label $screen '高级设置'
             $limits = Read-Screen
-            Assert-Labels $limits @('内层累计上限（GiB）', '同密码视频深度', '普通内层包深度', '解除容量限制，仍检查磁盘空间', '大文件断点续传（8 MiB 起）', '清除断点', '关于')
+            Assert-Labels $limits @('内层累计上限（GiB）', '同密码视频深度', '普通内层包深度', '解除容量限制，仍检查磁盘空间', '解压模式', '极速', '稳定', '智能', '关于')
+            $original = $limits.SelectSingleNode("//node[@class='android.widget.RadioButton' and @checked='true']").GetAttribute('text')
+            foreach ($choice in @('稳定','智能','极速')) {
+                Tap-Label $limits $choice
+                $limits = Read-Screen
+                if (!$limits.SelectSingleNode("//node[starts-with(@text,'$($choice)模式')]")) {
+                    throw "Missing explanation for $choice"
+                }
+            }
+            Tap-Label $limits $original
             Tap-Label $limits '保存'
             $screen = Read-Screen
         }
