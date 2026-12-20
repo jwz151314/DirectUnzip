@@ -56,6 +56,7 @@ try {
     $src=(Get-ChildItem "$root/android/src" -Recurse -Filter *.java).FullName
     Copy-Item -LiteralPath "$root/dist/公用版/解读.apk" -Destination "$run/app.apk"
     Copy-Item -LiteralPath "$root/android/AndroidManifest.xml" -Destination $run
+    Copy-Item -LiteralPath "$PSScriptRoot/save-cases.txt" -Destination $run
     $null=New-Item -ItemType Directory -Force "$run/out/com/android/tools"
     @('android_resource_apk=app.apk','android_merged_manifest=AndroidManifest.xml','android_custom_package=cn.directunzip.publicapp') |
         Set-Content "$run/out/com/android/tools/test_config.properties" -Encoding ascii

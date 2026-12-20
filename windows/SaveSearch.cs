@@ -12,17 +12,70 @@ namespace DirectUnzip
         {
             internal string Folder, Evidence;
             internal bool FilesOnly;
-            internal HashSet<string> BgiFiles;
+            internal HashSet<string> SelectedFiles;
             internal int Score;
             public override string ToString() { return Evidence+"    "+Folder; }
         }
+        static readonly Regex OnsSlot=Pattern(@"^save[0-9]+[.]dat$");
         static readonly Regex FolderName = Pattern(@"^(?:saves?|save[ _-]?data|save[ _-]?games?|saved[ _-]?games?|userdata|存档|存檔|セーブ(?:データ)?)$");
-        static readonly Regex Slot = Pattern(@"^(?:.+[.](?:sav|save|rpgsave|rmmzsave|ksd|lsd|ess|sl2)|save[0-9]+[.](?:rxdata|rvdata2?)|(?:save|slot|autosave|quicksave)[ _-]?[0-9]*[.](?:dat|bin|json)|persistent)$");
         static readonly Regex Data = Pattern(@"[.](?:dat|bin|json|db|ini|data|slt|xml|bak)$");
         static readonly Regex GenericTitle = Pattern(@"^(?:games?|game[0-9]+|data|main|play|start|setup|install|unins.*|launcher|config|update|www|demo|游戏|新建文件夹)$");
         static readonly Regex Ignore = Pattern(@"^(?:backup(?:-.*)?|backups|restored-.*|[.]save-.*|[.]git|cache|node_modules|logs?|temp|备份)$");
         static Regex Pattern(string text) { return new Regex(text,RegexOptions.IgnoreCase|RegexOptions.CultureInvariant); }
-        internal static bool IsSlot(string name) { return Slot.IsMatch(name); }
+        sealed class Format
+        {
+            internal string Label;
+            internal Regex Primary, Companion, Marker;
+        }
+        static readonly List<Format> Formats=LoadFormats();
+        static List<Format> LoadFormats()
+        {
+            var formats=new List<Format>();
+            using (var input=new StreamReader(typeof(SaveSearch).Assembly.GetManifestResourceStream("DirectUnzip.SaveFormats")))
+            {
+                string line;
+                while ((line=input.ReadLine())!=null)
+                {
+                    if (line.Length==0 || line.StartsWith("#")) continue;
+                    string[] row=line.Split(';');
+                    formats.Add(new Format { Label=row[0], Primary=Pattern("^(?:"+row[1]+")$"),
+                        Companion=row.Length>=3 ? Pattern("^(?:"+row[2]+")$") : null,
+                        Marker=row.Length==4 ? Pattern("^(?:"+row[3]+")$") : null });
+                }
+            }
+            return formats;
+        }
+
+        static HashSet<string> SelectFiles(List<string> names,out string label)
+        {
+            label=null;
+            var selected=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var format in Formats)
+            {
+                if (format.Marker!=null && !names.Any(n=>format.Marker.IsMatch(n))) continue;
+                bool active=false;
+                foreach (var name in names)
+                    if (format.Primary.IsMatch(name)) { active=true; selected.Add(name); }
+                if (!active) continue;
+                if (label==null) label=format.Label;
+                if (format.Companion!=null)
+                    foreach (var name in names)
+                        if (format.Companion.IsMatch(name)) selected.Add(name);
+            }
+            // Only include extension backups and script-extender sidecars for a matching slot.
+            var known=new HashSet<string>(selected,StringComparer.OrdinalIgnoreCase);
+            foreach (string name in names)
+            {
+                string stem=Path.GetFileNameWithoutExtension(name);
+                switch (Path.GetExtension(name).ToLowerInvariant())
+                {
+                    case ".bak": if (known.Contains(stem)) selected.Add(name); break;
+                    case ".skse": if (known.Contains(stem+".ess")) selected.Add(name); break;
+                    case ".f4se": if (known.Contains(stem+".fos")) selected.Add(name); break;
+                }
+            }
+            return selected;
+        }
 
         internal readonly List<Match> Results = new List<Match>();
         internal bool Partial;
@@ -35,7 +88,8 @@ namespace DirectUnzip
             string roaming=Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
             return Scan(path,new[]{Path.Combine(profile,"Saved Games"), Path.Combine(docs,"My Games"),
                 docs, Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                roaming, Path.Combine(roaming,"RenPy")});
+                roaming, Path.Combine(roaming,"RenPy"),Path.Combine(roaming,"Godot","app_userdata"),
+                Path.Combine(profile,"AppData","LocalLow")});
         }
 
         // Only descend into matching titles in shared locations. Never accept an executable
@@ -56,7 +110,7 @@ namespace DirectUnzip
                 var parent=new DirectoryInfo(location);
                 try {
                     if ((parent.Attributes & FileAttributes.ReparsePoint)!=0) continue;
-                    foreach (var child in parent.EnumerateDirectories())
+                    foreach (var child in search.Products(parent))
                     {
                         if (--remaining<0 || games==0) { search.Partial=true; break; }
                         string title=child.Name;
@@ -74,6 +128,29 @@ namespace DirectUnzip
             return search;
         }
 
+        // Unity products live under publisher folders. Enumerate one level of names,
+        // and enter only matching products. Never follow publisher junctions.
+        IEnumerable<DirectoryInfo> Products(DirectoryInfo location)
+        {
+            bool unity=location.Name.Equals("LocalLow",StringComparison.OrdinalIgnoreCase);
+            int budget=3000;
+            foreach (var child in location.EnumerateDirectories())
+            {
+                if (--budget<0) { Partial=true; yield break; }
+                if (!unity) { yield return child; continue; }
+                if ((child.Attributes & FileAttributes.ReparsePoint)!=0) continue;
+                List<DirectoryInfo> products;
+                try { products=child.EnumerateDirectories().Take(budget+1).ToList(); }
+                catch (IOException) { Partial=true; continue; }
+                catch (UnauthorizedAccessException) { Partial=true; continue; }
+                foreach (var product in products)
+                {
+                    if (--budget<0) { Partial=true; yield break; }
+                    yield return product;
+                }
+            }
+        }
+
         static void AddTitle(HashSet<string> titles,string name)
         {
             if (name.Length>=2 && !GenericTitle.IsMatch(name) && !FolderName.IsMatch(name) && !Ignore.IsMatch(name))
@@ -83,6 +160,7 @@ namespace DirectUnzip
         void Walk(DirectoryInfo root,HashSet<string> titles,int limit,int remaining)
         {
             // Link only databases seen inside this scan to their direct UserData child.
+            var ons=new Dictionary<string,Match>(StringComparer.OrdinalIgnoreCase);
             var databases=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
             var pending=new Queue<Tuple<DirectoryInfo,int>>();
             pending.Enqueue(Tuple.Create(root,0));
@@ -91,7 +169,8 @@ namespace DirectUnzip
                 var item=pending.Dequeue();
                 var dir=item.Item1;
                 if (!visited.Add(dir.FullName)) continue;
-                int slots=0,data=0;
+                int data=0;
+                var names=new List<string>();
                 bool named=FolderName.IsMatch(dir.Name);
                 bool userData=dir.Name.Equals("UserData",StringComparison.OrdinalIgnoreCase);
                 var sud=new List<string>();
@@ -105,6 +184,11 @@ namespace DirectUnzip
                         if (child!=null)
                         {
                             if (Ignore.IsMatch(child.Name)) continue;
+                            if (item.Item2==0 && titles!=null && titles.Count<12 &&
+                                child.Name.EndsWith("_Data",StringComparison.OrdinalIgnoreCase) &&
+                                (child.Attributes & FileAttributes.ReparsePoint)==0 &&
+                                File.Exists(Path.Combine(dir.FullName,"UnityPlayer.dll")))
+                                AddTitle(titles,child.Name.Substring(0,child.Name.Length-5));
                             if (item.Item2>=5 || --limit<=0) { Partial=true; continue; }
                             pending.Enqueue(Tuple.Create(child,item.Item2+1));
                         }
@@ -112,14 +196,29 @@ namespace DirectUnzip
                             databases[dir.FullName.TrimEnd(Path.DirectorySeparatorChar)]=entry.Name;
                         else if (userData && entry.Extension.Equals(".sud",StringComparison.OrdinalIgnoreCase))
                             sud.Add(entry.Name);
-                        else if (IsSlot(entry.Name)) slots++;
-                        else if (named && Data.IsMatch(entry.Name)) data++;
+                        else if (!entry.Extension.Equals(".exe",StringComparison.OrdinalIgnoreCase))
+                        {
+                            names.Add(entry.Name);
+                            if (named && Data.IsMatch(entry.Name)) data++;
+                        }
                         else if (item.Item2==0 && titles!=null && titles.Count<12 &&
                             entry.Extension.Equals(".exe",StringComparison.OrdinalIgnoreCase))
                             AddTitle(titles,Path.GetFileNameWithoutExtension(entry.Name));
                     }
                 } catch (IOException) { Partial=true; continue; }
                   catch (UnauthorizedAccessException) { Partial=true; continue; }
+                Match parent;
+                if (dir.Name.Equals("sav",StringComparison.OrdinalIgnoreCase) &&
+                    ons.TryGetValue(dir.Parent.FullName,out parent))
+                {
+                    int before=parent.SelectedFiles.Count;
+                    names.RemoveAll(n=>OnsSlot.IsMatch(n) && parent.SelectedFiles.Add(Path.Combine(dir.Name,n)));
+                    int added=parent.SelectedFiles.Count-before;
+                    if (added>0) parent.Evidence+=" + sav/ "+added+" 个";
+                }
+                string label;
+                var selected=SelectFiles(names,out label);
+                int slots=selected.Count;
                 if (userData && sud.Count>0)
                 {
                     string database;
@@ -128,17 +227,21 @@ namespace DirectUnzip
                     if (paired) files.Add(database);
                     foreach (string slot in sud) files.Add(paired ? Path.Combine(dir.Name,slot) : slot);
                     Results.Add(new Match {
-                        Folder=paired ? dir.Parent.FullName : dir.FullName, FilesOnly=true, BgiFiles=files,
+                        Folder=paired ? dir.Parent.FullName : dir.FullName, FilesOnly=true, SelectedFiles=files,
                         Score=paired ? 210 : 200,
                         Evidence="BGI · "+(paired ? "BGI.gdb + UserData/" : "")+"*.sud（"+sud.Count+" 个）"
                     });
                     if (slots==0) continue;
                 }
                 if (slots+data==0) continue;
-                Results.Add(new Match { Folder=dir.FullName, FilesOnly=!named,
+                if (label=="通用存档" && dir.Name.Equals("SaveGames",StringComparison.OrdinalIgnoreCase)
+                    && dir.Parent.Name.Equals("Saved",StringComparison.OrdinalIgnoreCase)) label="Unreal / SAV";
+                var match=new Match { Folder=dir.FullName, FilesOnly=!named, SelectedFiles=named ? null : selected,
                     Score=(slots>0?100:0)+(named?10:0)+Math.Min(slots,9),
-                    Evidence=(slots>0?"存档特征 "+slots+" 个":"疑似存档 · 数据文件 "+data+" 个")+
-                        (named?" · 整个目录":" · 仅匹配文件") });
+                    Evidence=(slots>0?label+" · "+slots+" 个":"疑似存档 · 数据文件 "+data+" 个")+
+                        (named?" · 整个目录":" · 仅匹配文件") };
+                if (!named && label=="ONScripter / NScripter") ons[dir.FullName.TrimEnd(Path.DirectorySeparatorChar)]=match;
+                Results.Add(match);
             }
         }
     }

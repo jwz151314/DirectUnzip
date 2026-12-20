@@ -50,20 +50,15 @@ namespace DirectUnzip
         // Always publish into a new sibling. Never overwrite the live save or an earlier backup.
         internal static string Snapshot(string source,string parent,bool restore)
         {
-            return CopySave(source,parent,restore,false);
-        }
-
-        internal static string CopySave(string source,string parent,bool restore,bool filesOnly)
-        {
-            return CopyCore(source,parent,restore,filesOnly,null);
+            return CopyCore(source,parent,restore,null);
         }
 
         internal static string CopyDetected(SaveSearch.Match match,string parent)
         {
-            return CopyCore(match.Folder,parent,false,match.FilesOnly,match.BgiFiles);
+            return CopyCore(match.Folder,parent,false,match.SelectedFiles);
         }
 
-        static string CopyCore(string source,string parent,bool restore,bool filesOnly,HashSet<string> bgi)
+        static string CopyCore(string source,string parent,bool restore,HashSet<string> selected)
         {
             source = Path.GetFullPath(source).TrimEnd('\\') + "\\";
             parent = Path.GetFullPath(parent).TrimEnd('\\') + "\\";
@@ -84,23 +79,21 @@ namespace DirectUnzip
                 if ((tag & FileAttributes.Directory) != 0)
                 {
                     if (item.Length>source.Length) folders.Add(item.Substring(source.Length));
-                    if (bgi!=null) {
-                        // Traverse only the selected files and their one allowed parent.
-                        if (item==source && bgi.Contains("BGI.gdb")) {
-                            foreach (string child in Directory.EnumerateDirectories(item))
-                                if (Path.GetFileName(child).Equals("UserData",StringComparison.OrdinalIgnoreCase))
-                                    pending.Push(child);
+                    if (selected!=null) {
+                        if (item==source) {
+                            var children=new HashSet<string>(selected.Select(Path.GetDirectoryName)
+                                .Where(n=>!string.IsNullOrEmpty(n)),StringComparer.OrdinalIgnoreCase);
+                            if (children.Count>0)
+                                foreach (string child in Directory.EnumerateDirectories(item))
+                                    if (children.Contains(Path.GetFileName(child))) pending.Push(child);
                         }
                         foreach (string child in Directory.EnumerateFiles(item))
-                            if (bgi.Contains(child.Substring(source.Length))) pending.Push(child);
-                    } else if (filesOnly) {
-                        foreach (string child in Directory.EnumerateFiles(item))
-                            if (SaveSearch.IsSlot(Path.GetFileName(child))) pending.Push(child);
+                            if (selected.Contains(child.Substring(source.Length))) pending.Push(child);
                     } else foreach (string child in Directory.EnumerateFileSystemEntries(item)) pending.Push(child);
                 }
                 else { files.Add(item); bytes = checked(bytes + new FileInfo(item).Length); }
             }
-            if (bgi!=null && !bgi.SetEquals(files.Select(f=>f.Substring(source.Length))))
+            if (selected!=null && !selected.SetEquals(files.Select(f=>f.Substring(source.Length))))
                 throw new IOException("存档文件已变化，请重新识别。");
             if (files.Count == 0) throw new IOException("没有找到存档文件。");
             PublicTransfers.CheckSpace(parent,bytes);

@@ -327,7 +327,10 @@ public class PublicUiTest {
         Shadows.shadowOf(dialog()).clickOnItem(8);
         pick(46,tree("game"));idle();
         Shadows.shadowOf(dialog()).clickOnItem(0);
-        assertTrue(Shadows.shadowOf(dialog()).getMessage().toString().contains("仅匹配文件"));
+        String confirmation=Shadows.shadowOf(dialog()).getMessage().toString();
+        assertTrue(confirmation.contains("仅匹配文件"));
+        assertTrue(confirmation.contains("Save01.rvdata2"));
+        assertFalse(confirmation.contains("Game.exe"));
         dialog().getButton(-1).performClick();idle();
         assertEquals(Intent.ACTION_OPEN_DOCUMENT_TREE,Shadows.shadowOf(app).getNextStartedActivity().getAction());
         pick(45,tree("out"));idle();
@@ -345,14 +348,14 @@ public class PublicUiTest {
     @Test public void detectedSaveNestedTargetAndCancel() throws Exception {
         fixture("game/sub/saves/slot.SAV");
         file("game/sub/saves/inner/out").mkdirs();
-        SaveSearch scan=SaveSearch.find(app.getContentResolver(),tree("game"),()->{});
+        SaveSearch scan=SaveSearch.find(app,tree("game"),()->{});
         assertEquals(1,scan.results.size());
         try {
             AndroidFiles.saveSources(app,tree("game"),tree("game/sub/saves/inner/out"),()->{},scan.results.get(0));
             fail("Destination inside detected subfolder");
         } catch(IOException expected) { assertTrue(expected.getMessage().contains("来源文件夹之外")); }
         try {
-            SaveSearch.find(app.getContentResolver(),tree("game"),()->{throw new IOException("cancelled");});
+            SaveSearch.find(app,tree("game"),()->{throw new IOException("cancelled");});
             fail("Cancellation ignored");
         } catch(IOException expected) { assertEquals("cancelled",expected.getMessage()); }
         assertEquals(0,file("game/sub/saves/inner/out").list().length);
@@ -378,16 +381,58 @@ public class PublicUiTest {
         assertArrayEquals(new byte[]{4,5,6},java.nio.file.Files.readAllBytes(new File(copy,"BGI.gdb").toPath()));
         assertEquals(new HashSet<>(Arrays.asList("Sakura000.sud","Sakura089.SUD")),
                 new HashSet<>(Arrays.asList(new File(copy,"UserData").list())));
-        SaveSearch limited=SaveSearch.find(app.getContentResolver(),tree("game/UserData"),()->{});
+        SaveSearch limited=SaveSearch.find(app,tree("game/UserData"),()->{});
         assertEquals(1,limited.results.size());
         assertEquals(2,AndroidFiles.saveSources(app,tree("game/UserData"),tree("backups"),
                 ()->{},limited.results.get(0)).size());
-        SaveSearch scan=SaveSearch.find(app.getContentResolver(),tree("game"),()->{});
+        SaveSearch scan=SaveSearch.find(app,tree("game"),()->{});
         assertTrue(file("game/BGI.gdb").renameTo(file("game/old.gdb")));
         try {
             AndroidFiles.saveSources(app,tree("game"),tree("backups"),()->{},scan.results.get(0));
             fail("Missing BGI database was ignored");
         } catch(IOException expected) { assertTrue(expected.getMessage().contains("重新识别")); }
+    }
+
+    @Test public void commonEngineBackups() throws Exception {
+        File cases=new File(System.getProperty("video.case"),"save-cases.txt");
+        int tested=0;
+        for (String row:java.nio.file.Files.readAllLines(cases.toPath())) {
+            if (row.startsWith("#") || row.isEmpty()) continue;
+            String[] cols=row.split(";",-1);
+            String rel=cols[0], hint=cols[1], folder=rel.split("/")[0];
+            for (String name:(cols[2]+","+cols[3]).split(",")) {
+                if (name.isEmpty()) continue;
+                File input=file(rel+"/"+name);
+                input.getParentFile().mkdirs();
+                java.nio.file.Files.write(input.toPath(),name.getBytes("UTF-8"));
+            }
+            tested++;
+            pick(46,tree(folder));idle();
+            if ("-".equals(hint)) {
+                assertTrue(rel,Shadows.shadowOf(dialog()).getMessage().toString().contains("保存一次"));
+                dialog().dismiss();
+                continue;
+            }
+            ListAdapter hits=dialog().getListView().getAdapter();
+            assertEquals(rel,1,hits.getCount());
+            assertTrue(rel+" "+hits.getItem(0),hits.getItem(0).toString().contains(hint));
+            Shadows.shadowOf(dialog()).clickOnItem(0);
+            dialog().getButton(-1).performClick();idle();
+            String out="out"+tested;
+            assertTrue(file(out).mkdir());
+            pick(45,tree(out));idle();
+            File[] backups=file(out).listFiles();
+            assertEquals(rel+" "+status().getText(),1,backups.length);
+            File copy=backups[0];
+            String[] expected=cols[2].split(",");
+            try (java.util.stream.Stream<java.nio.file.Path> paths=java.nio.file.Files.walk(copy.toPath())) {
+                assertEquals(rel,expected.length,paths.filter(java.nio.file.Files::isRegularFile).count());
+            }
+            for (String name:expected)
+                assertArrayEquals(rel+" "+name,name.getBytes("UTF-8"),
+                        java.nio.file.Files.readAllBytes(new File(copy,name).toPath()));
+        }
+        assertTrue(tested>=38);
     }
 
     private void gameAction(int index) {

@@ -293,8 +293,13 @@ final class AndroidFiles {
         List<VideoEngine.SourceEntry> entries = new ArrayList<>();
         Deque<String[]> pending = new ArrayDeque<>();
         Set<String> visited = new HashSet<>();
-        Set<String> bgi=match==null ? null : match.bgiFiles;
-        boolean filesOnly=match!=null && (match.filesOnly || bgi!=null);
+        Set<String> selected=match==null ? null : match.selected;
+        boolean filesOnly=selected!=null;
+        Set<String> subfolders=new HashSet<>();
+        if (filesOnly) for (String file:selected) {
+            int split=file.indexOf('/');
+            if (split>0) subfolders.add(file.substring(0,split));
+        }
         pending.push(new String[] { treeId, rootName + "/" });
         String[] columns = { Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME,
                 Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE };
@@ -318,17 +323,14 @@ final class AndroidFiles {
                     if (filesOnly) {
                         // Still check for a nested destination without copying any child directories.
                         if (Document.MIME_TYPE_DIR.equals(rows.getString(2))) {
-                            if (bgi!=null && treeId.equals(folder[0]) && "UserData".equalsIgnoreCase(childName)
-                                    && match.database!=null)
+                            if (treeId.equals(folder[0]) && subfolders.contains(childName))
                                 pending.push(new String[]{id,folder[1]+childName+"/"});
                             else if (excludedFolder!=null) pending.push(new String[]{id,""});
                             continue;
                         }
                         if (childName==null || folder[1].isEmpty()) continue;
-                        if (bgi!=null) {
-                            String relative=folder[1].substring(rootName.length()+1)+childName;
-                            if (!bgi.contains(relative)) continue;
-                        } else if (!treeId.equals(folder[0]) || !SaveSearch.isSlot(childName)) continue;
+                        String relative=folder[1].substring(rootName.length()+1)+childName;
+                        if (!selected.contains(relative)) continue;
                     }
                     checkComponent(childName);
                     String path = folder[1] + childName;
@@ -350,7 +352,7 @@ final class AndroidFiles {
                 }
             }
         }
-        if (bgi!=null && entries.size()!=bgi.size()) throw new IOException("存档文件已变化，请重新识别。");
+        if (filesOnly && entries.size()!=selected.size()) throw new IOException("存档文件已变化，请重新识别。");
         return entries;
     }
 

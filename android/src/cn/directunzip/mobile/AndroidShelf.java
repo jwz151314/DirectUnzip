@@ -113,7 +113,7 @@ final class AndroidShelf {
 
     private void findSaves(Uri game) {
         app.begin("正在识别存档…",task -> {
-            SaveSearch scan=SaveSearch.find(app.getContentResolver(),game,task);
+            SaveSearch scan=SaveSearch.find(app,game,task);
             return () -> {
                 String title=scan.results.isEmpty()?"未找到常见存档":"可能的存档位置 · "+scan.results.size();
                 if (scan.partial) title+="（部分目录未扫描）";
@@ -131,8 +131,15 @@ final class AndroidShelf {
                     }
                     dialog.setItems(labels,(d,i)->{
                         SaveSearch.Folder hit=scan.results.get(i);
+                        String preview="";
+                        if (hit.selected!=null) {
+                            List<String> names=new ArrayList<>(hit.selected);
+                            names.sort(String.CASE_INSENSITIVE_ORDER);
+                            preview="\n"+String.join("、",names.subList(0,Math.min(names.size(),4)))+
+                                    (names.size()>4?"…":"");
+                        }
                         new AlertDialog.Builder(app).setTitle("确认备份范围")
-                            .setMessage(hit.path+"\n"+hit.scope()+"\n\n请先退出游戏。备份将写入新目录，不覆盖原文件。")
+                            .setMessage(hit.path+"\n"+hit.scope()+preview+"\n\n请先退出游戏。备份将写入新目录，不覆盖原文件。")
                             .setPositiveButton("选择备份位置",(a,b)->{
                                 source=game; restore=false; detected=hit;
                                 pick(TARGET,false);

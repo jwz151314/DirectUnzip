@@ -119,7 +119,11 @@ namespace DirectUnzip
                 var selected=list.SelectedItem as SaveSearch.Match;
                 window.Tag=selected;
                 backup.Enabled=selected!=null;
-                if (selected!=null) detail.Text=selected.Folder+"\r\n"+selected.Evidence+"。原文件不会被覆盖。";
+                if (selected==null) { detail.Text=""; return; }
+                string preview=selected.SelectedFiles==null ? "" : "\r\n"+
+                    string.Join("、",selected.SelectedFiles.OrderBy(n=>n,StringComparer.OrdinalIgnoreCase).Take(4))+
+                    (selected.SelectedFiles.Count>4 ? "…" : "");
+                detail.Text=selected.Folder+"\r\n"+selected.Evidence+"。原文件不会被覆盖。"+preview;
             };
             foreach (var hit in matches.Results) list.Items.Add(hit);
             if (list.Items.Count>0) list.SelectedIndex=0;

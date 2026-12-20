@@ -1,0 +1,39 @@
+# Game subdirectory;expected hint or -;included files;excluded files
+ons;ONScripter;save1.dat,gloval.sav,envdata,kidoku.dat,NScrflog.dat,NScrllog.dat,sav/save1.dat;nscript.dat,sav/index.dat,data.nsa
+kag;吉里吉里;data0.kdt,datasu.ksd,datasc.KSD,data21.bmp;data.bmp,background.bmp,game.xp3
+kagSolo;吉里吉里;data8.KDT;scene.ks
+tyrano;TyranoScript;demo_tyrano_data.sav,demo_tyrano_auto.sav,demo_sf.sav;index.html
+nani;Naninovel;GameQuickSave001.nson,GlobalSave.nson;Settings.json
+naniJson;Naninovel;GameAutoSave012.json,GlobalSave.json,GameSave001.json;Items.json
+renpy;Ren'Py;1-1-LT1.save,persistent,persistent.bak;script.rpy,game.rpa
+mv;RPG Maker MV;file1.rpgsave,global.rpgsave,config.rpgsave;Map001.json
+mz;RPG Maker MV;file0.rmmzsave,global.rmmzsave,config.rmmzsave;Game.rmmzproject
+rgss;RPG Maker XP;Save1.rxdata,Save02.rvdata,Save03.rvdata2;Actors.rxdata,Map001.rvdata,Items.rvdata2
+rt;RPG Maker 2000;Save01.lsd;RPG_RT.ldb,Map001.lmu
+wolf;WOLF RPG;SaveData01.sav,SaveData02.sav;BasicData.wolf
+siglus;RealLive;save001.sav,Save001.png,read.sav,global.sav,config.sav;Gameexe.dat,title.png
+unity;Unity Easy Save;SaveFile.es3,Profile.ES2,SaveFile.es3.bak;UnityPlayer.dll,sharedassets0.assets
+livemaker;LiveMaker;slot01.lms,slot02.lsv,save.dat;script.lsb
+flash;Flash;profile.sol;main.swf
+bethesda;Bethesda;Hero.ess,Hero.skse,Slot.fos,Slot.f4se;Random.skse,Random.f4se
+ue/Saved/SaveGames;Unreal;Player.sav,Slot01.sav;
+godot;通用存档;savegame.tres,game_save.txt,slot_2.json;project.godot,icon.tres,theme.res
+srpg/Save;通用存档;save01.sav,save02.sav;
+decoys;-;;envdata,data01.bmp,Save001.png,Game.exe,Game.ini,Map001.rxdata,readme.txt,music.ogg,settings.json,save.es3.bak,foo.skse,profile.xml
+nested;-;;Backup-2026/GameSave001.nson,Restored-1/SaveFile.es3,cache/slot01.json
+artemis;Artemis;save0001.dat,qsave01.dat,saveg.dat,aread.dat,system.dat,__autosave.dat;system.ini
+cmvs;CMVS;save001.dat,system.dat,cmvs.cfg;script.cpz
+entis;EntisGLS;Save0001.bmp,sysenv.dat,sysenv.mir;cover.bmp
+mages;MAGES;save01.dat,qsave01.dat,system.dat,config.dat,userconfig.toml;data.dat
+emu;Emuera;save00.dat,var_stats.dat,chara1.dat,global.sav;game.csv
+ai6;AI6WIN;FLAG000,FLAG001,onemes.dat,thm01.bmp;script.mes
+alice;AliceSoft;GameSA.asd,slot.rsm,extra.xpe,MSGSKIP.DAT;game.ain
+leaf;Leaf;toheart1.dat,toheart99.dat;game.dat
+vnds;VNDS;save01.sav,save01.img,global.sav,config.ini;disk.img
+sd;SD 槽位;save00001.sd,kidoku.sd,global.sd,config.sd;scene.ypf
+easy;RPG Maker 2000;Save01.lsd,Save01.dyn,Save02.esd,Save.lgs;RPG_RT.ldb
+rl;RealLive;save001.sav.gz,global.sav.gz;scene.gz
+tyranoQuick;TyranoScript;pro_tyrano_quick_save.sav,pro_sf.sav;index.html
+unrelated;-;;system.dat,game.dat,Save0001.bmp,FLAG000,cmvs.cfg,config.dat,save01.img,main.sfs,readme.md
+orphan;-;;sysenv.mir,sysenv.dat,background.bmp,system.json,GlobalSettings.json
+plain;通用存档;save01.dat;system.dat,config.dat,save01.img,config.ini,unrelated.bak

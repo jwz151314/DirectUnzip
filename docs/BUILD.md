@@ -44,6 +44,10 @@ $env:ANDROID_HOME = 'C:\Android\Sdk'
 ./tests/Test-AndroidLayout.ps1 -ReleaseRoot ./dist -Adb "$env:ANDROID_HOME/platform-tools/adb.exe" -Serial emulator-5554
 ```
 
+## 存档格式测试
+
+两个构建脚本将根目录的 `save-formats.txt` 嵌入各自安装包。格式为引擎提示、主文件、可选配套文件、可选的同目录必需特征，使用分号分隔，按完整文件名忽略大小写匹配。修改规则时请更新 `tests/save-cases.txt` 并重新构建两端。发布测试比较源码与两个安装包中的规则。Windows 的游戏工具测试和 Android 模拟测试均读取相同的样本清单，对比备份文件的数量、路径和内容。
+
 ## 发布检查
 
 确认工作区无未提交修改，使用 `git archive --format=zip --prefix=DirectUnzip/ -o ../DirectUnzip-source.zip HEAD` 导出已提交源码。在空目录解压并再构建一次。检查许可证、两端版本、签名、安装包离线属性与摘要，随发行物提供相应源码和许可。

@@ -13,11 +13,28 @@
 - 在游戏正常、没有运行时点「保存文件清单」。应用保存在本机生成的 SHA-256 清单。以后点「核对文件」，对比新增、缺失和内容变化的文件，最多列出十个例子。存档、配置和更新也可能引起变化。请先核对再决定是否更新清单。首次建清单无法判断之前是否已缺少文件。
 - 先在游戏里保存一次并退出游戏。打开「游戏资源库」，选中游戏，点「自动识别存档」。Android 也可从「工具与外观 → 自动识别存档」选取系统允许访问的游戏文件夹。识别只读取文件和目录信息，不会自动复制。
 - Windows 还会按游戏目录名或顶层程序名查找当前用户的 Saved Games、文档、文档下的 My Games、AppData 下的 Local、Roaming 及 Roaming 下的 RenPy。名称不同、存档保存在发行商目录或云端时可能无法匹配。Android 只查授权的目录，无法读取其他应用的私有存档。
-- 核对候选位置和范围。标有「整个目录」的常见存档目录（例如 www/save、game/saves、SaveData）会连同子目录和配置一起复制。其他位置仅复制该层匹配的文件，例如 .sav、.save、.rpgsave、.rmmzsave、Save01.rvdata2 或 persistent，不会打包整个游戏。若需其他配套文件，请手动选择完整的存档目录。
+- 核对候选位置和范围。标有「整个目录」的常见存档目录（例如 www/save、game/saves、SaveData）会连同子目录和配置一起复制。混合目录会预览最多四个文件名，只复制识别清单中的文件，例如 .sav、.save、.rpgsave、.rmmzsave、Save01.rvdata2 或 persistent，不会打包整个游戏。若需其他配套文件，请手动选择完整的存档目录。
 - BGI 游戏请选含有 `BGI.gdb` 和 `UserData` 的游戏主目录，点「自动识别存档」。选择 BGI 这一组，可同时备份根目录的 `BGI.gdb` 和 `UserData/*.sud`，并保留两者的位置。不会包含「全CG存档」子目录中的同名数据库。若选取的是 `UserData` 本身，识别结果只包含其中的存档槽，不会向上读取数据库。
 - 最多向下查找 5 层，游戏目录扫描上限为 512 个目录、25,000 个条目。会跳过常见备份和缓存目录。候选依据名称推断，可能有遗漏或误判。找不到时可改选更具体的目录，或使用「备份存档」手动指定。每次确认一个来源，选择来源之外的位置，保存为 Backup- 开头的新文件夹。备份不加密，请妥善保管。
 - 恢复时先退出游戏、备份当前进度，选择之前的备份目录，再指定输出位置。恢复结果放入 Restored- 开头的新文件夹。确认内容后再移入游戏实际读取的存档位置。应用不会替换现有存档，也无法直接访问其他安卓应用的私有数据。
 - Windows 的「运行环境」检查常见 DirectX、VC++ 相关 DLL 是否在系统目录。游戏可能自带组件。选中游戏后点「闪退诊断」，在最近 1500 条 Windows 应用日志中列出最多三条含游戏目录的相关事件。信息仅作排查线索，无法保证定位崩溃原因。
+
+### 常见存档格式
+
+识别依据是目录结构和文件名。列表中的引擎名用于帮助判断，不能保证具体游戏的版本兼容。备份和恢复都按原样复制文件，不转换进度。不要把不同游戏、不同发行版或 PC 和手机端的存档直接互换。
+
+| 常见布局 | 自动识别的例子 |
+| --- | --- |
+| [ONScripter / NScripter](https://ogapee.github.io/www/onscripter_en.html) | 游戏目录中的 gloval.sav、kidoku.dat、envdata、已读日志和 save1.dat。匹配引擎特征时一并保留 sav/save1.dat 的相对路径 |
+| 吉里吉里 / KAG、TyranoScript | KSD、KDT 和同目录的 data0.bmp，Tyrano 的普通、快速、自动和全局 SAV |
+| [Ren'Py](https://www.renpy.org/doc/html/config.html)、[Naninovel](https://naninovel.com/guide/state-management) | persistent、.save、.nson、GameSave001.json 和 GlobalSave.json |
+| RPG Maker 2000/2003、XP、VX、VX Ace、MV、MZ | Save01.lsd、Save01.rxdata、Save01.rvdata、Save01.rvdata2、.rpgsave、.rmmzsave 等。排除普通地图和数据库文件 |
+| [WOLF RPG](https://silsec.sakura.ne.jp/WolfRPGEditor/Help/04ev_file.html)、[SRPG Studio](https://www.srpgstudio.com/english/help/file.html) | SaveData01.sav 和 Save/save01.sav。多种引擎共用 .sav，可能显示为「通用存档」 |
+| [其他常见视觉小说布局](https://zscripter.com/support/supported-engines/) | Artemis、CMVS、EntisGLS、LiveMaker、RealLive / Siglus、AliceSoft、Leaf、AI6WIN、VNDS、Emuera 等。部分规则要求存档槽与特征文件同时存在 |
+| [Unity](https://docs.unity3d.com/ScriptReference/Application-persistentDataPath.html)、[Unreal](https://dev.epicgames.com/documentation/en-us/unreal-engine/saving-and-loading-your-game-in-unreal-engine)、[Godot](https://docs.godotengine.org/en/stable/tutorials/io/data_paths.html) | Easy Save 的 .es2 / .es3、Saved/SaveGames 下的 .sav、savegame.tres 和部分通用文件名。游戏可自行定义名称 |
+| 其他格式 | .sol、.ess、.fos 等。按主文件名配对 .bak、.skse 或 .f4se |
+
+Windows 还会在当前用户的 AppData/LocalLow/发行商/产品 和 AppData/Roaming/Godot/app_userdata/项目 下匹配同名目录。Android 只能扫描你授权的文件夹。云端、注册表、网页内部存储及其他应用的私有数据不在扫描范围内。对于自定义布局，请先退出游戏，再用「备份存档」手动选择存档文件夹。
 
 ## 工具与外观
 

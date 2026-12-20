@@ -121,23 +121,23 @@ try {
     foreach ($path in '花月/www/save','花月','花月/存档','My Games/花月/Saved/SaveGames','RenPy/Novel-12345678') {
         if ($folders -notcontains ("$work/$path".Replace('\','/'))) {throw "Missing save $path in $folders"}
     }
-    $copySave=$game.GetMethod('CopySave',$static)
+    $copySave=$game.GetMethod('CopyDetected',$static)
     foreach ($hit in $hits) {
         $folder=$hit.GetType().GetField('Folder',$fields).GetValue($hit)
         $only=$hit.GetType().GetField('FilesOnly',$fields).GetValue($hit)
         if ($folder -eq [IO.Path]::GetFullPath($sample)) {
             if (!$only) {throw 'Selected whole game'}
-            $slots=$copySave.Invoke($null,@($folder,$work,$false,$only))
+            $slots=$copySave.Invoke($null,@($hit,$work))
             if ((Get-ChildItem -LiteralPath $slots).Count -ne 1 -or !(Test-Path "$slots/Save01.rvdata2")) {throw 'Mixed folder copied game files'}
             try {
-                $copySave.Invoke($null,@($folder,"$sample/assets",$false,$only))
+                $copySave.Invoke($null,@($hit,"$sample/assets"))
                 throw 'Nested destination allowed in mixed directory'
             } catch [System.Management.Automation.MethodInvocationException] {
                 if ($_.Exception.GetBaseException().Message -notmatch '来源文件夹之外') {throw}
             }
         } elseif ($folder -like '*\www\save') {
             if ($only) {throw 'RPG save directory lost companion files'}
-            $slots=$copySave.Invoke($null,@($folder,$work,$false,$only))
+            $slots=$copySave.Invoke($null,@($hit,$work))
             if (!(Test-Path "$slots/global.json") -or !(Test-Path "$slots/file1.rpgsave")) {throw 'Missing save metadata'}
         }
     }
@@ -178,6 +178,48 @@ try {
         if ($_.Exception.GetBaseException().Message -notmatch '重新识别') {throw}
     }
     Write-Host 'Windows BGI grouped backup, restore, restricted selection and missing-file handling passed.'
+    # Exercise the same fixture list as Android. Compare actual copied contents, not just hints.
+    $tested=0
+    foreach ($row in Get-Content -LiteralPath "$PSScriptRoot/save-cases.txt" -Encoding UTF8) {
+        if (!$row -or $row.StartsWith('#')) {continue}
+        $rel,$label,$include,$exclude=$row.Split(';')
+        $fixture="$work/cases/$rel"
+        $expected=@($include.Split(',') | Where-Object {$_})
+        foreach ($name in ($expected+$exclude.Split(','))) {
+            if (!$name) {continue}
+            $null=[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName("$fixture/$name"))
+            [IO.File]::WriteAllText("$fixture/$name",$name)
+        }
+        $rootDir="$work/cases/"+$rel.Split('/')[0]
+        $found=$scan.Invoke($null,@($rootDir,[string[]]@()))
+        $hits=$found.GetType().GetField('Results',$fields).GetValue($found)
+        $tested++
+        if ($label -eq '-') {
+            if ($hits.Count) {throw "False positive in $rel : $hits"}
+            continue
+        }
+        if ($hits.Count -ne 1 -or !$hits[0].ToString().Contains($label)) {throw "Wrong match in $rel : $hits"}
+        $copy=$detected.Invoke($null,@($hits[0],$work))
+        if (@(Get-ChildItem -LiteralPath $copy -Recurse -File).Count -ne $expected.Count) {throw "Wrong file count in $rel"}
+        foreach ($name in $expected) {
+            if ([IO.File]::ReadAllText("$copy/$name") -cne $name) {throw "Wrong file copied in $rel : $name"}
+        }
+    }
+    $gameRoot="$work/install/本地化版"
+    $null=[IO.Directory]::CreateDirectory("$gameRoot/Summer_Data")
+    [IO.File]::WriteAllText("$gameRoot/UnityPlayer.dll",'fixture')
+    foreach($file in 'LocalLow/Studio/Summer/slot1.es3','LocalLow/Studio/Summer2/slot1.es3',
+            'LocalLow/Other/Different/slot1.es3','app_userdata/本地化版/savegame.tres','app_userdata/本地化版2/savegame.tres') {
+        $null=[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName("$work/$file"))
+        [IO.File]::WriteAllText("$work/$file",'fixture')
+    }
+    $found=$scan.Invoke($null,@($gameRoot,[string[]]@("$work/LocalLow","$work/app_userdata")))
+    $hits=$found.GetType().GetField('Results',$fields).GetValue($found)
+    $paths=@($hits | ForEach-Object {$_.GetType().GetField('Folder',$fields).GetValue($_).Replace('\','/')})
+    if ($paths.Count -ne 2 -or !($paths -match '/Studio/Summer$') -or !($paths -match '/app_userdata/本地化版$')) {
+        throw "External product matching failed: $paths"
+    }
+    Write-Host "Windows verified $tested shared save cases and restricted external product matching."
     $bad="$work/broken.zip"
     $damaged=[IO.Compression.ZipFile]::Open($bad,'Create')
     try {
