@@ -1,0 +1,222 @@
+package cn.directunzip.mobile;
+
+import android.app.AlertDialog;
+import android.content.*;
+import android.graphics.*;
+import android.net.Uri;
+import android.view.*;
+import android.widget.*;
+import java.io.*;
+import java.util.*;
+
+final class AndroidShelf {
+    private static final int GAME=40, COVER=41, WALL=42, BACKUP=43, RESTORE=44, TARGET=45;
+    private final MainActivity app;
+    private final SharedPreferences prefs;
+    private Uri selected, source;
+    private boolean restore;
+
+    AndroidShelf(MainActivity activity, SharedPreferences preferences) {
+        app=activity;
+        prefs=preferences;
+    }
+
+    private void pick(int request, boolean image) {
+        Intent intent=new Intent(image ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT_TREE);
+        if (image) intent.addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
+        intent.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        if (request==TARGET) intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        app.startActivityForResult(intent,request);
+    }
+
+    // Restrict bitmap decoding to sampled, locally granted content.
+    private Bitmap read(String value, int limit) {
+        if (value.isEmpty()) return null;
+        Uri uri=Uri.parse(value);
+        if (!"content".equals(uri.getScheme())) return null;
+        BitmapFactory.Options opts=new BitmapFactory.Options();
+        opts.inJustDecodeBounds=true;
+        try {
+            try (InputStream data=app.getContentResolver().openInputStream(uri)) {
+                BitmapFactory.decodeStream(data,null,opts);
+            }
+            if (opts.outWidth<=0 || opts.outHeight<=0 || opts.outWidth>65536 || opts.outHeight>65536) return null;
+            opts.inJustDecodeBounds=false;
+            opts.inSampleSize=1;
+            while (Math.max(opts.outWidth,opts.outHeight)/opts.inSampleSize>limit) opts.inSampleSize*=2;
+            try (InputStream data=app.getContentResolver().openInputStream(uri)) {
+                return BitmapFactory.decodeStream(data,null,opts);
+            }
+        } catch (IOException | RuntimeException error) { return null; }
+    }
+
+    void image(ImageView view,String key,int limit) {
+        String uri=prefs.getString(key,"");
+        if (uri.isEmpty()) return;
+        app.background(() -> {
+            Bitmap bmp=read(uri,limit);
+            if (bmp!=null) app.runOnUiThread(() -> { if (!app.isDestroyed()) view.setImageBitmap(bmp); });
+        });
+    }
+
+    private Set<String> games() { return new LinkedHashSet<>(prefs.getStringSet("games",Collections.emptySet())); }
+
+    void show() {
+        LinearLayout body=app.column();
+        body.setPadding(app.dp(16),app.dp(8),app.dp(16),app.dp(12));
+        ScrollView scroll=new ScrollView(app);
+        scroll.addView(body);
+        AlertDialog dialog=new AlertDialog.Builder(app).setTitle("游戏资源库").setView(scroll).setNegativeButton("关闭",null).create();
+        for (String key:games()) {
+            Uri game=Uri.parse(key);
+            LinearLayout row=new LinearLayout(app);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0,0,0,app.dp(8));
+            ImageView art=new ImageView(app);
+            art.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            art.setImageResource(app.getApplicationInfo().icon);
+            image(art,"art:"+key,256);
+            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(app.dp(68),app.dp(68));
+            params.rightMargin=app.dp(12);
+            row.addView(art,params);
+            Button title=app.button(prefs.getString("game:"+key,"游戏"),false);
+            title.setOnClickListener(v -> {
+                dialog.dismiss();
+                selected=game;
+                new AlertDialog.Builder(app).setTitle(title.getText()).setItems(
+                        new String[]{"打开游戏目录","选择封面","移出资源库（保留文件）","保存文件清单","核对文件"},(d,i)->{
+                    if (i==0) {
+                        try { app.startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(AndroidFiles.root(game),
+                                "vnd.android.document/directory").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)); }
+                        catch (RuntimeException e) { app.setStatus("系统无法打开该目录，请用文件管理器查看。",true); }
+                    } else if (i==1) pick(COVER,true);
+                    else if (i==3) new AlertDialog.Builder(app).setMessage("确认游戏正常后建立或替换本机文件清单？")
+                            .setPositiveButton("保存",(a,b)->integrity(game,true)).setNegativeButton("取消",null).show();
+                    else if (i==4) integrity(game,false);
+                    else {
+                        Set<String> list=games(); list.remove(key);
+                        prefs.edit().putStringSet("games",list).remove("art:"+key).remove("game:"+key).apply();
+                        show();
+                    }
+                }).show();
+            });
+            row.addView(title,MainActivity.weighted());
+            body.addView(row,MainActivity.wide());
+        }
+        Button add=app.button("添加游戏文件夹",true);
+        add.setOnClickListener(v -> {dialog.dismiss();pick(GAME,false);});
+        body.addView(add,MainActivity.wide());
+        dialog.show();
+    }
+
+    private void integrity(Uri game,boolean create) {
+        app.beginTransfer("正在核对游戏文件…",task -> {
+            String id=GameIntegrity.hex(java.security.MessageDigest.getInstance("SHA-256").digest(
+                    game.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            File index=new File(app.getNoBackupFilesDir(),id+".manifest");
+            if (!create && !index.exists()) throw new IOException("请先在游戏正常时保存文件清单。");
+            String result=GameIntegrity.compare(index,AndroidFiles.folderSources(app,game,Uri.EMPTY,task),create,task);
+            return () -> {
+                app.setStatus("文件检查完成。",false);
+                new AlertDialog.Builder(app).setTitle("文件完整性").setMessage(result).setPositiveButton("确定",null).show();
+            };
+        });
+    }
+
+    void tools() {
+        boolean floating=prefs.getBoolean("float",true);
+        new AlertDialog.Builder(app).setTitle("工具与外观").setItems(new String[]{
+                "恢复可读文件 · ZIP / MP4","备份存档","恢复存档到新目录","主题颜色","选择背景图片","清除背景",
+                (floating?"关闭":"开启")+"应用内悬浮进度","清理临时文件和断点"},(d,i)->{
+            switch(i) {
+                case 0: app.recover(); break;
+                case 1: case 2:
+                    new AlertDialog.Builder(app).setTitle(i==1?"选择游戏存档文件夹":"选择备份文件夹")
+                            .setMessage("接着选择保存位置。将创建新目录，不覆盖现有文件。")
+                            .setPositiveButton("选择来源",(a,b)->pick(i==1?BACKUP:RESTORE,false)).setNegativeButton("取消",null).show();
+                    break;
+                case 3:
+                    new AlertDialog.Builder(app).setTitle("主题颜色").setItems(new String[]{"青绿","海蓝","藤紫","秋枫"},(a,b)->{
+                        prefs.edit().putInt("accent",new int[]{0xff0c6c5e,0xff2457ab,0xff6b41a3,0xffa4431c}[b]).apply();
+                        app.redraw();
+                    }).show(); break;
+                case 4: pick(WALL,true); break;
+                case 5: prefs.edit().remove("wall").apply(); app.redraw(); break;
+                case 6: prefs.edit().putBoolean("float",!floating).apply(); app.setStatus("下次任务生效。",false); break;
+                case 7:
+                    new AlertDialog.Builder(app).setMessage("删除本应用临时文件和断点？断点无法恢复。")
+                        .setPositiveButton("清理",(a,b)->app.begin("清理缓存…",task -> {
+                            boolean done=clean(app.getCacheDir()) & TransferPolicy.clear(app);
+                            return ()->app.setStatus(done?"已清理临时文件和断点。":"部分缓存未能清理。",!done);
+                        })).setNegativeButton("取消",null).show();
+            }
+        }).show();
+    }
+
+    private static boolean clean(File cache) throws IOException {
+        boolean ok=true;
+        File[] files=cache.listFiles();
+        if (files==null) return false;
+        for (File item:files) {
+            if (!item.getCanonicalFile().getParentFile().equals(cache.getCanonicalFile())) continue;
+            if (item.isFile() && item.getName().matches("directunzip-(archive|input)-.+[.]tmp")) ok &= item.delete();
+            if (item.isDirectory() && item.getName().matches("parts-[a-f0-9-]{36}")) {
+                File[] parts=item.listFiles();
+                if (parts!=null) for (File part:parts) if (part.isFile()) ok &= part.delete();
+                ok &= item.delete();
+            }
+        }
+        return ok;
+    }
+
+    void result(int request,Uri uri) {
+        switch(request) {
+            case GAME:
+                Set<String> list=games();
+                list.add(uri.toString());
+                prefs.edit().putStringSet("games",list).putString("game:"+uri,
+                        AndroidFiles.name(app.getContentResolver(),AndroidFiles.root(uri),"游戏")).apply();
+                show(); break;
+            case COVER: if (selected!=null) prefs.edit().putString("art:"+selected,uri.toString()).apply(); show(); break;
+            case WALL: prefs.edit().putString("wall",uri.toString()).apply(); app.redraw(); break;
+            case BACKUP: case RESTORE:
+                source=uri; restore=request==RESTORE; pick(TARGET,false); break;
+            case TARGET:
+                if (source==null || source.equals(uri)) { app.setStatus("请重新选择不同的来源和目标。",true);return; }
+                snapshot(source,uri,restore);
+        }
+    }
+
+    private void snapshot(Uri from, Uri to,boolean restore) {
+        app.beginTransfer("正在整理存档…",task -> {
+            List<VideoEngine.SourceEntry> entries=AndroidFiles.folderSources(app,from,Uri.EMPTY,task);
+            long total=0,done=0;
+            int count=0;
+            for (VideoEngine.SourceEntry entry:entries) if (entry.source!=null) {total=Math.addExact(total,entry.size);count++;}
+            if (count==0) throw new IOException("没有找到存档文件。");
+            byte[] buffer=new byte[131072];
+            try (AndroidFiles.Tree tree=new AndroidFiles.Tree(app.getContentResolver(),to)) {
+                for (VideoEngine.SourceEntry entry:entries) {
+                    task.check();
+                    String full=new String(entry.name,java.nio.charset.StandardCharsets.UTF_8);
+                    String name=full.substring(full.indexOf('/')+1);
+                    if (name.isEmpty()) continue;
+                    if (entry.source==null) {tree.directory(name.substring(0,name.length()-1));continue;}
+                    try (InputStream input=entry.source.open(); OutputStream output=tree.file(name)) {
+                        long left=entry.size;
+                        for (int n;(n=input.read(buffer))!=-1;) {
+                            task.check();
+                            if (n>left) throw new IOException("来源文件已变化。");
+                            output.write(buffer,0,n); left-=n; done+=n;
+                            task.progress((int)(99.0*done/Math.max(total,1)));
+                        }
+                        if (left!=0) throw new IOException("存档读取不完整。");
+                    }
+                }
+                task.check();
+                String name=tree.publish((restore?"Restored-":"Backup-")+System.currentTimeMillis());
+                return ()->{ app.setStatus("存档已复制到 "+name+"，原文件未覆盖。",false); };
+            }
+        });
+    }
+}

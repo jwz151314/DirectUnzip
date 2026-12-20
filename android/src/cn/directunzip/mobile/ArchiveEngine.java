@@ -440,6 +440,30 @@ final class ArchiveEngine {
         cancel.check();
     }
 
+    static Set<String> recoverable(FileChannel file, Package archive, String password, Cancellation cancel)
+            throws IOException, GeneralSecurityException {
+        if (archive.nativeFormat != null || archive.unsupported || highExpansion(archive.total,file.size()))
+            throw new IOException("仅支持目录完好、压缩比例正常的 ZIP 或 MP4 内嵌 ZIP。");
+        if (archive.encrypted && password.isEmpty()) throw new IOException("请先填写解压码。");
+        Set<String> names = new HashSet<>(), good = new HashSet<>();
+        for (Entry entry : archive.items) {
+            cancel.check();
+            if (entry.directory) continue;
+            if (!names.add(safeName(entry).toLowerCase(Locale.ROOT))) throw new IOException("存在重名文件。");
+            Package one = new Package();
+            one.items.add(entry);
+            one.total = entry.size;
+            one.encrypted = entry.encrypted();
+            try { verifyContents(file,one,password,p -> {},cancel); }
+            catch (WrongCode e) { throw e; }
+            catch (IOException e) { cancel.check(); continue; }
+            good.add(entry.name);
+        }
+        cancel.check();
+        if (good.isEmpty()) throw new IOException("未找到校验通过的文件。");
+        return good;
+    }
+
     static String safeName(Entry e) throws IOException {
         if (e.name.length() >= 2 && Character.isLetter(e.name.charAt(0)) && e.name.charAt(1) == ':')
             throw new IOException("压缩包内路径不能包含盘符。");

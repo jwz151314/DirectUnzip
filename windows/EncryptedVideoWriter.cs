@@ -44,6 +44,22 @@ namespace DirectUnzip
             internal int ExtraLength(bool central) { return (central ? 28 : 20) + (Directory ? 0 : AesExtraBytes); }
         }
 
+        internal static long Estimate(string[] paths, string cover, bool separate, CancellationToken token)
+        {
+            long size = 0;
+            using (var stream = File.OpenRead(cover))
+            {
+                long prefix = VideoCover.Inspect(stream, token).Length;
+                foreach (string path in paths)
+                {
+                    foreach (var e in GetEntries(path, Directory.Exists(path), token))
+                        size = checked(size + LocalHeaderBytes + CentralHeaderBytes + 2 * e.Name.Length +
+                            e.ExtraLength(false) + e.ExtraLength(true) + e.PackedSize);
+                }
+                return checked(size + (prefix + EndRecordBytes + 32) * (separate ? paths.Length : 1));
+            }
+        }
+
         internal static void Create(string sourcePath, string coverPath, string outputPath, string password,
             IProgress<int> progress, CancellationToken token)
         {

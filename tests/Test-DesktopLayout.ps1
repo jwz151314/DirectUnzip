@@ -119,6 +119,18 @@ function Assert-BatchPackaging($Dialog, $DialogType) {
                 throw 'Batch packaging did not generate an MP4 for both folders.'
             }
         }
+        if ($DialogType.GetField('status',$windowFlags).GetValue($Dialog).Text -notmatch '自动校验通过 2 个') {
+            throw 'Automatic verification did not run for both completed videos'
+        }
+        $static=[Reflection.BindingFlags]'Static,NonPublic'
+        $parts=$DialogType.Assembly.GetType('DirectUnzip.VideoParts',$true)
+        $ct=[Threading.CancellationToken]::None
+        $record=Join-Path $testRoot 'first.封装.mp4'
+        $count=$parts.GetMethod('Split',$static).Invoke($null,@($record.ToString(),[long]125,$ct))
+        $prefix=(Get-ChildItem -LiteralPath $testRoot -Filter '*.mp4.001')[0].FullName
+        $joined=Join-Path $testRoot 'joined.mp4'
+        $null=$parts.GetMethod('Join',$static).Invoke($null,@($prefix.ToString(),$joined.ToString(),$ct))
+        if ($count -lt 2 -or (Get-FileHash $record).Hash -ne (Get-FileHash $joined).Hash) {throw 'Video split and join failed'}
         Wait-ClientTask ($DialogType.GetMethod('VerifyResult', $windowFlags).Invoke($Dialog, @()))
         if ($DialogType.GetField('status', $windowFlags).GetValue($Dialog).Text -notmatch '验证通过。共 2 个视频') {
             throw 'The batch results did not verify.'
@@ -149,7 +161,7 @@ try {
         $formType = $app.GetType('DirectUnzip.MainForm', $true)
         $form = $formType.GetConstructor($windowFlags, $null, [type[]]@([string]), $null).Invoke([object[]]::new(1))
         $mainControls = @('解读', '打开压缩包', '解压设置', '选择文件…', '选择目录…', '解压', '封装成视频…', '目录树与选择…', '自动解压内层包（视频沿用本次解压码）')
-        if ($public) { $mainControls += @('高级设置','整理与历史','任务队列','完整性检测','本地密码本') }
+        if ($public) { $mainControls += @('游戏资源库','工具与外观','高级设置','整理与历史','任务队列','完整性检测','本地密码本') }
         try {
             $form.StartPosition = 'Manual'
             $form.Location = [Drawing.Point]::new(-16000, -16000)
@@ -192,7 +204,13 @@ try {
             [Windows.Forms.Application]::DoEvents()
             if ($sample.Percent -ne 75 -or $sample.Detail -ne '解压 75%') { throw 'Did not resume extraction after writing.' }
             Assert-ExtractionPhases $app $meter $phaseLog
-            Assert-ControlsFit $form ($mainControls + '选择文件后可预览包内内容')
+            Assert-ControlsFit $form ($mainControls + "拖入文件或点击这里选择`r`n`r`nZIP   ·   RAR   ·   7z   ·   MP4")
+            $shelf = $app.GetType('DirectUnzip.GameShelf',$true).GetConstructors($windowFlags)[0].Invoke([object[]]::new(1))
+            try {
+                $shelf.Show($form)
+                $shelf.Size=$shelf.MinimumSize
+                Assert-ControlsFit $shelf @('添加游戏','选择封面','备份存档','恢复到新目录','运行环境','闪退诊断','保存文件清单','核对文件')
+            } finally { $shelf.Dispose() }
             $organize = $app.GetType('DirectUnzip.OrganizeDialog',$true).GetConstructors($windowFlags)[0].Invoke(@('D:\测试\game.zip'))
             try {
                 $organize.Show($form)
@@ -280,7 +298,9 @@ try {
                 if ($public) { Save-Preview $dialog 'windows-video.png' }
                 Assert-BatchPackaging $dialog $dialogType
                 $dialogType.GetField('separate', $windowFlags).GetValue($dialog).Checked = $false
+                Assert-ControlsFit $dialog @('自动校验','估算大小与时间')
                 $dialog.Size = $dialog.MinimumSize
+                Assert-ControlsFit $dialog @('自动校验','估算大小与时间')
                 Assert-ControlsFit $dialog $dialogControls
             } finally { $dialog.Dispose() }
             $batchType = $app.GetType('DirectUnzip.BatchDialog', $true)

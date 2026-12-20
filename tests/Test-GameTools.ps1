@@ -67,8 +67,42 @@ try {
     $prepend = $app.GetType('DirectUnzip.GameSettings',$true).GetMethod('Prepend',$static)
     $history = $prepend.Invoke($null,@(("new"+[char]10+"entry"),([string[]](1..31))))
     if ($history.Count -ne 30 -or $history[0] -ne 'new entry' -or $history[-1] -ne '29') {throw 'History limit'}
+    $game=$app.GetType('DirectUnzip.GameTools',$true)
+    $save=New-Item -ItemType Directory -Path "$work/save"
+    [IO.File]::WriteAllText("$save/slot.dat","slot A")
+    $index="$work/saves.txt"
+    $integrity=$game.GetMethod('Integrity',$static)
+    [IO.File]::WriteAllText("$save/missing.dat","data")
+    $null=$integrity.Invoke($null,@($save.FullName,$index,$true))
+    [IO.File]::Move("$save/missing.dat","$save/new.dat")
+    [IO.File]::WriteAllText("$save/slot.dat","slot B")
+    if ($integrity.Invoke($null,@($save.FullName,$index,$false)) -notmatch '缺失 1 · 变化 1 · 新增 1'){throw 'Manifest mismatch'}
+    [IO.File]::WriteAllText("$save/slot.dat","slot A")
+    $snapshot=$game.GetMethod('Snapshot',$static)
+    $backup=$snapshot.Invoke($null,@($save.FullName,$work,$false))
+    [IO.File]::WriteAllText("$save/slot.dat","slot B")
+    $restored=$snapshot.Invoke($null,@($backup,$work,$true))
+    if ([IO.File]::ReadAllText("$restored/slot.dat") -ne 'slot A' -or [IO.File]::ReadAllText("$save/slot.dat") -ne 'slot B') {throw 'Snapshot overwrote live data'}
+    if ($game.GetMethod('Diagnosis',$static).Invoke($null,@("fault in dxgi.dll")) -notmatch 'DirectX') {throw 'Diagnostic'}
+    $bad="$work/broken.zip"
+    $damaged=[IO.Compression.ZipFile]::Open($bad,'Create')
+    try {
+        foreach($name in 'bad.txt','good.txt'){
+            $out=$damaged.CreateEntry($name,[IO.Compression.CompressionLevel]::NoCompression).Open()
+            try { $out.Write([Text.Encoding]::ASCII.GetBytes('SAMPLE')) } finally {$out.Dispose()}
+        }
+    } finally {$damaged.Dispose()}
+    $bytes=[IO.File]::ReadAllBytes($bad)
+    $offset=[Text.Encoding]::ASCII.GetString($bytes).IndexOf('SAMPLE')
+    if ($offset -lt 1){throw 'Fixture'}
+    $bytes[$offset]=90
+    [IO.File]::WriteAllBytes($bad,$bytes)
+    $recovery=$reader.GetMethod('Recoverable',$static)
+    $good=$recovery.Invoke($null,@($bad,'',$ct))
+    if ($good.Count -ne 1 -or !$good.Contains('good.txt')){throw 'Damaged entry was accepted'}
+    Assert-Rejected { $recovery.Invoke($null,@("$work/unsafe.zip",'',$ct)) }
     $java = "$PSScriptRoot/../android/src/cn/directunzip/mobile"
-    & "$JdkDir/bin/javac.exe" -encoding UTF-8 -d $work "$java/ArchiveEngine.java" "$java/GamePlan.java" "$java/FilePreview.java" "$PSScriptRoot/GameSmoke.java"
+    & "$JdkDir/bin/javac.exe" -encoding UTF-8 -d $work "$java/ArchiveEngine.java" "$java/GamePlan.java" "$java/FilePreview.java" "$java/VideoEngine.java" "$java/GameIntegrity.java" "$PSScriptRoot/GameSmoke.java"
     if ($LASTEXITCODE) { throw 'Game tests did not compile' }
     & "$JdkDir/bin/java.exe" -cp $work cn.directunzip.mobile.GameSmoke $work
     if ($LASTEXITCODE) { throw 'Android organizer tests failed' }

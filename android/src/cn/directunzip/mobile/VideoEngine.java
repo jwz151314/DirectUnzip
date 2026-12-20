@@ -202,6 +202,42 @@ final class VideoEngine {
         }
     }
 
+    static long coverLength(FileChannel file, ArchiveEngine.Cancellation task) throws IOException {
+        return cover(file,task)[0];
+    }
+
+    static long estimate(List<SourceEntry> items, long coverBytes, int videos) {
+        long total = Math.multiplyExact(Math.addExact(coverBytes,130L), videos);
+        for (SourceEntry item : items)
+            total = Math.addExact(total, Math.addExact(item.packedSize(),
+                    76L + 2 * item.name.length + item.extraLength(false) + item.extraLength(true)));
+        return total;
+    }
+
+    interface PartSink { OutputStream open(int number) throws IOException; }
+
+    static int split(InputStream input, long length, long limit, PartSink sink, ArchiveEngine.Cancellation task)
+            throws IOException {
+        if (limit <= 0) throw new IOException("分卷大小无效。");
+        if (length <= limit) return 0;
+        byte[] buffer = new byte[ArchiveEngine.BLOCK];
+        int count = 0;
+        while (length > 0) {
+            task.check();
+            try (OutputStream out = sink.open(++count)) {
+                for (long left = Math.min(length, limit); left > 0; ) {
+                    task.check();
+                    int n = input.read(buffer,0,(int)Math.min(buffer.length,left));
+                    if (n <= 0) throw new IOException("封装文件读取不完整。");
+                    out.write(buffer,0,n);
+                    left -= n;
+                    length -= n;
+                }
+            }
+        }
+        return count;
+    }
+
     private static long[] cover(FileChannel file, ArchiveEngine.Cancellation cancel) throws IOException {
         boolean video = false, media = false;
         long end = file.size(), start = 0, openEnd = -1;

@@ -9,6 +9,28 @@ final class GameSmoke {
     public static void main(String[] args) throws Exception {
         Path work = Paths.get(args[0]);
         ArchiveEngine.Cancellation cancel = () -> {};
+        try (FileChannel channel = FileChannel.open(work.resolve("broken.zip"))) {
+            require(ArchiveEngine.recoverable(channel,ArchiveEngine.inspect(channel,cancel),"",cancel)
+                    .equals(java.util.Collections.singleton("good.txt")));
+        }
+        File index = work.resolve("integrity.properties").toFile();
+        VideoEngine.SourceEntry one = new VideoEngine.SourceEntry("data",1,()->new ByteArrayInputStream(new byte[]{1}));
+        VideoEngine.SourceEntry two = new VideoEngine.SourceEntry("data",1,()->new ByteArrayInputStream(new byte[]{2}));
+        VideoEngine.SourceEntry lost = new VideoEngine.SourceEntry("lost",1,one.source);
+        VideoEngine.SourceEntry added = new VideoEngine.SourceEntry("new",1,two.source);
+        GameIntegrity.compare(index,java.util.Arrays.asList(one,lost),true,cancel);
+        require(GameIntegrity.compare(index,java.util.Arrays.asList(two,added),false,cancel).contains("缺失 1 · 变化 1 · 新增 1"));
+        byte[] sample = new byte[8199];
+        new java.util.Random(5).nextBytes(sample);
+        ByteArrayOutputStream joined = new ByteArrayOutputStream();
+        require(VideoEngine.split(new ByteArrayInputStream(sample),sample.length,4096,i->joined,cancel)==3);
+        require(java.util.Arrays.equals(sample,joined.toByteArray()));
+        try {
+            VideoEngine.split(new ByteArrayInputStream(sample),sample.length+1,4096,i->joined,cancel);
+            throw new AssertionError("short output accepted");
+        } catch (IOException expected) {}
+        VideoEngine.SourceEntry item=new VideoEngine.SourceEntry("a",12,()->null);
+        require(VideoEngine.estimate(java.util.Collections.singletonList(item),100,1)==418);
         try (FileChannel file = FileChannel.open(work.resolve("游戏.zip"))) {
             ArchiveEngine.Package archive = ArchiveEngine.inspect(file, cancel);
             GamePlan plan = new GamePlan(archive, "游戏", true, true);

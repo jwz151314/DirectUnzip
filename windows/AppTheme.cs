@@ -26,6 +26,19 @@ namespace DirectUnzip
             Color.FromArgb(35, 72, 75),
             Color.FromArgb(255, 155, 146) };
         internal static bool Dark = ReadTheme();
+        static AppTheme()
+        {
+            string shade = GameTools.Get("Shade");
+            if (shade=="蓝" || shade=="紫" || shade=="秋")
+            {
+                LightPalette[6] = DarkPalette[6] = shade=="蓝" ? Color.FromArgb(36,87,171) :
+                    shade=="紫" ? Color.FromArgb(107,65,163) : Color.FromArgb(164,67,28);
+                LightPalette[7] = ControlPaint.LightLight(LightPalette[6]);
+                DarkPalette[7] = ControlPaint.Dark(DarkPalette[6]);
+                TealNavy = DarkPalette[7];
+                Mint = Color.WhiteSmoke;
+            }
+        }
         private static Color[] Palette { get { return Dark ? DarkPalette : LightPalette; } }
         internal static Color Canvas { get { return Palette[0]; } }
         internal static Color Surface { get { return Palette[1]; } }
@@ -114,9 +127,9 @@ namespace DirectUnzip
             return card;
         }
 
-        internal static Panel Banner(string title, string description)
+        internal static Panel Banner(string title, string description, Control actions = null)
         {
-            var grid = Grid(2, 2);
+            var grid = Grid(actions == null ? 2 : 3, 2);
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 68));
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             grid.RowStyles.Add(new RowStyle(SizeType.Percent, 64));
@@ -132,6 +145,12 @@ namespace DirectUnzip
             detail.ForeColor = Color.FromArgb(192, 219, 227);
             detail.TextAlign = ContentAlignment.TopLeft;
             grid.Controls.Add(detail, 1, 1);
+            if (actions != null)
+            {
+                grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 320));
+                grid.Controls.Add(actions, 2, 0);
+                grid.SetRowSpan(actions, 2);
+            }
             var banner = new RoundedPanel(true)
             {
                 Dock = DockStyle.Fill, Margin = new Padding(0), Padding = new Padding(18, 10, 20, 9)

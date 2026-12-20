@@ -101,6 +101,10 @@ final class AndroidFiles {
             return vault.finish();
         }
 
+        Set<String> recoverable(String password, ArchiveEngine.Cancellation task) throws IOException, GeneralSecurityException {
+            return ArchiveEngine.recoverable(original.channel,inspect(password,task),password,task);
+        }
+
         int verifyAll(String password, ArchiveEngine.Progress progress, ArchiveEngine.Cancellation task)
                 throws IOException, GeneralSecurityException {
             ArchiveEngine.Package archive = inspect(password,task);
@@ -139,6 +143,31 @@ final class AndroidFiles {
         }
     }
 
+    static int splitVideo(Context context, Uri video, Uri tree, long limit, ArchiveEngine.Cancellation task)
+            throws IOException {
+        ContentResolver resolver = context.getContentResolver();
+        List<Uri> parts = new ArrayList<>();
+        boolean done = false;
+        String prefix = withoutExtension(name(resolver, video, "video")) + "." +
+                UUID.randomUUID().toString().substring(0,8) + ".mp4.";
+        try (Input input = open(context, video, task)) {
+            int count = VideoEngine.split(input.stream, input.channel.size(), limit, number -> {
+                String label = prefix + String.format(Locale.ROOT, "%03d", number);
+                Uri uri = DocumentsContract.createDocument(resolver, root(tree),"application/octet-stream",label);
+                if (uri == null) throw new IOException("无法创建分卷。");
+                parts.add(uri);
+                if (!label.equals(name(resolver, uri, ""))) throw new IOException("该目录不支持数字分卷后缀。");
+                OutputStream out = resolver.openOutputStream(uri,"wt");
+                if (out == null) throw new IOException("无法写入分卷。");
+                return out;
+            },task);
+            done = true;
+            return count;
+        } finally {
+            if (!done) for (Uri part : parts) tryDelete(resolver,part);
+        }
+    }
+
     private static void cleanParts(File folder) {
         File[] files = folder.listFiles();
         if (files != null) for (File file : files) file.delete();
@@ -154,12 +183,13 @@ final class AndroidFiles {
         try {
             byte[] buffer = new byte[ArchiveEngine.BLOCK];
             long total = 0;
+            boolean movie = "Split".equals(set.type) && set.stem.toLowerCase(Locale.ROOT).endsWith(".mp4");
             for (int i = 0; i < set.names.size(); i++) {
                 cancel.check();
                 Uri uri = sources.get(set.indices.get(i));
-                File part = new File(folder, set.names.get(i));
+                File part = new File(folder, movie ? "movie.mp4" : set.names.get(i));
                 try (InputStream from = context.getContentResolver().openInputStream(uri);
-                     OutputStream to = new FileOutputStream(part)) {
+                     OutputStream to = new FileOutputStream(part, movie)) {
                     if (from == null) throw new IOException("无法打开分卷。");
                     long untilCheck = 0;
                     for (int count; (count = from.read(buffer)) >= 0;) {
@@ -172,8 +202,17 @@ final class AndroidFiles {
                         untilCheck -= count;
                     }
                 }
-                if (part.length() == 0) throw new IOException("分卷为空。");
-                total = Math.addExact(total, part.length());
+                if (part.length() == 0 || movie && part.length() <= total) throw new IOException("分卷为空。");
+                total = movie ? part.length() : Math.addExact(total, part.length());
+            }
+            if (movie) {
+                File combined = new File(folder,"movie.mp4");
+                input = new Input(new FileInputStream(combined),null);
+                ArchiveInput result = new ArchiveInput(input,null,null);
+                result.parts = folder;
+                result.orderedVolumes = java.util.Collections.singletonList(combined.getName());
+                ready = true;
+                return result;
             }
             File lead = new File(folder, set.names.get(set.lead));
             input = new Input(new FileInputStream(lead), null);

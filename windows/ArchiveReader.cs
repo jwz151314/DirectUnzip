@@ -599,6 +599,33 @@ namespace DirectUnzip
                 "后缀不符，实际识别为 " + archive.Format + "。无需改名。";
         }
 
+        // Only offer members that passed normal path, length, CRC and authentication checks.
+        internal static HashSet<string> Recoverable(string path, string password, CancellationToken token)
+        {
+            using (var input = File.OpenRead(path))
+            {
+                var archive = ReadPackage(input, password, token);
+                if (archive.NativeFormat != null || archive.Unsupported || HighExpansion(archive.TotalSize,input.Length))
+                    throw new InvalidDataException("仅支持目录完好、压缩比例正常的 ZIP 或 MP4 内嵌 ZIP。");
+                var result = new HashSet<string>(StringComparer.Ordinal);
+                var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var buffer = new byte[BufferSize];
+                foreach (var entry in archive.Items)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (entry.Directory) continue;
+                    if (!names.Add(SafePath(Path.GetTempPath(),entry))) throw new InvalidDataException("存在重名文件。");
+                    try { CopyZipMember(input, Stream.Null, entry, password, buffer, token, n => {}); }
+                    catch (ArchivePasswordException) { throw; }
+                    catch (InvalidDataException) { continue; }
+                    catch (EndOfStreamException) { continue; }
+                    result.Add(entry.Name);
+                }
+                if (result.Count == 0) throw new InvalidDataException("未找到校验通过的文件。");
+                return result;
+            }
+        }
+
         internal static int VerifyAll(string path, string password, IProgress<int> progress, CancellationToken token)
         {
             using (var input = File.OpenRead(VolumeSet.Find(path, null, token).Lead))

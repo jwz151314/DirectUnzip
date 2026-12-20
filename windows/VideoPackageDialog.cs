@@ -35,6 +35,9 @@ namespace DirectUnzip
         private readonly CheckBox separate = new CheckBox { Text = "分别生成视频", AutoSize = true };
         private readonly Button clear = new Button { Text = "清空来源", Width = 94 };
         private string verificationCode;
+        private readonly CheckBox autoVerify = new CheckBox { Text = "自动校验", AutoSize = true, Checked = true };
+        private readonly ComboBox split = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 155 };
+        private readonly Button estimate = new Button { Text = "估算大小与时间", Width = 132, Height = 32 };
 
         internal VideoPackageDialog(string initialSource, string initialVideo)
         {
@@ -42,8 +45,8 @@ namespace DirectUnzip
             Font = new Font("Microsoft YaHei UI", 9);
             BackColor = AppTheme.Canvas;
             ForeColor = AppTheme.Ink;
-            ClientSize = new Size(745, 480);
-            MinimumSize = new Size(610, 490);
+            ClientSize = new Size(765, 535);
+            MinimumSize = new Size(645, 545);
             StartPosition = FormStartPosition.CenterParent;
             AutoScaleMode = AutoScaleMode.Dpi;
             MinimizeBox = false;
@@ -61,11 +64,11 @@ namespace DirectUnzip
             frame.Controls.Add(AppTheme.Banner("封装成视频", "用 MP4 保留封面画面和声音，封装文件或整份文件夹"), 0, 0);
             Controls.Add(frame);
 
-            var layout = AppTheme.Grid(3, 8);
+            var layout = AppTheme.Grid(3, 9);
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 79));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 208));
-            foreach (int height in new[] { 41, 40, 41, 41, 41, 0, 10, 44 })
+            foreach (int height in new[] { 41, 40, 41, 41, 41, 42, 0, 10, 44 })
             {
                 layout.RowStyles.Add(height == 0 ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.Absolute, height));
             }
@@ -100,10 +103,38 @@ namespace DirectUnzip
             status.Dock = DockStyle.Fill;
             status.TextAlign = ContentAlignment.MiddleLeft;
             status.AutoEllipsis = true;
-            AddWide(layout, status, 5);
+            var choices = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
+            split.Items.AddRange(new object[] { "不分卷", "另存分卷 · 100 MiB", "另存分卷 · 1 GiB", "另存分卷 · 2 GiB" });
+            split.SelectedIndex = 0;
+            split.BackColor=AppTheme.Field;
+            split.ForeColor=AppTheme.Ink;
+            split.FlatStyle=FlatStyle.Flat;
+            autoVerify.Margin = new Padding(0, 7, 12, 0);
+            split.Margin = new Padding(3, 5, 12, 0);
+            AppTheme.StyleButton(estimate, tinted:true);
+            estimate.Click += async delegate {
+                string[] paths = inputs.ToArray();
+                string video = coverPath.Text;
+                bool batch = separate.Checked;
+                var current = new CancellationTokenSource();
+                operation = current;
+                UpdateControls();
+                SetStatus("正在统计文件…");
+                try {
+                    long size = await Task.Run(() => EncryptedVideoWriter.Estimate(paths,video,batch,current.Token));
+                    long work = checked(size * (1L + (autoVerify.Checked ? 1 : 0) + (split.SelectedIndex > 0 ? 1 : 0)));
+                    SetStatus("成品约 " + MainForm.FormatSize(size) + " · 约 " + Math.Ceiling(work / (20.0 * 1048576)) +
+                        " 秒（按 20 MiB/秒）" + (split.SelectedIndex > 0 ? " · 保留原视频，分卷另需同等空间" : ""));
+                } catch (OperationCanceledException) { SetStatus("已取消估算。"); }
+                catch (Exception ex) { SetStatus(ex.Message,true); }
+                finally { current.Dispose(); operation = null; UpdateControls(); if (closeAfterOperation) Close(); }
+            };
+            choices.Controls.AddRange(new Control[] { autoVerify, split, estimate });
+            AddWide(layout, choices, 5);
+            AddWide(layout, status, 6);
             progress.Dock = DockStyle.Fill;
             progress.Margin = new Padding(0);
-            AddWide(layout, progress, 6);
+            AddWide(layout, progress, 7);
             var actions = new FlowLayoutPanel
             {
                 Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false,
@@ -116,7 +147,7 @@ namespace DirectUnzip
                 action.Margin = new Padding(7, 5, 0, 0);
                 actions.Controls.Add(action);
             }
-            AddWide(layout, actions, 7);
+            AddWide(layout, actions, 8);
             AcceptButton = generate;
             CancelButton = close;
             close.DialogResult = DialogResult.None;
@@ -272,6 +303,8 @@ namespace DirectUnzip
             }
             string[] sources = inputs.ToArray();
             bool batch = separate.Checked;
+            long limit = new long[] { 0, 100, 1024, 2048 }[split.SelectedIndex] << 20;
+            int parts = 0, splitFailures = 0, unverified = 0;
             videos.Clear();
             string cover = coverPath.Text;
             string output = outputPath.Text;
@@ -307,20 +340,46 @@ namespace DirectUnzip
                             cover, target, secret, updates, token), token);
                         videos.Add(target);
                         result = target;
+                        if (autoVerify.Checked)
+                        {
+                            SetStatus("正在自动校验 " + Path.GetFileName(target));
+                            try { await Task.Run(() => ArchiveReader.VerifyVideo(target, secret, token), token); }
+                            catch (OperationCanceledException) { throw; }
+                            catch (Exception ex)
+                            {
+                                unverified++;
+                                failures.Add(Path.GetFileName(target) + " 已保留，校验未通过。请核对后再使用。"
+                                    + (limit>0 ? "已跳过分卷。" : "") + ex.Message);
+                                continue;
+                            }
+                        }
+                        if (limit > 0)
+                        {
+                            SetStatus("正在另存分卷，保留完整 MP4…");
+                            try { parts += await Task.Run(() => VideoParts.Split(target, limit, token), token); }
+                            catch (OperationCanceledException) { throw; }
+                            catch (Exception ex) {
+                                splitFailures++;
+                                failures.Add("完整视频已保留，另存分卷失败 · " + ex.Message);
+                            }
+                        }
                     }
                     catch (OperationCanceledException) { throw; }
                     catch (Exception error) { failures.Add(Path.GetFileName(source) + " · " + error.Message); }
                 }
                 if (failures.Count > 0)
                 {
-                    MessageBox.Show(this, string.Join(Environment.NewLine, failures), "以下来源未完成封装");
+                    MessageBox.Show(this, string.Join(Environment.NewLine, failures), "封装或分卷出现问题");
                     if (videos.Count == 0) { SetStatus("生成失败，请检查来源和保存位置。", true); return; }
                 }
                 verificationCode = secret;
                 progress.Value = 100;
                 password.Clear();
                 showPassword.Checked = false;
-                SetStatus("已生成 " + videos.Count + " 个视频，失败 " + failures.Count + " 个。点击「验证封装」检查包内文件。");
+                SetStatus("已生成 " + videos.Count + " 个视频，失败 " + (failures.Count - splitFailures - unverified) + " 个。"
+                    + (autoVerify.Checked ? " 自动校验通过 " + (videos.Count - unverified) + " 个。" : "")
+                    + (unverified > 0 ? " 校验未通过 " + unverified + " 个。" : "")
+                    + (limit > 0 ? " 另存 " + parts + " 卷。" + (splitFailures > 0 ? "部分分卷失败。" : "") : ""), failures.Count>0);
             }
             catch (OperationCanceledException) { verificationCode = videos.Count == 0 ? null : secret; SetStatus("已取消封装。已生成 " + videos.Count + " 个视频。" + TransferProgress.RetryHint); }
             catch (Exception error) { SetStatus("生成失败。 " + error.Message, true); }
@@ -382,6 +441,8 @@ namespace DirectUnzip
             bool ready = operation == null;
             pickSource.Enabled = ready;
             separate.Enabled = ready;
+            autoVerify.Enabled = split.Enabled = ready;
+            estimate.Enabled = ready && inputs.Count > 0 && coverPath.TextLength > 0;
             clear.Enabled = ready && inputs.Count > 0;
             pickOutput.Text = separate.Checked ? "选择保存目录…" : "另存为…";
             pickSourceFolder.Enabled = ready;

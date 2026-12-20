@@ -55,7 +55,7 @@ try {
         Invoke-Android shell am start -W -n "$app/cn.directunzip.mobile.MainActivity"
 
         $screen = Read-Screen
-        Assert-Labels $screen @('解读', '打开压缩包', '解压设置', '选择文件', '选择目录', '解压', '封装成视频', '批量解压', '自动解压内层包','完整性检测','本地密码本')
+        Assert-Labels $screen @('解读', '游戏资源库', '工具与外观', '打开压缩包', '解压设置', '选择文件', '选择目录', '解压', '封装成视频', '批量解压', '自动解压内层包','完整性检测','本地密码本')
         if ($screen.SelectSingleNode("//node[contains(@text,'公用版') or contains(@text,'离线')]")) {
             throw 'Unexpected edition badge on Android.'
         }
@@ -101,7 +101,7 @@ try {
         $screen = Read-Screen
         Tap-Label $screen '封装成视频'
         $dialog = Read-Screen
-        Assert-Labels $dialog @('封装成视频', '选择文件', '选择文件夹', '选择封面 MP4', '选择保存位置', '分别生成视频', '清空来源')
+        Assert-Labels $dialog @('封装成视频', '选择文件', '选择文件夹', '选择封面 MP4', '选择保存位置', '分别生成视频', '清空来源', '完成后自动校验','估算大小与时间')
         if ($public) { Save-Preview 'android-video.png' }
         Invoke-Android shell input keyevent KEYCODE_BACK
     }

@@ -10,7 +10,7 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("解读")]
 [assembly: System.Reflection.AssemblyDescription("在 Windows 上解压 ZIP、RAR、7z 和 MP4 内嵌 ZIP")]
-[assembly: System.Reflection.AssemblyVersion("1.18.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.19.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2")]
 
 namespace DirectUnzip
@@ -23,11 +23,12 @@ namespace DirectUnzip
             PublicTransfers.Prune();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new MainForm(args.Length == 1 ? args[0] : null));
+            bool extract = args.Length == 2 && args[0] == "--extract";
+            Application.Run(new MainForm(extract ? args[1] : args.Length == 1 ? args[0] : null) { Direct = extract });
         }
     }
 
-    internal sealed class MainForm : Form
+    internal sealed partial class MainForm : Form
     {
 
         private readonly TextBox input = new TextBox { ReadOnly = true };
@@ -78,6 +79,7 @@ namespace DirectUnzip
             AllowDrop = true;
 
             Icon = Icon.ExtractAssociatedIcon(typeof(MainForm).Assembly.Location);
+            SetWallpaper();
             BuildWorkspace();
             pickMembers.Click += async delegate { await SelectMembers(); };
 
@@ -154,7 +156,11 @@ namespace DirectUnzip
                 RequestCancel();
             };
             if (!string.IsNullOrEmpty(initialPath))
-                Shown += async delegate { await LoadFile(initialPath); };
+                Shown += async delegate {
+                    await LoadFile(initialPath);
+                    if (Direct && !IsDisposed && archive != null && !archive.Encrypted && !archive.Unsupported)
+                        await ExtractFile();
+                };
 
             UpdateControls();
         }
@@ -165,7 +171,7 @@ namespace DirectUnzip
             layout.Padding = new Padding(20, 18, 20, 18);
             foreach (int height in new[] { 98, 14, 0, 14, 66 })
                 layout.RowStyles.Add(height == 0 ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.Absolute, height));
-            layout.Controls.Add(AppTheme.Banner("解读", "识别 ZIP、RAR、7z 和封装为 MP4 的压缩包"), 0, 0);
+            layout.Controls.Add(AppTheme.Banner("解读", "ZIP   /   RAR   /   7z   /   MP4", Toolbar()), 0, 0);
 
             var workspace = AppTheme.Grid(3, 1);
             workspace.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 56));
@@ -184,19 +190,10 @@ namespace DirectUnzip
             var source = AppTheme.Grid(1, 5);
             foreach (int height in new[] { 32, 25, 38, 43, 0 })
                 source.RowStyles.Add(height == 0 ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.Absolute, height));
-            var title = AppTheme.Grid(2, 1);
+            var title = AppTheme.Grid(1, 1);
             title.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            title.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 100));
             title.Controls.Add(AppTheme.Label("打开压缩包", true), 0, 0);
-            var theme = new Button { Text = AppTheme.Dark ? "浅色模式" : "深色模式", Dock = DockStyle.Fill, Margin = new Padding(0) };
-            AppTheme.StyleButton(theme, tinted: true);
-            theme.Click += delegate
-            {
-                AppTheme.Toggle(this);
-                theme.Text = AppTheme.Dark ? "浅色模式" : "深色模式";
-                UpdateControls();
-            };
-            title.Controls.Add(theme, 1, 0);
+            // Appearance and library actions live in the banner.
             source.Controls.Add(title, 0, 0);
             var hint = AppTheme.Label("双击预览文本和图片。多选可批量解压。");
             hint.ForeColor = AppTheme.Muted;
@@ -223,7 +220,18 @@ namespace DirectUnzip
             emptyPreview.Dock = DockStyle.Fill;
             emptyPreview.TextAlign = ContentAlignment.MiddleCenter;
             emptyPreview.ForeColor = AppTheme.Muted;
-            emptyPreview.Text = "选择文件后可预览包内内容";
+            emptyPreview.Text = DropHint;
+            emptyPreview.Cursor = Cursors.Hand;
+            emptyPreview.AccessibleName = "点击选择或拖入压缩包";
+            emptyPreview.Click += delegate { if (archive == null) browse.PerformClick(); };
+            emptyPreview.Paint += delegate(object sender, PaintEventArgs e) {
+                var r = Rectangle.Inflate(emptyPreview.ClientRectangle,-6,-6);
+                if (r.Width < 8 || r.Height < 8) return;
+                using (var pen = new Pen(AppTheme.Border,2)) {
+                    pen.DashStyle=System.Drawing.Drawing2D.DashStyle.Dash;
+                    e.Graphics.DrawRectangle(pen,r);
+                }
+            };
             entries.Columns.Add("文件名", 220);
             entries.Columns.Add("解压后大小", 86, HorizontalAlignment.Right);
             entries.Columns.Add("加密", 74);
@@ -349,7 +357,7 @@ namespace DirectUnzip
             field.Margin = new Padding(0, 0, 8, 0);
             row.Controls.Add(field, 0, 0);
             var button = action as Button;
-            if (button != null) AppTheme.StyleButton(button, tinted: caption == "压缩包");
+            if (button != null) AppTheme.StyleButton(button, primary: caption == "压缩包");
             action.Anchor = AnchorStyles.Left | AnchorStyles.Right;
             action.Height = 33;
             action.Margin = new Padding(0);
@@ -458,7 +466,7 @@ namespace DirectUnzip
             result = null;
             entries.Items.Clear();
             summary.Text = "包内文件";
-            emptyPreview.Text = "选择文件后可预览包内内容";
+            emptyPreview.Text = DropHint;
             emptyPreview.Visible = true;
             entries.Visible = false;
         }
@@ -487,7 +495,9 @@ namespace DirectUnzip
                 }, token);
                 input.Text = path;
                 ShowItems(archive);
-                SetStatus(ArchiveReader.FormatHint(path, archive) + (archive.Unsupported ? "包内有暂不支持的加密、压缩方式或链接。"
+                int risky = archive.Items.Count(i => !i.Directory && ExtractionOptions.Runnable(i.Name));
+                if (risky > 0) summary.Text += " · " + risky + " 个可执行项";
+                SetStatus((risky > 0 ? "含程序或脚本，请核对来源。 " : "") + ArchiveReader.FormatHint(path, archive) + (archive.Unsupported ? "包内有暂不支持的加密、压缩方式或链接。"
                     : archive.Encrypted ? EncryptedHint
                     : GamePlan.Risky(path) ? "路径较长或含特殊字符，可在「整理与历史」启用英文路径。"
                     : "请选择输出目录，然后点击「解压」。"), archive.Unsupported);
@@ -525,7 +535,7 @@ namespace DirectUnzip
                 picker.Preview = name => FilePreview.Show(picker, input.Text, name, password.Text);
                 if (picker.ShowDialog(this) != DialogResult.OK) return;
                 selection = picker.Selected.Count == archive.Items.Count ? null : picker.Selected;
-                summary.Text = "已选 " + picker.Selected.Count + " / " + archive.Items.Count + " 项";
+                summary.Text = "已选 " + picker.Selected.Count + " 项 · " + FormatSize(archive.Items.Where(i => picker.Selected.Contains(i.Name)).Sum(i => i.Size));
                 SetStatus("点击「解压」提取勾选的内容。");
             }
         }
@@ -580,6 +590,7 @@ namespace DirectUnzip
             string secret = archive.Encrypted ? password.Text : null;
             result = null;
             gate = new PauseGate();
+            if (GameTools.Get("Float") == "1") ShowFloat();
             var current = BeginWork("正在解压…", false);
             shell.Show(this, 0);
             CancellationToken token = current.Token;
@@ -636,6 +647,7 @@ namespace DirectUnzip
         private void EndWork(CancellationTokenSource current)
         {
             shell.Show(this, -1);
+            if (floating != null) { floating.Close(); floating = null; }
             operation = null;
             gate = null;
             current.Dispose();
@@ -671,6 +683,7 @@ namespace DirectUnzip
             verify.Enabled = ready && archive != null && !archive.Unsupported;
             vault.Enabled = ready;
             queue.Enabled = ready;
+            library.Enabled = tools.Enabled = ready;
             openResult.Text = gate == null ? "打开结果" : "暂停";
             openResult.Enabled = gate != null || ready && result != null;
         }
@@ -680,6 +693,7 @@ namespace DirectUnzip
             status.Text = message;
             status.ForeColor = error ? AppTheme.Error : AppTheme.Muted;
             status.AccessibleDescription = message;
+            if (floating != null && !floating.IsDisposed) { miniText.Text=message; miniBar.Value=progress.Value; }
         }
 
         internal static string FormatSize(long bytes)
