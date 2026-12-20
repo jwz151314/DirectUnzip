@@ -35,7 +35,10 @@ public final class ResumeSmoke {
 
     static void write(File root, FileChannel input, FileChannel cover, File video, Interrupt job) throws Exception {
         try (ResumeOutput out = new ResumeOutput(new FileOutputStream(video), root, "video",
-                (size, extra) -> require(size + (size / (512 * 1024) + 1) * 28 >= extra && extra > MIB), job)) {
+                (size, extra) -> {
+                    require(size + (size / (512 * 1024) + 1) * 28 >= extra && extra > MIB);
+                    VideoSpace.check(VideoSpace.UNKNOWN, 128 * MIB, false, size, extra);
+                }, job)) {
             VideoEngine.create(input, cover, "sample.bin", CODE, out, pct -> {}, job);
             require(out.reused() == job.resumed);
         }
@@ -57,6 +60,46 @@ public final class ResumeSmoke {
         return bytes.toByteArray();
     }
 
+    static void expectShortage(long target, long cache, boolean shared, long size, long extra) throws Exception {
+        try {
+            VideoSpace.check(target, cache, shared, size, extra);
+            throw new AssertionError("Expected insufficient space");
+        } catch (IOException expected) {
+            require(expected.getMessage().contains("空间"));
+        }
+    }
+
+    static void checkVideoSpace() throws Exception {
+        long unknown = VideoSpace.UNKNOWN;
+        require(VideoSpace.availableBytes(0, 0, 4096, 4096) == unknown);
+        require(VideoSpace.availableBytes(100, -1, 4096, 4096) == unknown);
+        require(VideoSpace.availableBytes(100, 0, 4096, 4096) == 0);
+        require(VideoSpace.availableBytes(100, 4, 1024, 4096) == 4096);
+        require(VideoSpace.availableBytes(100, 4, 0, 4096) == 16384);
+        require(VideoSpace.availableBytes(Long.MAX_VALUE, Long.MAX_VALUE, 4096, 0) == Long.MAX_VALUE);
+        VideoSpace.check(unknown, 0, false, MIB, 0);
+        VideoSpace.check(unknown, 65 * MIB, false, MIB, MIB);
+        expectShortage(unknown, 65 * MIB - 1, false, MIB, MIB);
+        expectShortage(0, 0, false, MIB, 0);
+        VideoSpace.check(65 * MIB, 65 * MIB, false, MIB, MIB);
+        VideoSpace.check(66 * MIB, 66 * MIB, true, MIB, MIB);
+        expectShortage(66 * MIB - 1, 66 * MIB, true, MIB, MIB);
+        expectShortage(Long.MAX_VALUE, 65 * MIB, true, Long.MAX_VALUE, MIB);
+
+        OutputStream full = new OutputStream() {
+            public void write(int b) throws IOException { throw new IOException("provider full"); }
+        };
+        try (ResumeOutput out = new ResumeOutput(new BufferedOutputStream(full), null, "pipe",
+                (size, extra) -> VideoSpace.check(unknown, 0, false, size, extra), new Interrupt())) {
+            out.prepare(1);
+            out.write(42);
+        } catch (IOException expected) {
+            require("provider full".equals(expected.getMessage()));
+            return;
+        }
+        throw new AssertionError("Lost provider error on close");
+    }
+
     static void checkProgress() {
         TransferMeter meter = new TransferMeter();
         long gib = 1024 * MIB;
@@ -75,6 +118,7 @@ public final class ResumeSmoke {
 
     public static void main(String[] args) throws Exception {
         checkProgress();
+        checkVideoSpace();
         File root = new File(args[0]), video = new File(root, "android.mp4"), source = new File(root, "sample.bin");
         ResumeOutput.requireSpace(65 * MIB, MIB);
         try { ResumeOutput.requireSpace(65 * MIB - 1, MIB); throw new AssertionError(); }

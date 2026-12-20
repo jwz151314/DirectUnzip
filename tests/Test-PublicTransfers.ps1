@@ -144,7 +144,7 @@ try {
     'Windows verified resumed video output and extraction, checkpoint rejection, disk, depth and capacity limits.'
 
     $android = Join-Path (Split-Path $PSScriptRoot -Parent) 'android/src/cn/directunzip/mobile'
-    $sources = @('ArchiveEngine.java','VideoEngine.java','ResumeOutput.java','ProtectedParts.java','TransferMeter.java') | ForEach-Object { Join-Path $android $_ }
+    $sources = @('ArchiveEngine.java','VideoEngine.java','ResumeOutput.java','ProtectedParts.java','TransferMeter.java','VideoSpace.java') | ForEach-Object { Join-Path $android $_ }
     & (Join-Path $JdkDir 'bin/javac.exe') -encoding UTF-8 -d $dir @sources (Join-Path $PSScriptRoot 'ResumeSmoke.java') (Join-Path $PSScriptRoot 'PartKey.java')
     if ($LASTEXITCODE) { throw 'Failed to compile resume tests.' }
     & (Join-Path $JdkDir 'bin/java.exe') -cp $dir cn.directunzip.mobile.ResumeSmoke $dir

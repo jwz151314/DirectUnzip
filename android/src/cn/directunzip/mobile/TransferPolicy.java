@@ -4,6 +4,11 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Environment;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
+import android.system.StructStat;
+import android.system.StructStatVfs;
 import android.provider.DocumentsContract;
 import android.os.Build;
 import android.os.storage.StorageManager;
@@ -20,6 +25,7 @@ final class TransferPolicy {
     final int mode;
     final File videoCache;
     boolean canResume;
+    boolean videoSpaceUnknown;
     final AndroidFiles.Tree.Expansion budget = new AndroidFiles.Tree.Expansion();
 
     TransferPolicy(Context context, SharedPreferences prefs) {
@@ -84,11 +90,53 @@ final class TransferPolicy {
         if (extra > 0) ResumeOutput.requireSpace(context.getNoBackupFilesDir().getUsableSpace(), extra);
     }
 
+    private static boolean sameDevice(File directory, long device) {
+        try {
+            return Os.stat(directory.getAbsolutePath()).st_dev == device;
+        } catch (ErrnoException | SecurityException ignored) {
+            return false;
+        }
+    }
+
+    private void checkVideo(OutputStream stream, Uri destination, long size, long extra) throws IOException {
+        File cache = context.getNoBackupFilesDir();
+        File primary = Environment.getExternalStorageDirectory();
+        long available = VideoSpace.UNKNOWN;
+        boolean shared = false;
+        // Inspect the already open file. Reopening a document can truncate it or fail on a pipe.
+        if (stream instanceof FileOutputStream) {
+            try {
+                FileDescriptor fd = ((FileOutputStream)stream).getFD();
+                StructStat stat = Os.fstat(fd);
+                if (OsConstants.S_ISREG(stat.st_mode)) {
+                    StructStatVfs fs = Os.fstatvfs(fd);
+                    available = VideoSpace.availableBytes(fs.f_blocks, fs.f_bavail, fs.f_frsize, fs.f_bsize);
+                    shared = extra > 0 && (sameDevice(cache, stat.st_dev) || sameDevice(primary, stat.st_dev));
+                }
+            } catch (IOException | ErrnoException | SecurityException | UnsupportedOperationException ignored) {
+                // Fall back to the document's storage volume.
+            }
+        }
+        if (available == VideoSpace.UNKNOWN || (extra > 0 && !shared)) {
+            try {
+                File drive = volume(destination);
+                if (drive != null) {
+                    shared |= drive.equals(primary);
+                    if (available == VideoSpace.UNKNOWN) available = drive.getUsableSpace();
+                }
+            } catch (IllegalArgumentException | SecurityException | UnsupportedOperationException ignored) {
+                // The provider can still support writing without exposing a volume.
+            }
+        }
+        VideoSpace.check(available, extra > 0 ? cache.getUsableSpace() : 0, shared, size, extra);
+        if (available == VideoSpace.UNKNOWN) videoSpaceUnknown = true;
+    }
+
     OutputStream video(OutputStream stream, Uri destination, String identity, ArchiveEngine.Cancellation task) {
         OutputStream buffered = new BufferedOutputStream(stream, 32768);
         canResume = videoCache != null;
         return enabled ? new ResumeOutput(buffered, videoCache, "pack\n" + identity,
-                (size, extra) -> check(destination, size, extra), task) : buffered;
+                (size, extra) -> checkVideo(stream, destination, size, extra), task) : buffered;
     }
 
     ArchiveEngine.OutputTree extraction(AndroidFiles.Tree tree, ArchiveEngine.Package archive,

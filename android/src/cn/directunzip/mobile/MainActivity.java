@@ -907,7 +907,7 @@ public final class MainActivity extends Activity {
         form.addView(clear, spaced(8));
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("高级设置").setView(scroll)
                 .setNeutralButton("关于", (dialogView, whichButton) -> new AlertDialog.Builder(this)
-                        .setTitle("解读 1.18.0")
+                        .setTitle("解读 1.18.1")
                         .setMessage("原创代码采用 GPL-3.0-only。文件和解压码在本机处理。\n\n"
                             + "7-Zip 26.06 © Igor Pavlov，含 LGPL、BSD 和 unRAR 相关条款。"
                             + "Android 组件来自 Termux，使用 LLVM libc++。\n"
@@ -1213,6 +1213,8 @@ public final class MainActivity extends Activity {
                 setStatus(summary, !failed.isEmpty());
                 String details = summary + (completed.size() == 1 ? "\n" + label(completed.get(0)) : "");
                 for (String reason : failed) details += "\n" + reason;
+                if (task.policy.videoSpaceUnknown)
+                    details += "\n保存位置未提供剩余空间，已按实际写入结果统计。";
                 AlertDialog.Builder result = new AlertDialog.Builder(this).setTitle("封装结果").setMessage(details)
                         .setNegativeButton("完成", null);
                 if (!completed.isEmpty()) result.setPositiveButton("验证封装",
