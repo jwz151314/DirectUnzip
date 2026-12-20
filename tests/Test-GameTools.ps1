@@ -205,6 +205,23 @@ try {
             if ([IO.File]::ReadAllText("$copy/$name") -cne $name) {throw "Wrong file copied in $rel : $name"}
         }
     }
+    if ($tested -lt 50) {throw 'Incomplete save cases'}
+    foreach ($rel in 'old/SaveData/a.sud','old/game/SaveData/b.sud','old/game/BGI.kdb','old/game/BGI.hvl',
+            'old/全CG存档/BGI.sdb','local/savedata/datasu.ksd','local/savedata_zh/datasu.ksd',
+            'local/savedata_zh/data_0001_01.jpg','local/全CG存档/datasu.ksd') {
+        $null=[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName("$work/$rel"))
+        [IO.File]::WriteAllText("$work/$rel",'fixture')
+    }
+    $found=$scan.Invoke($null,@("$work/old",[string[]]@()))
+    $hits=$found.GetType().GetField('Results',$fields).GetValue($found)
+    if ($hits.Count -ne 2 -or !$hits[0].GetType().GetField('SelectedFiles',$fields).GetValue($hits[0]).SetEquals(
+            [string[]]@('BGI.kdb','SaveData\b.sud')) -or
+            !$hits[1].GetType().GetField('SelectedFiles',$fields).GetValue($hits[1]).SetEquals([string[]]@('a.sud'))) {
+        throw 'Confused outer saves with installation or CG files'
+    }
+    $found=$scan.Invoke($null,@("$work/local",[string[]]@()))
+    $hits=$found.GetType().GetField('Results',$fields).GetValue($found)
+    if ($hits.Count -ne 2 -or !$hits[0].ToString().EndsWith('savedata_zh')) {throw 'KAG priority or CG exclusion'}
     $gameRoot="$work/install/本地化版"
     $null=[IO.Directory]::CreateDirectory("$gameRoot/Summer_Data")
     [IO.File]::WriteAllText("$gameRoot/UnityPlayer.dll",'fixture')

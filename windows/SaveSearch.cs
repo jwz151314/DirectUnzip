@@ -20,8 +20,36 @@ namespace DirectUnzip
         static readonly Regex FolderName = Pattern(@"^(?:saves?|save[ _-]?data|save[ _-]?games?|saved[ _-]?games?|userdata|存档|存檔|セーブ(?:データ)?)$");
         static readonly Regex Data = Pattern(@"[.](?:dat|bin|json|db|ini|data|slt|xml|bak)$");
         static readonly Regex GenericTitle = Pattern(@"^(?:games?|game[0-9]+|data|main|play|start|setup|install|unins.*|launcher|config|update|www|demo|游戏|新建文件夹)$");
-        static readonly Regex Ignore = Pattern(@"^(?:backup(?:-.*)?|backups|restored-.*|[.]save-.*|[.]git|cache|node_modules|logs?|temp|备份)$");
+        static readonly Regex Ignore = Pattern(@"^(?:backup(?:-.*)?|backups|restored-.*|[.]save-.*|[.]git|cache|node_modules|logs?|temp|备份|全[ _-]?(?:CG|ＣＧ)(?:存档|存檔|セーブ)?)$");
         static Regex Pattern(string text) { return new Regex(text,RegexOptions.IgnoreCase|RegexOptions.CultureInvariant); }
+        static readonly Regex BgiDatabase=Pattern(@"^BGI[.][gks]db$");
+        static readonly Regex BgiFolder=Pattern(@"^(?:UserData|SaveData)$");
+        static readonly Regex KagPage=Pattern(@"^data_[0-9]+_[0-9]+[.]jpe?g$");
+
+        // A standalone engine database need not mean that the player has saved any slots.
+        // Accumulate only immediate children so a second installation keeps its own saves.
+        sealed class BgiGroup
+        {
+            internal string Root;
+            internal bool Engine;
+            internal readonly List<string> Databases=new List<string>();
+            internal readonly List<string> Slots=new List<string>();
+
+            internal Match Candidate()
+            {
+                if (Slots.Count==0 && !Engine) return null;
+                string db=string.Join("、",Databases.OrderBy(n=>n));
+                string scope=Slots.Count==0 ? "仅数据库 "+db+"（未发现 .sud 槽位）" :
+                    (db.Length==0 ? "" : db+" + ")+
+                    string.Join("、",Slots.Select(n=>Path.GetDirectoryName(n)).Distinct()
+                        .OrderBy(n=>n).Select(n=>string.IsNullOrEmpty(n) ? "*.sud" : n+"/*.sud"))+
+                    "（"+Slots.Count+" 个）";
+                return new Match {Folder=Root, FilesOnly=true, Score=Slots.Count==0 ? 40 : Databases.Count>0 ? 210 : 200,
+                    Evidence="BGI · "+scope,
+                    SelectedFiles=new HashSet<string>(Databases.Concat(Slots),StringComparer.OrdinalIgnoreCase)};
+            }
+        }
+
         sealed class Format
         {
             internal string Label;
@@ -161,7 +189,7 @@ namespace DirectUnzip
         {
             // Link only databases seen inside this scan to their direct UserData child.
             var ons=new Dictionary<string,Match>(StringComparer.OrdinalIgnoreCase);
-            var databases=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+            var databases=new Dictionary<string,BgiGroup>(StringComparer.OrdinalIgnoreCase);
             var pending=new Queue<Tuple<DirectoryInfo,int>>();
             pending.Enqueue(Tuple.Create(root,0));
             while (pending.Count!=0)
@@ -172,13 +200,14 @@ namespace DirectUnzip
                 int data=0;
                 var names=new List<string>();
                 bool named=FolderName.IsMatch(dir.Name);
-                bool userData=dir.Name.Equals("UserData",StringComparison.OrdinalIgnoreCase);
+                bool slotFolder=BgiFolder.IsMatch(dir.Name);
+                var bgi=new BgiGroup { Root=dir.FullName.TrimEnd(Path.DirectorySeparatorChar) };
                 var sud=new List<string>();
                 try {
                     if ((dir.Attributes & FileAttributes.ReparsePoint)!=0) continue;
                     foreach (var entry in dir.EnumerateFileSystemInfos())
                     {
-                        if (--remaining<0) { Partial=true; return; }
+                        if (--remaining<0) { Partial=true; break; }
                         if ((entry.Attributes & FileAttributes.ReparsePoint)!=0) continue;
                         var child=entry as DirectoryInfo;
                         if (child!=null)
@@ -189,12 +218,13 @@ namespace DirectUnzip
                                 (child.Attributes & FileAttributes.ReparsePoint)==0 &&
                                 File.Exists(Path.Combine(dir.FullName,"UnityPlayer.dll")))
                                 AddTitle(titles,child.Name.Substring(0,child.Name.Length-5));
-                            if (item.Item2>=5 || --limit<=0) { Partial=true; continue; }
+                            if (item.Item2>=8 || --limit<=0) { Partial=true; continue; }
                             pending.Enqueue(Tuple.Create(child,item.Item2+1));
                         }
-                        else if (entry.Name.Equals("BGI.gdb",StringComparison.OrdinalIgnoreCase))
-                            databases[dir.FullName.TrimEnd(Path.DirectorySeparatorChar)]=entry.Name;
-                        else if (userData && entry.Extension.Equals(".sud",StringComparison.OrdinalIgnoreCase))
+                        else if (BgiDatabase.IsMatch(entry.Name)) bgi.Databases.Add(entry.Name);
+                        else if (entry.Name.Equals("BGI.hvl",StringComparison.OrdinalIgnoreCase) ||
+                                 entry.Name.Equals("BGI.exe",StringComparison.OrdinalIgnoreCase)) bgi.Engine=true;
+                        else if (slotFolder && entry.Extension.Equals(".sud",StringComparison.OrdinalIgnoreCase))
                             sud.Add(entry.Name);
                         else if (!entry.Extension.Equals(".exe",StringComparison.OrdinalIgnoreCase))
                         {
@@ -207,6 +237,8 @@ namespace DirectUnzip
                     }
                 } catch (IOException) { Partial=true; continue; }
                   catch (UnauthorizedAccessException) { Partial=true; continue; }
+                if (remaining<0) break;
+                if (bgi.Databases.Count>0) databases[bgi.Root]=bgi;
                 Match parent;
                 if (dir.Name.Equals("sav",StringComparison.OrdinalIgnoreCase) &&
                     ons.TryGetValue(dir.Parent.FullName,out parent))
@@ -219,18 +251,17 @@ namespace DirectUnzip
                 string label;
                 var selected=SelectFiles(names,out label);
                 int slots=selected.Count;
-                if (userData && sud.Count>0)
+                if (sud.Count>0)
                 {
-                    string database;
-                    bool paired=databases.TryGetValue(dir.Parent.FullName,out database);
-                    var files=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    if (paired) files.Add(database);
-                    foreach (string slot in sud) files.Add(paired ? Path.Combine(dir.Name,slot) : slot);
-                    Results.Add(new Match {
-                        Folder=paired ? dir.Parent.FullName : dir.FullName, FilesOnly=true, SelectedFiles=files,
-                        Score=paired ? 210 : 200,
-                        Evidence="BGI · "+(paired ? "BGI.gdb + UserData/" : "")+"*.sud（"+sud.Count+" 个）"
-                    });
+                    BgiGroup owner;
+                    if (databases.TryGetValue(dir.Parent.FullName,out owner))
+                        foreach (var slot in sud) owner.Slots.Add(Path.Combine(dir.Name,slot));
+                    else
+                    {
+                        var standalone=new BgiGroup {Root=dir.FullName};
+                        standalone.Slots.AddRange(sud);
+                        Results.Add(standalone.Candidate());
+                    }
                     if (slots==0) continue;
                 }
                 if (slots+data==0) continue;
@@ -240,8 +271,14 @@ namespace DirectUnzip
                     Score=(slots>0?100:0)+(named?10:0)+Math.Min(slots,9),
                     Evidence=(slots>0?label+" · "+slots+" 个":"疑似存档 · 数据文件 "+data+" 个")+
                         (named?" · 整个目录":" · 仅匹配文件") };
+                if (label=="吉里吉里 / KAG" && selected.Any(n=>KagPage.IsMatch(n))) match.Score+=30;
                 if (!named && label=="ONScripter / NScripter") ons[dir.FullName.TrimEnd(Path.DirectorySeparatorChar)]=match;
                 Results.Add(match);
+            }
+            foreach (var group in databases.Values)
+            {
+                var hit=group.Candidate();
+                if (hit!=null) Results.Add(hit);
             }
         }
     }

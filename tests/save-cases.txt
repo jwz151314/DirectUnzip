@@ -37,3 +37,15 @@ tyranoQuick;TyranoScript;pro_tyrano_quick_save.sav,pro_sf.sav;index.html
 unrelated;-;;system.dat,game.dat,Save0001.bmp,FLAG000,cmvs.cfg,config.dat,save01.img,main.sfs,readme.md
 orphan;-;;sysenv.mir,sysenv.dat,background.bmp,system.json,GlobalSettings.json
 plain;通用存档;save01.dat;system.dat,config.dat,save01.img,config.ini,unrelated.bak
+bgiOld;BGI.kdb + SaveData;BGI.kdb,SaveData/Slot000.sud,SaveData/Slot022.SUD;BGI.hvl,SaveData/notes.txt,全CG存档/BGI.gdb,全CG存档/data.ksd
+bgiAlt;BGI.sdb + savedata;BGI.sdb,savedata/slot1.sud;BGI.exe,unrelated.kdb,UserData/note.txt
+bgiDb;仅数据库;BGI.gdb;BGI.hvl,UserData/notes.txt,全CG存档/BGI.gdb,other.gdb
+bgiLoose/SaveData;BGI;old000.sud,old001.sud;readme.txt
+bgiBoth;BGI;BGI.sdb,BGI.kdb,SaveData/a.sud,UserData/b.sud;Other/c.sud
+decoyDb;-;;BGI.gdb,unrelated.kdb,Other/999.sud,全CG存档/datasu.ksd,全ＣＧ存档/BGI.sdb,全ＣＧ存档/data.ksd
+kagLocale/savedata_zh;吉里吉里;datasu.ksd,datasu~.ksd,data_continue.jpg,data_0001_02.jpg,game.cfu,savecheck;game.exe,cover.jpg,data_photo.jpg
+kagImages;-;;data_continue.jpg,savecheck,data_0001_01.jpg,game.cfu
+deep/a/b/c/d/e/f/g/SaveData;BGI;slot.sud;
+limit/a/b/c/d/e/f/g/h/SaveData;-;;slot.sud
+siglusNumbered/savedata;RealLive;0007.sav,0007.png,read.sav,global.sav,window.ini;
+bird/save;通用存档;save000.dat,save998.dat,system.dat,system.bak;

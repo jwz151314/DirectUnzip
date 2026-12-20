@@ -14,7 +14,10 @@ import java.util.regex.Pattern;
 final class SaveSearch {
     private static final Pattern FOLDER=Pattern.compile("^(?:saves?|save[ _-]?data|save[ _-]?games?|saved[ _-]?games?|userdata|存档|存檔|セーブ(?:データ)?)$",Pattern.CASE_INSENSITIVE);
     private static final Pattern DATA=Pattern.compile("[.](?:dat|bin|json|db|ini|data|slt|xml|bak)$",Pattern.CASE_INSENSITIVE);
-    private static final Pattern IGNORE=Pattern.compile("^(?:backup(?:-.*)?|backups|restored-.*|[.]save-.*|[.]git|cache|node_modules|logs?|temp|备份)$",Pattern.CASE_INSENSITIVE);
+    private static final Pattern IGNORE=Pattern.compile("^(?:backup(?:-.*)?|backups|restored-.*|[.]save-.*|[.]git|cache|node_modules|logs?|temp|备份|全[ _-]?(?:CG|ＣＧ)(?:存档|存檔|セーブ)?)$",Pattern.CASE_INSENSITIVE);
+    private static final Pattern BGI_DATABASE=Pattern.compile("BGI[.][gks]db",Pattern.CASE_INSENSITIVE);
+    private static final Pattern BGI_FOLDER=Pattern.compile("(?:UserData|SaveData)",Pattern.CASE_INSENSITIVE);
+    private static final Pattern KAG_PAGE=Pattern.compile("data_[0-9]+_[0-9]+[.]jpe?g",Pattern.CASE_INSENSITIVE);
     private static final Pattern ONS_SLOT=Pattern.compile("save[0-9]+[.]dat",Pattern.CASE_INSENSITIVE);
     private static final class Format {
         final String label;
@@ -73,6 +76,7 @@ final class SaveSearch {
                 case ".f4se": if (known.contains(stem+".fos")) files.add(name); break;
             }
         }
+        dir.numberedPage="吉里吉里 / KAG".equals(dir.label) && files.stream().anyMatch(n->KAG_PAGE.matcher(n).matches());
         dir.slots=files.size();
         if (dir.filesOnly) dir.selected=files;
     }
@@ -82,7 +86,8 @@ final class SaveSearch {
         final int depth;
         final boolean filesOnly;
         Folder parent;
-        String database;
+        final Set<String> databases=new TreeSet<>(), bgiSlots=new HashSet<>();
+        boolean engine, numberedPage;
         Set<String> selected;
         String label;
         boolean bgi;
@@ -95,25 +100,28 @@ final class SaveSearch {
             this.depth=depth;
             filesOnly=!FOLDER.matcher(name).matches();
         }
-        Folder bgiMatch(List<String> saves) {
-            boolean paired=parent!=null && parent.database!=null;
-            Folder source=paired ? parent : this;
-            Folder hit=new Folder(source.id,source.path,source.name,source.depth);
+        // Only a direct child of the scanned game may contribute slots to its database.
+        Folder bgiMatch() {
+            if (bgiSlots.isEmpty() && (!engine || databases.isEmpty())) return null;
+            Folder hit=new Folder(id,path,name,depth);
             hit.bgi=true;
-            hit.selected=new HashSet<>();
-            if (paired) hit.selected.add(parent.database);
-            for (String slot:saves) hit.selected.add(paired ? name+"/"+slot : slot);
-            hit.slots=saves.size();
-            hit.database=paired ? parent.database : null;
+            hit.selected=new HashSet<>(databases);
+            hit.selected.addAll(bgiSlots);
+            hit.slots=bgiSlots.size();
+            hit.databases.addAll(databases);
+            Set<String> paths=new TreeSet<>();
+            for (String slot:bgiSlots) paths.add(slot.substring(0,slot.lastIndexOf('/')+1)+"*.sud");
+            String db=String.join("、",databases);
+            hit.label=bgiSlots.isEmpty() ? "仅数据库 "+db+"（未发现 .sud 槽位）" :
+                    (db.isEmpty()?"":db+" + ")+String.join("、",paths)+"（"+hit.slots+" 个）";
             return hit;
         }
         int score() {
-            if (bgi) return database!=null ? 210 : 200;
-            return (slots>0?100:0)+(filesOnly?0:10)+Math.min(slots,9);
+            if (bgi) return slots==0 ? 40 : databases.isEmpty() ? 200 : 210;
+            return (slots>0?100:0)+(filesOnly?0:10)+Math.min(slots,9)+(numberedPage?30:0);
         }
         String scope() {
-            if (bgi)
-                return "BGI · "+(database!=null?"BGI.gdb + UserData/":"")+"*.sud（"+slots+" 个）";
+            if (bgi) return "BGI · "+label;
             return (slots>0?label+" · "+(filesOnly?selected.size():slots)+" 个":"疑似存档 · 数据文件 "+data+" 个")+
                     (filesOnly?" · 仅匹配文件":" · 整个目录");
         }
@@ -134,11 +142,12 @@ final class SaveSearch {
         Set<String> visited=new HashSet<>();
         visited.add(root);
         String[] columns={Document.COLUMN_DOCUMENT_ID,Document.COLUMN_DISPLAY_NAME,Document.COLUMN_MIME_TYPE};
+        List<Folder> databaseRoots=new ArrayList<>();
         int remaining=25000;
         while (!queue.isEmpty()) {
             task.check();
             Folder dir=queue.remove();
-            boolean userData="UserData".equalsIgnoreCase(dir.name);
+            boolean slotFolder=BGI_FOLDER.matcher(dir.name).matches();
             List<String> sud=new ArrayList<>(), names=new ArrayList<>();
             Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(tree,dir.id);
             try (Cursor rows=resolver.query(children,columns,null,null,null)) {
@@ -152,14 +161,15 @@ final class SaveSearch {
                     }
                     if (Document.MIME_TYPE_DIR.equals(rows.getString(2))) {
                         if (IGNORE.matcher(name).matches()) continue;
-                        if (dir.depth>=5 || visited.size()>=512) {scan.partial=true;continue;}
+                        if (dir.depth>=8 || visited.size()>=512) {scan.partial=true;continue;}
                         if (visited.add(id)) {
                             Folder child=new Folder(id,dir.path+"/"+name,name,dir.depth+1);
                             child.parent=dir;
                             queue.add(child);
                         }
-                    } else if ("BGI.gdb".equalsIgnoreCase(name)) dir.database=name;
-                    else if (userData && name.length()>4 && name.toLowerCase(Locale.ROOT).endsWith(".sud")) sud.add(name);
+                    } else if (BGI_DATABASE.matcher(name).matches()) dir.databases.add(name);
+                    else if ("BGI.hvl".equalsIgnoreCase(name) || "BGI.exe".equalsIgnoreCase(name)) dir.engine=true;
+                    else if (slotFolder && name.length()>4 && name.toLowerCase(Locale.ROOT).endsWith(".sud")) sud.add(name);
                     else {
                         names.add(name);
                         if (!dir.filesOnly && DATA.matcher(name).find()) dir.data++;
@@ -171,12 +181,22 @@ final class SaveSearch {
                 continue;
             }
             if (remaining<0) break;
+            if (!dir.databases.isEmpty()) databaseRoots.add(dir);
             select(dir,names,rules);
             if (!sud.isEmpty()) {
-                scan.results.add(dir.bgiMatch(sud));
+                if (dir.parent!=null && !dir.parent.databases.isEmpty()) {
+                    for (String slot:sud) dir.parent.bgiSlots.add(dir.name+"/"+slot);
+                } else {
+                    dir.bgiSlots.addAll(sud);
+                    scan.results.add(dir.bgiMatch());
+                }
                 if (dir.slots==0) continue;
             }
             if (dir.slots+dir.data>0) scan.results.add(dir);
+        }
+        for (Folder source:databaseRoots) {
+            Folder hit=source.bgiMatch();
+            if (hit!=null) scan.results.add(hit);
         }
         scan.results.sort((a,b)->a.score()!=b.score()?Integer.compare(b.score(),a.score()):
                 a.path.compareToIgnoreCase(b.path));

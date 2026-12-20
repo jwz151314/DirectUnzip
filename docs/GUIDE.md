@@ -14,8 +14,9 @@
 - 先在游戏里保存一次并退出游戏。打开「游戏资源库」，选中游戏，点「自动识别存档」。Android 也可从「工具与外观 → 自动识别存档」选取系统允许访问的游戏文件夹。识别只读取文件和目录信息，不会自动复制。
 - Windows 还会按游戏目录名或顶层程序名查找当前用户的 Saved Games、文档、文档下的 My Games、AppData 下的 Local、Roaming 及 Roaming 下的 RenPy。名称不同、存档保存在发行商目录或云端时可能无法匹配。Android 只查授权的目录，无法读取其他应用的私有存档。
 - 核对候选位置和范围。标有「整个目录」的常见存档目录（例如 www/save、game/saves、SaveData）会连同子目录和配置一起复制。混合目录会预览最多四个文件名，只复制识别清单中的文件，例如 .sav、.save、.rpgsave、.rmmzsave、Save01.rvdata2 或 persistent，不会打包整个游戏。若需其他配套文件，请手动选择完整的存档目录。
-- BGI 游戏请选含有 `BGI.gdb` 和 `UserData` 的游戏主目录，点「自动识别存档」。选择 BGI 这一组，可同时备份根目录的 `BGI.gdb` 和 `UserData/*.sud`，并保留两者的位置。不会包含「全CG存档」子目录中的同名数据库。若选取的是 `UserData` 本身，识别结果只包含其中的存档槽，不会向上读取数据库。
-- 最多向下查找 5 层，游戏目录扫描上限为 512 个目录、25,000 个条目。会跳过常见备份和缓存目录。候选依据名称推断，可能有遗漏或误判。找不到时可改选更具体的目录，或使用「备份存档」手动指定。每次确认一个来源，选择来源之外的位置，保存为 Backup- 开头的新文件夹。备份不加密，请妥善保管。
+- BGI 游戏请选游戏主目录。自动识别会将根目录的 `BGI.gdb`、`BGI.kdb` 或 `BGI.sdb` 与直接下级 `SaveData`、`UserData` 中的 `.sud` 一起备份，保留相对位置。单独选择存档目录时不会向上读取数据库。出现「仅数据库」说明发现了 BGI 引擎标记和数据库，但没有找到对应槽位，不能确认已有个人进度。
+- 吉里吉里游戏若同时有多个语言目录，优先展示带有编号存档图片的目录。请按实际使用的版本选择。扫描会跳过独立的「全CG存档」子目录。若要保留附赠文件，请手动备份。
+- 最多向下查找 8 层，游戏目录扫描上限为 512 个目录、25,000 个条目。会跳过常见备份和缓存目录。候选依据名称推断，可能有遗漏或误判。找不到时可改选更具体的目录，或使用「备份存档」手动指定。每次确认一个来源，选择来源之外的位置，保存为 Backup- 开头的新文件夹。备份不加密，请妥善保管。
 - 恢复时先退出游戏、备份当前进度，选择之前的备份目录，再指定输出位置。恢复结果放入 Restored- 开头的新文件夹。确认内容后再移入游戏实际读取的存档位置。应用不会替换现有存档，也无法直接访问其他安卓应用的私有数据。
 - Windows 的「运行环境」检查常见 DirectX、VC++ 相关 DLL 是否在系统目录。游戏可能自带组件。选中游戏后点「闪退诊断」，在最近 1500 条 Windows 应用日志中列出最多三条含游戏目录的相关事件。信息仅作排查线索，无法保证定位崩溃原因。
 
@@ -26,7 +27,7 @@
 | 常见布局 | 自动识别的例子 |
 | --- | --- |
 | [ONScripter / NScripter](https://ogapee.github.io/www/onscripter_en.html) | 游戏目录中的 gloval.sav、kidoku.dat、envdata、已读日志和 save1.dat。匹配引擎特征时一并保留 sav/save1.dat 的相对路径 |
-| 吉里吉里 / KAG、TyranoScript | KSD、KDT 和同目录的 data0.bmp，Tyrano 的普通、快速、自动和全局 SAV |
+| 吉里吉里 / KAG、TyranoScript | KSD、KDT 和配套的 data0.bmp、data_0001_01.jpg、data_continue.jpg、savecheck、CFU，Tyrano 的普通、快速、自动和全局 SAV |
 | [Ren'Py](https://www.renpy.org/doc/html/config.html)、[Naninovel](https://naninovel.com/guide/state-management) | persistent、.save、.nson、GameSave001.json 和 GlobalSave.json |
 | RPG Maker 2000/2003、XP、VX、VX Ace、MV、MZ | Save01.lsd、Save01.rxdata、Save01.rvdata、Save01.rvdata2、.rpgsave、.rmmzsave 等。排除普通地图和数据库文件 |
 | [WOLF RPG](https://silsec.sakura.ne.jp/WolfRPGEditor/Help/04ev_file.html)、[SRPG Studio](https://www.srpgstudio.com/english/help/file.html) | SaveData01.sav 和 Save/save01.sav。多种引擎共用 .sav，可能显示为「通用存档」 |

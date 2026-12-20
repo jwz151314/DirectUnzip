@@ -432,7 +432,22 @@ public class PublicUiTest {
                 assertArrayEquals(rel+" "+name,name.getBytes("UTF-8"),
                         java.nio.file.Files.readAllBytes(new File(copy,name).toPath()));
         }
-        assertTrue(tested>=38);
+        assertTrue(tested>=50);
+    }
+
+    @Test public void separateOldSlotsAndPreferNumberedKagPages() throws Exception {
+        for(String path:new String[]{"old/SaveData/a.sud","old/game/SaveData/b.sud","old/game/BGI.kdb",
+                "old/game/BGI.hvl","old/全CG存档/BGI.sdb","local/savedata/datasu.ksd",
+                "local/savedata_zh/datasu.ksd","local/savedata_zh/data_0001_01.jpg","local/全CG存档/datasu.ksd"})
+            fixture(path);
+        SaveSearch bgi=SaveSearch.find(app,tree("old"),()->{});
+        assertEquals(2,bgi.results.size());
+        assertEquals(new HashSet<>(Arrays.asList("BGI.kdb","SaveData/b.sud")),bgi.results.get(0).selected);
+        assertEquals(Collections.singleton("a.sud"),bgi.results.get(1).selected);
+        SaveSearch kag=SaveSearch.find(app,tree("local"),()->{});
+        assertEquals(2,kag.results.size());
+        assertEquals("savedata_zh",kag.results.get(0).name);
+        assertEquals("savedata",kag.results.get(1).name);
     }
 
     private void gameAction(int index) {
