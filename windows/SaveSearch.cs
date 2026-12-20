@@ -12,6 +12,7 @@ namespace DirectUnzip
         {
             internal string Folder, Evidence;
             internal bool FilesOnly;
+            internal HashSet<string> BgiFiles;
             internal int Score;
             public override string ToString() { return Evidence+"    "+Folder; }
         }
@@ -81,6 +82,8 @@ namespace DirectUnzip
 
         void Walk(DirectoryInfo root,HashSet<string> titles,int limit,int remaining)
         {
+            // Link only databases seen inside this scan to their direct UserData child.
+            var databases=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
             var pending=new Queue<Tuple<DirectoryInfo,int>>();
             pending.Enqueue(Tuple.Create(root,0));
             while (pending.Count!=0)
@@ -90,6 +93,8 @@ namespace DirectUnzip
                 if (!visited.Add(dir.FullName)) continue;
                 int slots=0,data=0;
                 bool named=FolderName.IsMatch(dir.Name);
+                bool userData=dir.Name.Equals("UserData",StringComparison.OrdinalIgnoreCase);
+                var sud=new List<string>();
                 try {
                     if ((dir.Attributes & FileAttributes.ReparsePoint)!=0) continue;
                     foreach (var entry in dir.EnumerateFileSystemInfos())
@@ -103,6 +108,10 @@ namespace DirectUnzip
                             if (item.Item2>=5 || --limit<=0) { Partial=true; continue; }
                             pending.Enqueue(Tuple.Create(child,item.Item2+1));
                         }
+                        else if (entry.Name.Equals("BGI.gdb",StringComparison.OrdinalIgnoreCase))
+                            databases[dir.FullName.TrimEnd(Path.DirectorySeparatorChar)]=entry.Name;
+                        else if (userData && entry.Extension.Equals(".sud",StringComparison.OrdinalIgnoreCase))
+                            sud.Add(entry.Name);
                         else if (IsSlot(entry.Name)) slots++;
                         else if (named && Data.IsMatch(entry.Name)) data++;
                         else if (item.Item2==0 && titles!=null && titles.Count<12 &&
@@ -111,6 +120,20 @@ namespace DirectUnzip
                     }
                 } catch (IOException) { Partial=true; continue; }
                   catch (UnauthorizedAccessException) { Partial=true; continue; }
+                if (userData && sud.Count>0)
+                {
+                    string database;
+                    bool paired=databases.TryGetValue(dir.Parent.FullName,out database);
+                    var files=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    if (paired) files.Add(database);
+                    foreach (string slot in sud) files.Add(paired ? Path.Combine(dir.Name,slot) : slot);
+                    Results.Add(new Match {
+                        Folder=paired ? dir.Parent.FullName : dir.FullName, FilesOnly=true, BgiFiles=files,
+                        Score=paired ? 210 : 200,
+                        Evidence="BGI · "+(paired ? "BGI.gdb + UserData/" : "")+"*.sud（"+sud.Count+" 个）"
+                    });
+                    if (slots==0) continue;
+                }
                 if (slots+data==0) continue;
                 Results.Add(new Match { Folder=dir.FullName, FilesOnly=!named,
                     Score=(slots>0?100:0)+(named?10:0)+Math.Min(slots,9),

@@ -143,6 +143,41 @@ try {
     }
     $none=$scan.Invoke($null,@("$sample/assets",[string[]]@()))
     if ($none.GetType().GetField('Results',$fields).GetValue($none).Count) {throw 'False positive for pictures'}
+    # BGI keeps global state outside UserData. Never mix in bundled full-CG copies.
+    $bgi="$work/bgi/さくらの雲＊スカアレットの恋"
+    $expected=@('BGI.gdb','UserData/Sakura000.sud','UserData/Sakura089.SUD')
+    foreach($name in ($expected+@('全CG存档/BGI.gdb','system.arc','Game.exe','UserData/说明.txt',
+            'UserData/cache.bin','UserData/old/other.sud','other/test.sud','data.gdb'))) {
+        $null=[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName("$bgi/$name"))
+        [IO.File]::WriteAllText("$bgi/$name",$name)
+    }
+    $found=$scan.Invoke($null,@("$bgi/",[string[]]@()))
+    $hits=$found.GetType().GetField('Results',$fields).GetValue($found)
+    if ($hits.Count -ne 1 -or $hits[0].ToString() -notmatch 'BGI.gdb.*UserData.*2 个') {throw "BGI detection: $hits"}
+    $detected=$game.GetMethod('CopyDetected',$static)
+    $copy=$detected.Invoke($null,@($hits[0],$work))
+    $restored=$snapshot.Invoke($null,@($copy,$work,$true))
+    foreach($outDir in $copy,$restored) {
+        if ((Get-ChildItem -LiteralPath $outDir -Recurse -File).Count -ne 3) {throw "Wrong BGI scope: $outDir"}
+        foreach($name in $expected) {
+            if ([IO.File]::ReadAllText("$outDir/$name") -cne $name) {throw "Wrong BGI file: $name"}
+        }
+    }
+    $single=$scan.Invoke($null,@("$bgi/UserData",[string[]]@()))
+    $singleHits=$single.GetType().GetField('Results',$fields).GetValue($single)
+    if ($singleHits.Count -ne 1) {throw 'UserData-only selection was not recognized'}
+    $slots=$detected.Invoke($null,@($singleHits[0],$work))
+    if ((Get-ChildItem -LiteralPath $slots -Recurse -File).Count -ne 2 -or !(Test-Path "$slots/Sakura000.sud")) {
+        throw 'UserData-only backup included files outside selection'
+    }
+    [IO.File]::Move("$bgi/BGI.gdb","$bgi/old.gdb")
+    try {
+        $detected.Invoke($null,@($hits[0],$work))
+        throw 'Incomplete BGI group accepted'
+    } catch [System.Management.Automation.MethodInvocationException] {
+        if ($_.Exception.GetBaseException().Message -notmatch '重新识别') {throw}
+    }
+    Write-Host 'Windows BGI grouped backup, restore, restricted selection and missing-file handling passed.'
     $bad="$work/broken.zip"
     $damaged=[IO.Compression.ZipFile]::Open($bad,'Create')
     try {

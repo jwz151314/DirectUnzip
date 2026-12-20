@@ -20,6 +20,9 @@ final class SaveSearch {
         final String id, path, name;
         final int depth;
         final boolean filesOnly;
+        Folder parent;
+        String database;
+        Set<String> bgiFiles;
         int slots, data;
 
         Folder(String id,String path,String name,int depth) {
@@ -29,8 +32,24 @@ final class SaveSearch {
             this.depth=depth;
             filesOnly=!FOLDER.matcher(name).matches();
         }
-        int score() { return (slots>0?100:0)+(filesOnly?0:10)+Math.min(slots,9); }
+        Folder bgiMatch(List<String> saves) {
+            boolean paired=parent!=null && parent.database!=null;
+            Folder source=paired ? parent : this;
+            Folder hit=new Folder(source.id,source.path,source.name,source.depth);
+            hit.bgiFiles=new HashSet<>();
+            if (paired) hit.bgiFiles.add(parent.database);
+            for (String slot:saves) hit.bgiFiles.add(paired ? name+"/"+slot : slot);
+            hit.slots=saves.size();
+            hit.database=paired ? parent.database : null;
+            return hit;
+        }
+        int score() {
+            if (bgiFiles!=null) return database!=null ? 210 : 200;
+            return (slots>0?100:0)+(filesOnly?0:10)+Math.min(slots,9);
+        }
         String scope() {
+            if (bgiFiles!=null)
+                return "BGI · "+(database!=null?"BGI.gdb + UserData/":"")+"*.sud（"+slots+" 个）";
             return (slots>0?"存档特征 "+slots+" 个":"疑似存档 · 数据文件 "+data+" 个")+
                     (filesOnly?" · 仅匹配文件":" · 整个目录");
         }
@@ -53,6 +72,8 @@ final class SaveSearch {
         while (!queue.isEmpty()) {
             task.check();
             Folder dir=queue.remove();
+            boolean userData="UserData".equalsIgnoreCase(dir.name);
+            List<String> sud=new ArrayList<>();
             Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(tree,dir.id);
             try (Cursor rows=resolver.query(children,columns,null,null,null)) {
                 if (rows==null) {scan.partial=true;continue;}
@@ -66,8 +87,14 @@ final class SaveSearch {
                     if (Document.MIME_TYPE_DIR.equals(rows.getString(2))) {
                         if (IGNORE.matcher(name).matches()) continue;
                         if (dir.depth>=5 || visited.size()>=512) {scan.partial=true;continue;}
-                        if (visited.add(id)) queue.add(new Folder(id,dir.path+"/"+name,name,dir.depth+1));
-                    } else if (isSlot(name)) dir.slots++;
+                        if (visited.add(id)) {
+                            Folder child=new Folder(id,dir.path+"/"+name,name,dir.depth+1);
+                            child.parent=dir;
+                            queue.add(child);
+                        }
+                    } else if ("BGI.gdb".equalsIgnoreCase(name)) dir.database=name;
+                    else if (userData && name.length()>4 && name.toLowerCase(Locale.ROOT).endsWith(".sud")) sud.add(name);
+                    else if (isSlot(name)) dir.slots++;
                     else if (!dir.filesOnly && DATA.matcher(name).find()) dir.data++;
                 }
             } catch (SecurityException | IllegalArgumentException e) {
@@ -76,6 +103,10 @@ final class SaveSearch {
                 continue;
             }
             if (remaining<0) break;
+            if (!sud.isEmpty()) {
+                scan.results.add(dir.bgiMatch(sud));
+                if (dir.slots==0) continue;
+            }
             if (dir.slots+dir.data>0) scan.results.add(dir);
         }
         scan.results.sort((a,b)->a.score()!=b.score()?Integer.compare(b.score(),a.score()):

@@ -55,6 +55,16 @@ namespace DirectUnzip
 
         internal static string CopySave(string source,string parent,bool restore,bool filesOnly)
         {
+            return CopyCore(source,parent,restore,filesOnly,null);
+        }
+
+        internal static string CopyDetected(SaveSearch.Match match,string parent)
+        {
+            return CopyCore(match.Folder,parent,false,match.FilesOnly,match.BgiFiles);
+        }
+
+        static string CopyCore(string source,string parent,bool restore,bool filesOnly,HashSet<string> bgi)
+        {
             source = Path.GetFullPath(source).TrimEnd('\\') + "\\";
             parent = Path.GetFullPath(parent).TrimEnd('\\') + "\\";
             if (parent.StartsWith(source,StringComparison.OrdinalIgnoreCase)) throw new IOException("请将目标选在来源文件夹之外。");
@@ -74,13 +84,24 @@ namespace DirectUnzip
                 if ((tag & FileAttributes.Directory) != 0)
                 {
                     if (item.Length>source.Length) folders.Add(item.Substring(source.Length));
-                    if (filesOnly) {
+                    if (bgi!=null) {
+                        // Traverse only the selected files and their one allowed parent.
+                        if (item==source && bgi.Contains("BGI.gdb")) {
+                            foreach (string child in Directory.EnumerateDirectories(item))
+                                if (Path.GetFileName(child).Equals("UserData",StringComparison.OrdinalIgnoreCase))
+                                    pending.Push(child);
+                        }
+                        foreach (string child in Directory.EnumerateFiles(item))
+                            if (bgi.Contains(child.Substring(source.Length))) pending.Push(child);
+                    } else if (filesOnly) {
                         foreach (string child in Directory.EnumerateFiles(item))
                             if (SaveSearch.IsSlot(Path.GetFileName(child))) pending.Push(child);
                     } else foreach (string child in Directory.EnumerateFileSystemEntries(item)) pending.Push(child);
                 }
                 else { files.Add(item); bytes = checked(bytes + new FileInfo(item).Length); }
             }
+            if (bgi!=null && !bgi.SetEquals(files.Select(f=>f.Substring(source.Length))))
+                throw new IOException("存档文件已变化，请重新识别。");
             if (files.Count == 0) throw new IOException("没有找到存档文件。");
             PublicTransfers.CheckSpace(parent,bytes);
             Directory.CreateDirectory(staging);

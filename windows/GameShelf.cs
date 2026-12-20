@@ -171,7 +171,8 @@ namespace DirectUnzip
                 string parent=Pick(restore?"选择恢复位置，将新建 Restored 文件夹，不覆盖现有存档":"选择备份位置，将新建 Backup 文件夹",restore ? root : "");
                 if (parent==null) return;
                 info.Text="正在复制存档…";
-                string output=await Task.Run(()=>GameTools.CopySave(source,parent,restore,match!=null && match.FilesOnly));
+                string output=await Task.Run(()=>match==null ? GameTools.Snapshot(source,parent,restore) :
+                    GameTools.CopyDetected(match,parent));
                 info.Text="完成  "+output;
                 MessageBox.Show(this,output+(restore?"\n请确认后将文件移到游戏要求的位置。":""),"存档已复制");
             }

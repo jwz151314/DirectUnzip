@@ -358,6 +358,38 @@ public class PublicUiTest {
         assertEquals(0,file("game/sub/saves/inner/out").list().length);
     }
 
+    @Test public void bgiBackupKeepsSlotsAndDatabaseTogether() throws Exception {
+        for (String name:new String[]{"BGI.gdb","UserData/Sakura000.sud","UserData/Sakura089.SUD",
+                "全CG存档/BGI.gdb","Game.exe","data.arc","unrelated/a.sud","UserData/notes.txt",
+                "UserData/cache.bin","UserData/old/a.sud"}) fixture("game/"+name);
+        java.nio.file.Files.write(file("game/全CG存档/BGI.gdb").toPath(),new byte[]{9});
+        file("backups").mkdir();
+        pick(40,tree("game"));
+        gameAction(5);idle();
+        ListAdapter hits=dialog().getListView().getAdapter();
+        assertEquals(1,hits.getCount());
+        assertTrue(hits.getItem(0).toString().contains("BGI.gdb + UserData/*.sud（2 个）"));
+        Shadows.shadowOf(dialog()).clickOnItem(0);
+        dialog().getButton(-1).performClick();idle();
+        pick(45,tree("backups"));idle();
+        assertEquals(status().getText().toString(),1,file("backups").list().length);
+        File copy=file("backups").listFiles()[0];
+        assertEquals(2,copy.list().length);
+        assertArrayEquals(new byte[]{4,5,6},java.nio.file.Files.readAllBytes(new File(copy,"BGI.gdb").toPath()));
+        assertEquals(new HashSet<>(Arrays.asList("Sakura000.sud","Sakura089.SUD")),
+                new HashSet<>(Arrays.asList(new File(copy,"UserData").list())));
+        SaveSearch limited=SaveSearch.find(app.getContentResolver(),tree("game/UserData"),()->{});
+        assertEquals(1,limited.results.size());
+        assertEquals(2,AndroidFiles.saveSources(app,tree("game/UserData"),tree("backups"),
+                ()->{},limited.results.get(0)).size());
+        SaveSearch scan=SaveSearch.find(app.getContentResolver(),tree("game"),()->{});
+        assertTrue(file("game/BGI.gdb").renameTo(file("game/old.gdb")));
+        try {
+            AndroidFiles.saveSources(app,tree("game"),tree("backups"),()->{},scan.results.get(0));
+            fail("Missing BGI database was ignored");
+        } catch(IOException expected) { assertTrue(expected.getMessage().contains("重新识别")); }
+    }
+
     private void gameAction(int index) {
         search(dialog().getWindow().getDecorView(),"game").performClick();
         Shadows.shadowOf(dialog()).clickOnItem(index);
