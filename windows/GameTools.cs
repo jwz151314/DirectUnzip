@@ -50,6 +50,11 @@ namespace DirectUnzip
         // Always publish into a new sibling. Never overwrite the live save or an earlier backup.
         internal static string Snapshot(string source,string parent,bool restore)
         {
+            return CopySave(source,parent,restore,false);
+        }
+
+        internal static string CopySave(string source,string parent,bool restore,bool filesOnly)
+        {
             source = Path.GetFullPath(source).TrimEnd('\\') + "\\";
             parent = Path.GetFullPath(parent).TrimEnd('\\') + "\\";
             if (parent.StartsWith(source,StringComparison.OrdinalIgnoreCase)) throw new IOException("请将目标选在来源文件夹之外。");
@@ -69,7 +74,10 @@ namespace DirectUnzip
                 if ((tag & FileAttributes.Directory) != 0)
                 {
                     if (item.Length>source.Length) folders.Add(item.Substring(source.Length));
-                    foreach (string child in Directory.EnumerateFileSystemEntries(item)) pending.Push(child);
+                    if (filesOnly) {
+                        foreach (string child in Directory.EnumerateFiles(item))
+                            if (SaveSearch.IsSlot(Path.GetFileName(child))) pending.Push(child);
+                    } else foreach (string child in Directory.EnumerateFileSystemEntries(item)) pending.Push(child);
                 }
                 else { files.Add(item); bytes = checked(bytes + new FileInfo(item).Length); }
             }

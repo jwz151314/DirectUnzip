@@ -13,7 +13,7 @@ namespace DirectUnzip
         readonly ListView shelf = new ListView { Dock=DockStyle.Fill, MultiSelect=false, HideSelection=false };
         readonly ImageList images = new ImageList { ImageSize=new Size(100,100), ColorDepth=ColorDepth.Depth32Bit };
         readonly List<string> paths = new List<string>(), covers = new List<string>();
-        readonly Label info = AppTheme.Label("添加游戏文件夹，可手动指定封面。存档操作始终写入新目录。");
+        readonly Label info = AppTheme.Label("选中游戏后点「自动识别存档」，也可以手动备份到新目录。");
         bool busy;
         internal GameShelf(string current)
         {
@@ -38,12 +38,12 @@ namespace DirectUnzip
             body.Controls.Add(info,0,1);
             var tools = AppTheme.Grid(4,3);
             for (int i=0;i<4;i++) tools.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,25));
-            string[] actions={"添加游戏","选择封面","打开目录","移出库","备份存档","恢复到新目录","运行环境","闪退诊断","保存文件清单","核对文件"};
+            string[] actions={"添加游戏","选择封面","打开目录","移出库","备份存档","恢复到新目录","运行环境","闪退诊断","保存文件清单","核对文件","自动识别存档"};
             for (int i=0;i<actions.Length;i++)
             {
                 int index=i;
                 var b=new Button { Text=actions[i], Dock=DockStyle.Fill };
-                AppTheme.StyleButton(b,i==0,i==4 || i==5);
+                AppTheme.StyleButton(b,i==0 || i==10,i==4 || i==5);
                 b.Click += async delegate {
                     if (busy) return;
                     busy=true;
@@ -85,6 +85,53 @@ namespace DirectUnzip
             using (var d=new FolderBrowserDialog { Description=prompt, SelectedPath=initial??"" })
                 return d.ShowDialog()==DialogResult.OK ? d.SelectedPath : null;
         }
+        internal static Form SaveChoices(SaveSearch matches)
+        {
+            var window=new Form { Text="自动识别存档", ClientSize=new Size(690,370),
+                MinimumSize=new Size(540,330), StartPosition=FormStartPosition.CenterParent,
+                MinimizeBox=false, MaximizeBox=false, BackColor=AppTheme.Canvas, ForeColor=AppTheme.Ink,
+                Font=new Font("Microsoft YaHei UI",9) };
+            var body=AppTheme.Grid(1,4);
+            body.Padding=new Padding(14);
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute,52));
+            body.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute,64));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute,44));
+            var heading=AppTheme.Label((matches.Results.Count==0
+                ? "未找到常见存档。请先在游戏内保存一次，或手动选择存档目录。"
+                : "找到 "+matches.Results.Count+" 个可能的位置。请退出游戏并确认备份范围。")+
+                (matches.Partial?"\r\n部分目录未扫描，可选择更具体的游戏文件夹。":""));
+            var list=new ListBox { Dock=DockStyle.Fill, IntegralHeight=false, HorizontalScrollbar=true,
+                BackColor=AppTheme.Field, ForeColor=AppTheme.Ink };
+            var detail=new TextBox { Dock=DockStyle.Fill, ReadOnly=true, Multiline=true, ScrollBars=ScrollBars.Vertical,
+                BackColor=AppTheme.Canvas, ForeColor=AppTheme.Ink, BorderStyle=BorderStyle.None };
+            var buttons=AppTheme.Grid(3,1);
+            var backup=new Button { Text="选择备份位置…",DialogResult=DialogResult.OK, Enabled=matches.Results.Count>0 };
+            var manual=new Button { Text="手动选择存档…",DialogResult=DialogResult.Retry };
+            var cancel=new Button { Text="取消",DialogResult=DialogResult.Cancel };
+            foreach (var button in new[]{backup,manual,cancel}) {
+                buttons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,33.33f));
+                AppTheme.StyleButton(button,button==backup);
+                button.Dock=DockStyle.Fill;
+                buttons.Controls.Add(button,buttons.Controls.Count,0);
+            }
+            list.SelectedIndexChanged += delegate {
+                var selected=list.SelectedItem as SaveSearch.Match;
+                window.Tag=selected;
+                backup.Enabled=selected!=null;
+                if (selected!=null) detail.Text=selected.Folder+"\r\n"+selected.Evidence+"。原文件不会被覆盖。";
+            };
+            foreach (var hit in matches.Results) list.Items.Add(hit);
+            if (list.Items.Count>0) list.SelectedIndex=0;
+            window.CancelButton=cancel;
+            body.Controls.Add(heading,0,0);
+            body.Controls.Add(list,0,1);
+            body.Controls.Add(detail,0,2);
+            body.Controls.Add(buttons,0,3);
+            window.Controls.Add(body);
+            return window;
+        }
+
         async Task Act(int action)
         {
             int i=Index;
@@ -96,17 +143,35 @@ namespace DirectUnzip
                 paths.Add(dir);
                 covers.Add(new[]{"cover.jpg","cover.png","folder.jpg"}.Select(n=>Path.Combine(dir,n)).FirstOrDefault(File.Exists)??"");
                 RefreshShelf(true);
+                shelf.Items[paths.Count-1].Selected=true;
             }
             else if (action==6) MessageBox.Show(this,GameTools.Components(),"运行环境");
-            else if (action==4 || action==5)
+            else if (action==4 || action==5 || action==10)
             {
                 bool restore=action==5;
-                string source=Pick(restore?"选择备份文件夹":"确认存档文件夹，请勿选整个游戏",restore||root==null ? "" : GameTools.Saves(root));
+                SaveSearch.Match match=null;
+                if (action==10)
+                {
+                    if (i<0) root=Pick("选择游戏文件夹，将查找游戏内及当前用户常用目录中的存档",root);
+                    if (root==null) return;
+                    info.Text="正在识别存档…";
+                    SaveSearch matches;
+                    try { matches=await Task.Run(()=>SaveSearch.Find(root)); }
+                    finally { info.Text=root; }
+                    using (var choices=SaveChoices(matches))
+                    {
+                        var response=choices.ShowDialog(this);
+                        if (response==DialogResult.OK) match=(SaveSearch.Match)choices.Tag;
+                        else if (response!=DialogResult.Retry) return;
+                    }
+                }
+                string source=match!=null ? match.Folder :
+                    Pick(restore?"选择备份文件夹":"选择存档文件夹，请勿选整个游戏",restore || root==null ? "" : GameTools.Saves(root));
                 if (source==null) return;
                 string parent=Pick(restore?"选择恢复位置，将新建 Restored 文件夹，不覆盖现有存档":"选择备份位置，将新建 Backup 文件夹",restore ? root : "");
                 if (parent==null) return;
                 info.Text="正在复制存档…";
-                string output=await Task.Run(()=>GameTools.Snapshot(source,parent,restore));
+                string output=await Task.Run(()=>GameTools.CopySave(source,parent,restore,match!=null && match.FilesOnly));
                 info.Text="完成  "+output;
                 MessageBox.Show(this,output+(restore?"\n请确认后将文件移到游戏要求的位置。":""),"存档已复制");
             }

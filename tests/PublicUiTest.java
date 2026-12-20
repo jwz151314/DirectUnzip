@@ -84,7 +84,7 @@ public class PublicUiTest {
         shelf.dismiss();
         assertTrue(find("工具与外观").performClick());
         AlertDialog tools=ShadowAlertDialog.getLatestAlertDialog();
-        assertEquals(8,tools.getListView().getAdapter().getCount());
+        assertEquals(9,tools.getListView().getAdapter().getCount());
         tools.dismiss();
         assertTrue(find("封装成视频").performClick());
         AlertDialog video=ShadowAlertDialog.getLatestAlertDialog();
@@ -279,6 +279,85 @@ public class PublicUiTest {
         assertEquals(Collections.singleton("good.txt"),field("selection"));
     }
     private AlertDialog dialog() {return ShadowAlertDialog.getLatestAlertDialog();}
+    private void fixture(String name) throws IOException {
+        file(name).getParentFile().mkdirs();
+        java.nio.file.Files.write(file(name).toPath(),new byte[]{4,5,6});
+    }
+    @Test public void detectFromLibraryAndBackUpOnlySelectedDirectory() throws Exception {
+        fixture("game/www/save/file1.rmmzsave");
+        fixture("game/www/save/info.json");
+        fixture("game/www/save/extra/note.txt");
+        fixture("game/Backup-old/slot.sav");
+        fixture("game/Restored-123/data.sav");
+        fixture("game/Chapter/SaveData/config.dat");
+        fixture("game/assets/Actors.rvdata2");
+        fixture("game/Game.exe");
+        file("game/empty/saves").mkdirs();
+        file("backups").mkdir();
+        pick(40,tree("game"));
+        gameAction(5);idle();
+        ListAdapter entries=dialog().getListView().getAdapter();
+        assertEquals(2,entries.getCount());
+        assertTrue(entries.getItem(0).toString().contains("game/www/save"));
+        assertTrue(entries.getItem(1).toString().contains("疑似存档"));
+        Shadows.shadowOf(dialog()).clickOnItem(0);
+        assertTrue(Shadows.shadowOf(dialog()).getMessage().toString().contains("整个目录"));
+        assertEquals(0,file("backups").list().length);
+        dialog().getButton(-1).performClick();idle();
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT_TREE,Shadows.shadowOf(app).getNextStartedActivity().getAction());
+        pick(45,tree("backups"));idle();
+        assertEquals(status().getText().toString(),1,file("backups").list().length);
+        File copy=file("backups").listFiles()[0];
+        assertTrue(new File(copy,"file1.rmmzsave").isFile());
+        assertTrue(new File(copy,"info.json").isFile());
+        assertTrue(new File(copy,"extra/note.txt").isFile());
+        assertFalse(new File(copy,"Game.exe").exists());
+        assertTrue(file("game/www/save/file1.rmmzsave").isFile());
+    }
+
+    @Test public void mixedSaveFolderAndManualFallback() throws Exception {
+        fixture("game/Save01.rvdata2");
+        fixture("game/1-1-LT1.save");
+        fixture("game/persistent");
+        fixture("game/graphics/logo.png");
+        fixture("game/Audio.dat");
+        fixture("game/Game.exe");
+        file("out").mkdirs();
+        find("工具与外观").performClick();
+        Shadows.shadowOf(dialog()).clickOnItem(8);
+        pick(46,tree("game"));idle();
+        Shadows.shadowOf(dialog()).clickOnItem(0);
+        assertTrue(Shadows.shadowOf(dialog()).getMessage().toString().contains("仅匹配文件"));
+        dialog().getButton(-1).performClick();idle();
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT_TREE,Shadows.shadowOf(app).getNextStartedActivity().getAction());
+        pick(45,tree("out"));idle();
+        assertEquals(status().getText().toString(),1,file("out").list().length);
+        File copy=file("out").listFiles()[0];
+        assertEquals(new HashSet<>(Arrays.asList("1-1-LT1.save","persistent","Save01.rvdata2")),
+                new HashSet<>(Arrays.asList(copy.list())));
+        pick(46,tree("game/graphics"));idle();
+        assertTrue(Shadows.shadowOf(dialog()).getMessage().toString().contains("保存一次"));
+        dialog().getButton(-3).performClick();idle();
+        pick(43,tree("game/graphics"));pick(45,tree("out"));idle();
+        assertEquals(2,file("out").list().length);
+    }
+
+    @Test public void detectedSaveNestedTargetAndCancel() throws Exception {
+        fixture("game/sub/saves/slot.SAV");
+        file("game/sub/saves/inner/out").mkdirs();
+        SaveSearch scan=SaveSearch.find(app.getContentResolver(),tree("game"),()->{});
+        assertEquals(1,scan.results.size());
+        try {
+            AndroidFiles.saveSources(app,tree("game"),tree("game/sub/saves/inner/out"),()->{},scan.results.get(0));
+            fail("Destination inside detected subfolder");
+        } catch(IOException expected) { assertTrue(expected.getMessage().contains("来源文件夹之外")); }
+        try {
+            SaveSearch.find(app.getContentResolver(),tree("game"),()->{throw new IOException("cancelled");});
+            fail("Cancellation ignored");
+        } catch(IOException expected) { assertEquals("cancelled",expected.getMessage()); }
+        assertEquals(0,file("game/sub/saves/inner/out").list().length);
+    }
+
     private void gameAction(int index) {
         search(dialog().getWindow().getDecorView(),"game").performClick();
         Shadows.shadowOf(dialog()).clickOnItem(index);

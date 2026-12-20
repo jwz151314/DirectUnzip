@@ -10,11 +10,12 @@ import java.io.*;
 import java.util.*;
 
 final class AndroidShelf {
-    private static final int GAME=40, COVER=41, WALL=42, BACKUP=43, RESTORE=44, TARGET=45;
+    private static final int GAME=40, COVER=41, WALL=42, BACKUP=43, RESTORE=44, TARGET=45, SEARCH=46;
     private final MainActivity app;
     private final SharedPreferences prefs;
     private Uri selected, source;
     private boolean restore;
+    private SaveSearch.Folder detected;
 
     AndroidShelf(MainActivity activity, SharedPreferences preferences) {
         app=activity;
@@ -84,7 +85,7 @@ final class AndroidShelf {
                 dialog.dismiss();
                 selected=game;
                 new AlertDialog.Builder(app).setTitle(title.getText()).setItems(
-                        new String[]{"打开游戏目录","选择封面","移出资源库（保留文件）","保存文件清单","核对文件"},(d,i)->{
+                        new String[]{"打开游戏目录","选择封面","移出资源库（保留文件）","保存文件清单","核对文件","自动识别存档"},(d,i)->{
                     if (i==0) {
                         try { app.startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(AndroidFiles.root(game),
                                 "vnd.android.document/directory").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)); }
@@ -93,6 +94,7 @@ final class AndroidShelf {
                     else if (i==3) new AlertDialog.Builder(app).setMessage("确认游戏正常后建立或替换本机文件清单？")
                             .setPositiveButton("保存",(a,b)->integrity(game,true)).setNegativeButton("取消",null).show();
                     else if (i==4) integrity(game,false);
+                    else if (i==5) findSaves(game);
                     else {
                         Set<String> list=games(); list.remove(key);
                         prefs.edit().putStringSet("games",list).remove("art:"+key).remove("game:"+key).apply();
@@ -107,6 +109,39 @@ final class AndroidShelf {
         add.setOnClickListener(v -> {dialog.dismiss();pick(GAME,false);});
         body.addView(add,MainActivity.wide());
         dialog.show();
+    }
+
+    private void findSaves(Uri game) {
+        app.begin("正在识别存档…",task -> {
+            SaveSearch scan=SaveSearch.find(app.getContentResolver(),game,task);
+            return () -> {
+                String title=scan.results.isEmpty()?"未找到常见存档":"可能的存档位置 · "+scan.results.size();
+                if (scan.partial) title+="（部分目录未扫描）";
+                app.setStatus(title,false);
+                AlertDialog.Builder dialog=new AlertDialog.Builder(app).setTitle(title)
+                        .setNeutralButton("手动选择存档",(d,i)->pick(BACKUP,false))
+                        .setNegativeButton("取消",null);
+                if (scan.results.isEmpty()) {
+                    dialog.setMessage("请先在游戏内保存一次，或选择其他文件夹。只能查找已授权的目录，无法读取其他应用的私有数据。");
+                } else {
+                    String[] labels=new String[scan.results.size()];
+                    for (int j=0;j<labels.length;j++) {
+                        SaveSearch.Folder hit=scan.results.get(j);
+                        labels[j]=hit.path+"\n"+hit.scope();
+                    }
+                    dialog.setItems(labels,(d,i)->{
+                        SaveSearch.Folder hit=scan.results.get(i);
+                        new AlertDialog.Builder(app).setTitle("确认备份范围")
+                            .setMessage(hit.path+"\n"+hit.scope()+"\n\n请先退出游戏。备份将写入新目录，不覆盖原文件。")
+                            .setPositiveButton("选择备份位置",(a,b)->{
+                                source=game; restore=false; detected=hit;
+                                pick(TARGET,false);
+                            }).setNegativeButton("取消",null).show();
+                    });
+                }
+                dialog.show();
+            };
+        });
     }
 
     private void integrity(Uri game,boolean create) {
@@ -127,7 +162,7 @@ final class AndroidShelf {
         boolean floating=prefs.getBoolean("float",true);
         new AlertDialog.Builder(app).setTitle("工具与外观").setItems(new String[]{
                 "恢复可读文件 · ZIP / MP4","备份存档","恢复存档到新目录","主题颜色","选择背景图片","清除背景",
-                (floating?"关闭":"开启")+"应用内悬浮进度","清理临时文件和断点"},(d,i)->{
+                (floating?"关闭":"开启")+"应用内悬浮进度","清理临时文件和断点","自动识别存档"},(d,i)->{
             switch(i) {
                 case 0: app.recover(); break;
                 case 1: case 2:
@@ -143,6 +178,7 @@ final class AndroidShelf {
                 case 4: pick(WALL,true); break;
                 case 5: prefs.edit().remove("wall").apply(); app.redraw(); break;
                 case 6: prefs.edit().putBoolean("float",!floating).apply(); app.setStatus("下次任务生效。",false); break;
+                case 8: pick(SEARCH,false); break;
                 case 7:
                     new AlertDialog.Builder(app).setMessage("删除本应用临时文件和断点？断点无法恢复。")
                         .setPositiveButton("清理",(a,b)->app.begin("清理缓存…",task -> {
@@ -179,18 +215,20 @@ final class AndroidShelf {
                 show(); break;
             case COVER: if (selected!=null) prefs.edit().putString("art:"+selected,uri.toString()).apply(); show(); break;
             case WALL: prefs.edit().putString("wall",uri.toString()).apply(); app.redraw(); break;
+            case SEARCH: findSaves(uri); break;
             case BACKUP: case RESTORE:
-                source=uri; restore=request==RESTORE; pick(TARGET,false); break;
+                detected=null; source=uri; restore=request==RESTORE; pick(TARGET,false); break;
             case TARGET:
                 if (source==null || source.equals(uri)) { app.setStatus("请重新选择不同的来源和目标。",true);return; }
-                snapshot(source,uri,restore);
+                snapshot(source,uri,restore,detected);
+                source=null; detected=null;
         }
     }
 
-    private void snapshot(Uri from, Uri to,boolean restore) {
+    private void snapshot(Uri from, Uri to,boolean restore,SaveSearch.Folder match) {
         app.beginTransfer("正在整理存档…",task -> {
             task.startItem(restore ? "恢复存档" : "备份存档",0,1);
-            List<VideoEngine.SourceEntry> entries=AndroidFiles.saveSources(app,from,to,task);
+            List<VideoEngine.SourceEntry> entries=AndroidFiles.saveSources(app,from,to,task,match);
             long total=0,done=0;
             int count=0;
             for (VideoEngine.SourceEntry entry:entries) if (entry.source!=null) {total=Math.addExact(total,entry.size);count++;}

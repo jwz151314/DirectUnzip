@@ -99,6 +99,50 @@ try {
     if ([IO.File]::ReadAllText("$restored/slot.dat") -ne 'slot A' -or [IO.File]::ReadAllText("$save/slot.dat") -ne 'slot B') {throw 'Snapshot overwrote live data'}
     if (![IO.Directory]::Exists("$restored/config/empty")) {throw 'Empty directory lost during save backup'}
     if ($game.GetMethod('Diagnosis',$static).Invoke($null,@("fault in dxgi.dll")) -notmatch 'DirectX') {throw 'Diagnostic'}
+    # The same title in another user-data location must be considered, unrelated titles ignored.
+    $scan=$app.GetType('DirectUnzip.SaveSearch',$true).GetMethod('Scan',$static)
+    $sample="$work/花月"
+    $locations=[string[]]@("$work/My Games","$work/RenPy")
+    foreach($name in '花月/www/save/file1.rpgsave','花月/www/save/global.json','花月/Save01.rvdata2',
+            '花月/Game.exe','花月/Novel.exe','花月/Backup-old/slot.sav','花月/assets/img.png',
+            '花月/存档/profile.bin','花月/Restored-123/slot.sav','花月/data/Actors.rvdata2',
+            'My Games/花月/Saved/SaveGames/Profile.SAV','My Games/Game/slot.sav',
+            'My Games/花月2/save/data.sav','RenPy/Novel-12345678/auto-1-LT1.save') {
+        $null=[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName("$work/$name"))
+        [IO.File]::WriteAllText("$work/$name",'test')
+    }
+    $null=[IO.Directory]::CreateDirectory("$sample/savedata")
+    $manual=$game.GetMethod('Saves',$static).Invoke($null,@($sample))
+    if ([IO.Path]::GetFullPath($manual) -ne [IO.Path]::GetFullPath("$sample/savedata")) {throw 'Manual backup suggestion changed'}
+    $found=$scan.Invoke($null,@($sample,$locations))
+    $hits=$found.GetType().GetField('Results',$fields).GetValue($found)
+    $folders=@($hits | ForEach-Object { $_.GetType().GetField('Folder',$fields).GetValue($_).Replace('\','/') })
+    if ($folders.Count -ne 5 -or $folders[0] -notlike '*/Save*' -or $folders[-1] -notlike '*/存档') {throw "Detection or priority: $folders"}
+    foreach ($path in '花月/www/save','花月','花月/存档','My Games/花月/Saved/SaveGames','RenPy/Novel-12345678') {
+        if ($folders -notcontains ("$work/$path".Replace('\','/'))) {throw "Missing save $path in $folders"}
+    }
+    $copySave=$game.GetMethod('CopySave',$static)
+    foreach ($hit in $hits) {
+        $folder=$hit.GetType().GetField('Folder',$fields).GetValue($hit)
+        $only=$hit.GetType().GetField('FilesOnly',$fields).GetValue($hit)
+        if ($folder -eq [IO.Path]::GetFullPath($sample)) {
+            if (!$only) {throw 'Selected whole game'}
+            $slots=$copySave.Invoke($null,@($folder,$work,$false,$only))
+            if ((Get-ChildItem -LiteralPath $slots).Count -ne 1 -or !(Test-Path "$slots/Save01.rvdata2")) {throw 'Mixed folder copied game files'}
+            try {
+                $copySave.Invoke($null,@($folder,"$sample/assets",$false,$only))
+                throw 'Nested destination allowed in mixed directory'
+            } catch [System.Management.Automation.MethodInvocationException] {
+                if ($_.Exception.GetBaseException().Message -notmatch '来源文件夹之外') {throw}
+            }
+        } elseif ($folder -like '*\www\save') {
+            if ($only) {throw 'RPG save directory lost companion files'}
+            $slots=$copySave.Invoke($null,@($folder,$work,$false,$only))
+            if (!(Test-Path "$slots/global.json") -or !(Test-Path "$slots/file1.rpgsave")) {throw 'Missing save metadata'}
+        }
+    }
+    $none=$scan.Invoke($null,@("$sample/assets",[string[]]@()))
+    if ($none.GetType().GetField('Results',$fields).GetValue($none).Count) {throw 'False positive for pictures'}
     $bad="$work/broken.zip"
     $damaged=[IO.Compression.ZipFile]::Open($bad,'Create')
     try {

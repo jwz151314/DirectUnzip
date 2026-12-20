@@ -311,7 +311,35 @@ try {
                     }
                 }
                 $shelf.Size=$shelf.MinimumSize
-                Assert-ControlsFit $shelf @('添加游戏','选择封面','备份存档','恢复到新目录','运行环境','闪退诊断','保存文件清单','核对文件')
+                Assert-ControlsFit $shelf @('添加游戏','选择封面','备份存档','恢复到新目录','运行环境','闪退诊断','保存文件清单','核对文件','自动识别存档')
+                $searchType=$app.GetType('DirectUnzip.SaveSearch',$true)
+                $method=$shelf.GetType().GetMethod('SaveChoices',[Reflection.BindingFlags]'Static,NonPublic')
+                $choices=$method.Invoke($null,@([Activator]::CreateInstance($searchType,$true)))
+                try {
+                    $choices.Show($shelf)
+                    $choices.Size=$choices.MinimumSize
+                    Assert-ControlsFit $choices @('选择备份位置…','手动选择存档…','取消')
+                    if ((Get-Controls $choices | Where-Object Text -EQ '选择备份位置…').Enabled) {throw 'Empty result allows backup'}
+                } finally { $choices.Dispose() }
+                $sampleSearch=[Activator]::CreateInstance($searchType,$true)
+                $matches=$searchType.GetField('Results',$windowFlags).GetValue($sampleSearch)
+                $hitType=$app.GetType('DirectUnzip.SaveSearch+Match',$true)
+                foreach ($folder in 'D:\花月\www\save','D:\花月\game\saves') {
+                    $item=[Activator]::CreateInstance($hitType,$true)
+                    $hitType.GetField('Folder',$windowFlags).SetValue($item,$folder)
+                    $hitType.GetField('Evidence',$windowFlags).SetValue($item,'存档特征 1 个 · 整个目录')
+                    $matches.Add($item)
+                }
+                $choices=$method.Invoke($null,@($sampleSearch))
+                try {
+                    $choices.Show($shelf)
+                    $list=Get-Controls $choices | Where-Object {$_ -is [Windows.Forms.ListBox]} | Select-Object -First 1
+                    if ($choices.Tag -ne $matches[0] -or $list.Items.Count -ne 2) {throw 'First detection missing'}
+                    $list.SelectedIndex=1
+                    if ($choices.Tag -ne $matches[1] -or !(Get-Controls $choices | Where-Object Text -EQ '选择备份位置…').Enabled) {
+                        throw 'Selected backup source did not change'
+                    }
+                } finally { $choices.Dispose() }
             } finally { $shelf.Dispose() }
             $organize = $app.GetType('DirectUnzip.OrganizeDialog',$true).GetConstructors($windowFlags)[0].Invoke(@('D:\测试\game.zip'))
             try {
