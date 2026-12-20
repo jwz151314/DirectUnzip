@@ -87,42 +87,47 @@ namespace DirectUnzip
         }
         internal static Form SaveChoices(SaveSearch matches)
         {
-            var window=new Form { Text="自动识别存档", ClientSize=new Size(690,370),
-                MinimumSize=new Size(540,330), StartPosition=FormStartPosition.CenterParent,
+            var window=new Form { Text="智能识别存档", ClientSize=new Size(735,456),
+                MinimumSize=new Size(590,395), StartPosition=FormStartPosition.CenterParent,
                 MinimizeBox=false, MaximizeBox=false, BackColor=AppTheme.Canvas, ForeColor=AppTheme.Ink,
                 Font=new Font("Microsoft YaHei UI",9) };
             var body=AppTheme.Grid(1,4);
             body.Padding=new Padding(14);
-            body.RowStyles.Add(new RowStyle(SizeType.Absolute,52));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute,66));
             body.RowStyles.Add(new RowStyle(SizeType.Percent,100));
-            body.RowStyles.Add(new RowStyle(SizeType.Absolute,64));
-            body.RowStyles.Add(new RowStyle(SizeType.Absolute,44));
-            var heading=AppTheme.Label((matches.Results.Count==0
-                ? "未找到常见存档。请先在游戏内保存一次，或手动选择存档目录。"
-                : "找到 "+matches.Results.Count+" 个可能的位置。请退出游戏并确认备份范围。")+
-                (matches.Partial?"\r\n部分目录未扫描，可选择更具体的游戏文件夹。":""));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute,85));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute,88));
+            var heading=AppTheme.Label((matches.Hints.Compared ?
+                (matches.Results.Count==0?"未检测到新增或修改的存档。请确认游戏已写入本地。":"已按变化筛选。请核对候选，其他程序也可能改动文件。") :
+                "找不到存档？点「开始对比」，进游戏保存一次，再回来完成检测。")+
+                (matches.Hints.Engine==""?"":"\r\n引擎线索 · "+matches.Hints.Engine)+
+                (matches.Partial?"\r\n部分目录未扫描，请选择更具体的游戏文件夹。":""));
             var list=new ListBox { Dock=DockStyle.Fill, IntegralHeight=false, HorizontalScrollbar=true,
                 BackColor=AppTheme.Field, ForeColor=AppTheme.Ink };
             var detail=new TextBox { Dock=DockStyle.Fill, ReadOnly=true, Multiline=true, ScrollBars=ScrollBars.Vertical,
                 BackColor=AppTheme.Canvas, ForeColor=AppTheme.Ink, BorderStyle=BorderStyle.None };
-            var buttons=AppTheme.Grid(3,1);
+            var buttons=AppTheme.Grid(3,2);
+            for (int i=0;i<3;i++) buttons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,33.33f));
+            for (int i=0;i<2;i++) buttons.RowStyles.Add(new RowStyle(SizeType.Percent,50));
+            var compare=new Button { Text=matches.Hints.Compared?"返回全部结果":"开始对比",DialogResult=DialogResult.Yes };
+            var remember=new Button { Text="记住位置", DialogResult=DialogResult.No,Enabled=false };
+            var forget=new Button { Text="清除记忆", DialogResult=DialogResult.Ignore,Enabled=!string.IsNullOrEmpty(matches.Hints.Preference) };
             var backup=new Button { Text="选择备份位置…",DialogResult=DialogResult.OK, Enabled=matches.Results.Count>0 };
             var manual=new Button { Text="手动选择存档…",DialogResult=DialogResult.Retry };
             var cancel=new Button { Text="取消",DialogResult=DialogResult.Cancel };
-            foreach (var button in new[]{backup,manual,cancel}) {
-                buttons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,33.33f));
-                AppTheme.StyleButton(button,button==backup);
+            foreach (var button in new[]{compare,remember,forget,backup,manual,cancel}) {
+                AppTheme.StyleButton(button,button==backup,button==compare);
                 button.Dock=DockStyle.Fill;
-                buttons.Controls.Add(button,buttons.Controls.Count,0);
+                buttons.Controls.Add(button,buttons.Controls.Count%3,buttons.Controls.Count/3);
             }
             list.SelectedIndexChanged += delegate {
                 var selected=list.SelectedItem as SaveSearch.Match;
                 window.Tag=selected;
-                backup.Enabled=selected!=null;
+                backup.Enabled=remember.Enabled=selected!=null;
                 if (selected==null) { detail.Text=""; return; }
                 string preview=selected.SelectedFiles==null ? "" : "\r\n"+
-                    string.Join("、",selected.SelectedFiles.OrderBy(n=>n,StringComparer.OrdinalIgnoreCase).Take(4))+
-                    (selected.SelectedFiles.Count>4 ? "…" : "");
+                    string.Join("、",selected.SelectedFiles.OrderBy(n=>n,StringComparer.OrdinalIgnoreCase).Take(selected.Inferred?128:4))+
+                    (selected.SelectedFiles.Count>(selected.Inferred?128:4) ? "…" : "");
                 detail.Text=selected.Folder+"\r\n"+selected.Evidence+"。原文件不会被覆盖。"+preview;
             };
             foreach (var hit in matches.Results) list.Items.Add(hit);
@@ -134,6 +139,34 @@ namespace DirectUnzip
             body.Controls.Add(buttons,0,3);
             window.Controls.Add(body);
             return window;
+        }
+
+        bool WaitForSave(bool partial)
+        {
+            using (var popup=new Form { Text="等待游戏保存", ClientSize=new Size(490,196), Font=Font,
+                StartPosition=FormStartPosition.CenterParent, FormBorderStyle=FormBorderStyle.FixedDialog,
+                MaximizeBox=false, MinimizeBox=false, BackColor=AppTheme.Canvas, ForeColor=AppTheme.Ink })
+            {
+                var body=AppTheme.Grid(2,2);
+                body.Padding=new Padding(16);
+                body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,60));
+                body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,40));
+                body.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+                body.RowStyles.Add(new RowStyle(SizeType.Absolute,46));
+                var note=AppTheme.Label("已记录文件大小和修改时间。请保持此窗口打开，进入游戏保存一次，退出游戏后点「完成检测」。"+
+                    (partial?"部分目录未扫描，建议选择更具体的游戏文件夹。":""));
+                body.Controls.Add(note,0,0);
+                body.SetColumnSpan(note,2);
+                var done=new Button {Text="完成检测",DialogResult=DialogResult.OK,Dock=DockStyle.Fill};
+                var cancel=new Button {Text="取消对比",DialogResult=DialogResult.Cancel,Dock=DockStyle.Fill};
+                AppTheme.StyleButton(done,true);
+                AppTheme.StyleButton(cancel);
+                body.Controls.Add(done,0,1);
+                body.Controls.Add(cancel,1,1);
+                popup.Controls.Add(body);
+                popup.CancelButton=cancel;
+                return popup.ShowDialog(this)==DialogResult.OK;
+            }
         }
 
         async Task Act(int action)
@@ -158,15 +191,38 @@ namespace DirectUnzip
                 {
                     if (i<0) root=Pick("选择游戏文件夹，将查找游戏内及当前用户常用目录中的存档",root);
                     if (root==null) return;
-                    info.Text="正在识别存档…";
-                    SaveSearch matches;
-                    try { matches=await Task.Run(()=>SaveSearch.Find(root)); }
-                    finally { info.Text=root; }
-                    using (var choices=SaveChoices(matches))
+                    SaveSearch before=null;
+                    while (true)
                     {
-                        var response=choices.ShowDialog(this);
-                        if (response==DialogResult.OK) match=(SaveSearch.Match)choices.Tag;
-                        else if (response!=DialogResult.Retry) return;
+                        info.Text=before==null ? "正在识别存档…" : "正在对比文件变化…";
+                        SaveSearch matches;
+                        try { matches=await Task.Run(()=>SaveSearch.Detect(root,before)); }
+                        finally { info.Text=root; }
+                        using (var choices=SaveChoices(matches))
+                        {
+                            var response=choices.ShowDialog(this);
+                            var hit=choices.Tag as SaveSearch.Match;
+                            if (response==DialogResult.Yes) {
+                                if (before!=null) before=null;
+                                else {
+                                    info.Text="正在记录存档前的状态…";
+                                    try { before=await Task.Run(()=>SaveSearch.Find(root)); }
+                                    finally { info.Text=root; }
+                                    if (!WaitForSave(before.Partial)) before=null;
+                                }
+                                continue;
+                            }
+                            if (response==DialogResult.No || response==DialogResult.Ignore) {
+                                bool clear=response==DialogResult.Ignore;
+                                GameTools.Set(SaveHints.Key(root),clear ? "" : SaveHints.Remember(hit));
+                                info.Text=clear ? "已清除本游戏的识别记忆。" : "已记住本游戏的位置，下次识别时优先显示。";
+                                before=null;
+                                continue;
+                            }
+                            if (response==DialogResult.OK) match=hit;
+                            else if (response!=DialogResult.Retry) return;
+                            break;
+                        }
                     }
                 }
                 string source=match!=null ? match.Folder :
@@ -209,7 +265,7 @@ namespace DirectUnzip
                 if (!Directory.Exists(root)) throw new IOException("目录不存在。");
                 System.Diagnostics.Process.Start(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe"),"\""+root+"\"");
             }
-            else if (action==3) { paths.RemoveAt(i); covers.RemoveAt(i); RefreshShelf(true); info.Text="已移出资源库，保留游戏文件。"; }
+            else if (action==3) { GameTools.Set(SaveHints.Key(root),""); paths.RemoveAt(i); covers.RemoveAt(i); RefreshShelf(true); info.Text="已移出资源库，保留游戏文件。"; }
             else if (action==7) MessageBox.Show(this,await Task.Run(()=>GameTools.Crashes(root)),"闪退诊断 · 本机应用日志");
         }
     }

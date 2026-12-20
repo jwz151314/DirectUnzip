@@ -91,7 +91,9 @@ final class SaveSearch {
         Set<String> selected;
         String label;
         boolean bgi;
-        int slots, data;
+        int slots, data, bonus;
+        boolean inferred;
+        String reason="";
 
         Folder(String id,String path,String name,int depth) {
             this.id=id;
@@ -116,11 +118,13 @@ final class SaveSearch {
                     (db.isEmpty()?"":db+" + ")+String.join("、",paths)+"（"+hit.slots+" 个）";
             return hit;
         }
-        int score() {
+        int score() { return bonus+(inferred ? 0 : baseScore()); }
+        private int baseScore() {
             if (bgi) return slots==0 ? 40 : databases.isEmpty() ? 200 : 210;
             return (slots>0?100:0)+(filesOnly?0:10)+Math.min(slots,9)+(numberedPage?30:0);
         }
-        String scope() {
+        String scope() {return reason+(inferred ? label : baseScope());}
+        private String baseScope() {
             if (bgi) return "BGI · "+label;
             return (slots>0?label+" · "+(filesOnly?selected.size():slots)+" 个":"疑似存档 · 数据文件 "+data+" 个")+
                     (filesOnly?" · 仅匹配文件":" · 整个目录");
@@ -129,9 +133,14 @@ final class SaveSearch {
 
     final List<Folder> results=new ArrayList<>();
     boolean partial;
+    final SaveHints hints=new SaveHints();
 
     // Query metadata only. IDs are opaque and must be used under the original tree grant.
     static SaveSearch find(Context app,Uri tree,ArchiveEngine.Cancellation task) throws IOException {
+        return detect(app,tree,task,null,"");
+    }
+    static SaveSearch detect(Context app,Uri tree,ArchiveEngine.Cancellation task,SaveSearch before,String memory)
+            throws IOException {
         ContentResolver resolver=app.getContentResolver();
         List<Format> rules=formats(app);
         SaveSearch scan=new SaveSearch();
@@ -141,7 +150,7 @@ final class SaveSearch {
         queue.add(new Folder(root,title,title,0));
         Set<String> visited=new HashSet<>();
         visited.add(root);
-        String[] columns={Document.COLUMN_DOCUMENT_ID,Document.COLUMN_DISPLAY_NAME,Document.COLUMN_MIME_TYPE};
+        String[] columns={Document.COLUMN_DOCUMENT_ID,Document.COLUMN_DISPLAY_NAME,Document.COLUMN_MIME_TYPE,Document.COLUMN_SIZE,Document.COLUMN_LAST_MODIFIED};
         List<Folder> databaseRoots=new ArrayList<>();
         int remaining=25000;
         while (!queue.isEmpty()) {
@@ -152,6 +161,8 @@ final class SaveSearch {
             Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(tree,dir.id);
             try (Cursor rows=resolver.query(children,columns,null,null,null)) {
                 if (rows==null) {scan.partial=true;continue;}
+                int size=rows.getColumnIndex(Document.COLUMN_SIZE);
+                int modified=rows.getColumnIndex(Document.COLUMN_LAST_MODIFIED);
                 while (rows.moveToNext()) {
                     task.check();
                     if (--remaining<0) {scan.partial=true;break;}
@@ -159,6 +170,9 @@ final class SaveSearch {
                     if (id==null || name==null || name.isEmpty() || name.contains("/") || name.contains("\\")) {
                         scan.partial=true;continue;
                     }
+                    if (!Document.MIME_TYPE_DIR.equals(rows.getString(2)))
+                        scan.hints.observe(dir,name,size<0 || rows.isNull(size)?-1:rows.getLong(size),
+                                modified<0 || rows.isNull(modified)?0:rows.getLong(modified));
                     if (Document.MIME_TYPE_DIR.equals(rows.getString(2))) {
                         if (IGNORE.matcher(name).matches()) continue;
                         if (dir.depth>=8 || visited.size()>=512) {scan.partial=true;continue;}
@@ -198,6 +212,8 @@ final class SaveSearch {
             Folder hit=source.bgiMatch();
             if (hit!=null) scan.results.add(hit);
         }
+        scan.hints.rank(scan.results,before==null?null:before.hints,memory,task);
+        if (before!=null) scan.partial|=before.partial;
         scan.results.sort((a,b)->a.score()!=b.score()?Integer.compare(b.score(),a.score()):
                 a.path.compareToIgnoreCase(b.path));
         return scan;

@@ -97,7 +97,7 @@ final class AndroidShelf {
                     else if (i==5) findSaves(game);
                     else {
                         Set<String> list=games(); list.remove(key);
-                        prefs.edit().putStringSet("games",list).remove("art:"+key).remove("game:"+key).apply();
+                        prefs.edit().putStringSet("games",list).remove("art:"+key).remove("game:"+key).remove(SaveHints.key(game)).apply();
                         show();
                     }
                 }).show();
@@ -111,44 +111,85 @@ final class AndroidShelf {
         dialog.show();
     }
 
-    private void findSaves(Uri game) {
-        app.begin("正在识别存档…",task -> {
-            SaveSearch scan=SaveSearch.find(app,game,task);
+    private void findSaves(Uri game) { findSaves(game,null); }
+
+    private void startComparison(Uri game) {
+        app.begin("正在记录文件大小和修改时间…",task -> {
+            SaveSearch baseline=SaveSearch.find(app,game,task);
             return () -> {
-                String title=scan.results.isEmpty()?"未找到常见存档":"可能的存档位置 · "+scan.results.size();
+                app.setStatus("等待游戏保存，返回后点「完成检测」。",false);
+                new AlertDialog.Builder(app).setTitle("等待游戏保存")
+                    .setMessage("保持解读打开，切换到游戏并保存一次。退出游戏后回到这里，点「完成检测」。"+
+                        (baseline.partial?"\n部分目录未扫描，请选择更具体的目录。":"")+
+                        (baseline.hints.missingTime?"\n部分文件没有修改时间，大小不变的修改可能无法识别。":""))
+                    .setPositiveButton("完成检测",(d,i)->findSaves(game,baseline))
+                    .setNegativeButton("取消对比",(d,i)->app.setStatus("已取消对比。",false))
+                    .setOnCancelListener(d->app.setStatus("已取消对比。",false)).show();
+            };
+        });
+    }
+
+    private void findSaves(Uri game,SaveSearch before) {
+        String key=SaveHints.key(game);
+        String memory=prefs.getString(key,"");
+        app.begin(before==null?"正在识别存档…":"正在对比文件变化…",task -> {
+            SaveSearch scan=SaveSearch.detect(app,game,task,before,memory);
+            return () -> {
+                String title=(before==null?"智能识别存档":"存档变化")+" · "+scan.results.size()+" 个位置";
                 if (scan.partial) title+="（部分目录未扫描）";
+                String engine=scan.hints.engine();
+                if (!engine.isEmpty()) title+="\n引擎线索 · "+engine;
                 app.setStatus(title,false);
                 AlertDialog.Builder dialog=new AlertDialog.Builder(app).setTitle(title)
-                        .setNeutralButton("手动选择存档",(d,i)->pick(BACKUP,false))
-                        .setNegativeButton("取消",null);
+                        .setNeutralButton("手动选择存档",(d,i)->pick(BACKUP,false));
+                if (memory.isEmpty()) dialog.setNegativeButton("取消",null);
+                else dialog.setNegativeButton("清除记忆",(d,i)->{
+                    prefs.edit().remove(key).apply();
+                    findSaves(game);
+                });
+                if (before==null) dialog.setPositiveButton("开始对比",(d,i)->startComparison(game));
+                else dialog.setPositiveButton("返回全部",(d,i)->findSaves(game));
                 if (scan.results.isEmpty()) {
-                    dialog.setMessage("请先在游戏内保存一次，或选择其他文件夹。只能查找已授权的目录，无法读取其他应用的私有数据。");
+                    dialog.setMessage((before==null ?
+                            "没找到存档？点「开始对比」，再到游戏内保存一次。" :
+                            "没有检测到新增或修改的候选文件。请确认游戏已保存到本地。")+
+                            "\n只能查找已授权的目录，无法读取其他应用的私有数据。");
                 } else {
                     String[] labels=new String[scan.results.size()];
                     for (int j=0;j<labels.length;j++) {
                         SaveSearch.Folder hit=scan.results.get(j);
                         labels[j]=hit.path+"\n"+hit.scope();
                     }
-                    dialog.setItems(labels,(d,i)->{
-                        SaveSearch.Folder hit=scan.results.get(i);
-                        String preview="";
-                        if (hit.selected!=null) {
-                            List<String> names=new ArrayList<>(hit.selected);
-                            names.sort(String.CASE_INSENSITIVE_ORDER);
-                            preview="\n"+String.join("、",names.subList(0,Math.min(names.size(),4)))+
-                                    (names.size()>4?"…":"");
-                        }
-                        new AlertDialog.Builder(app).setTitle("确认备份范围")
-                            .setMessage(hit.path+"\n"+hit.scope()+preview+"\n\n请先退出游戏。备份将写入新目录，不覆盖原文件。")
-                            .setPositiveButton("选择备份位置",(a,b)->{
-                                source=game; restore=false; detected=hit;
-                                pick(TARGET,false);
-                            }).setNegativeButton("取消",null).show();
-                    });
+                    dialog.setItems(labels,(d,i)->confirmSave(game,scan.results.get(i)));
                 }
                 dialog.show();
             };
         });
+    }
+
+    private void confirmSave(Uri game,SaveSearch.Folder hit) {
+        String preview="";
+        if (hit.selected!=null) {
+            List<String> names=new ArrayList<>(hit.selected);
+            names.sort(String.CASE_INSENSITIVE_ORDER);
+            int limit=hit.inferred?128:4;
+            preview="\n"+String.join("、",names.subList(0,Math.min(names.size(),limit)))+
+                    (names.size()>limit?"…":"");
+        }
+        new AlertDialog.Builder(app).setTitle("确认备份范围")
+            .setMessage(hit.path+"\n"+hit.scope()+preview+
+                    (hit.inferred?"\n文件变化也可能来自其他操作，请核对后再备份。":"")+
+                    "\n\n请先退出游戏。备份将写入新目录，不覆盖原文件。")
+            .setNeutralButton("记住位置",(a,b)->{
+                try {
+                    prefs.edit().putString(SaveHints.key(game),SaveHints.remember(hit)).apply();
+                    findSaves(game);
+                } catch (IllegalArgumentException e) {app.setStatus(e.getMessage(),true);}
+            })
+            .setPositiveButton("选择备份位置",(a,b)->{
+                source=game; restore=false; detected=hit;
+                pick(TARGET,false);
+            }).setNegativeButton("取消",null).show();
     }
 
     private void integrity(Uri game,boolean create) {

@@ -237,6 +237,47 @@ try {
         throw "External product matching failed: $paths"
     }
     Write-Host "Windows verified $tested shared save cases and restricted external product matching."
+    $smart="$work/novel"
+    foreach($name in 'UnityPlayer.dll','player/slot01.amber','player/slot02.amber','state/data001.blue',
+            'music/BGM001.nwa','music/BGM002.nwa','assets/slot01.amber','state/debug.log','state/readme.txt') {
+        $null=[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName("$smart/$name"))
+        [IO.File]::WriteAllText("$smart/$name",'old')
+    }
+    [IO.File]::SetLastWriteTimeUtc("$smart/state/data001.blue",[DateTime]::UtcNow.AddDays(-2))
+    $type=$app.GetType('DirectUnzip.SaveSearch',$true)
+    $smartScan=$type.GetMethod('ScanWithHints',$static)
+    $results=$type.GetField('Results',$fields)
+    $hints=$app.GetType('DirectUnzip.SaveHints',$true)
+    $before=$smartScan.Invoke($null,@($smart,[string[]]@(),$null,''))
+    $hits=$results.GetValue($before)
+    if ($hits.Count -ne 1 -or $hits[0].ToString() -notmatch '疑似存档 2 个') {throw "Unexpected suggestions: $hits"}
+    $unchanged=$smartScan.Invoke($null,@($smart,[string[]]@(),$before,''))
+    if ($results.GetValue($unchanged).Count) {throw 'Unchanged files reported'}
+    foreach($name in 'state/data001.blue','state/debug.log','assets/slot02.amber','state/readme.txt') {
+        [IO.File]::WriteAllText("$smart/$name",'new')
+    }
+    $after=$smartScan.Invoke($null,@($smart,[string[]]@(),$before,''))
+    $hits=$results.GetValue($after)
+    if ($hits.Count -ne 1 -or $hits[0].ToString() -notmatch '新增或修改 1 个') {throw "Same-size edit: $hits"}
+    $copy=$detected.Invoke($null,@($hits[0],$work))
+    if ((Get-ChildItem -LiteralPath $copy -File).Name -join ',' -ne 'data001.blue') {throw 'Backup scope expanded'}
+    $memory=$hints.GetMethod('Remember',$static).Invoke($null,@($hits[0]))
+    if ($memory -match 'data001|blue|novel') { throw 'Raw path in preference' }
+    [IO.File]::WriteAllText("$smart/state/data002.blue",'new')
+    [IO.File]::WriteAllText("$smart/state/slot1.other",'new')
+    $learned=$smartScan.Invoke($null,@($smart,[string[]]@(),$null,$memory))
+    $hits=$results.GetValue($learned)
+    if ($hits.Count -ne 2 -or $hits[0].ToString() -notmatch '已记住') {throw "Preference order: $hits"}
+    $copy=$detected.Invoke($null,@($hits[0],$work))
+    if (((Get-ChildItem -LiteralPath $copy -File).Name | Sort-Object) -join ',' -ne 'data001.blue,data002.blue') {
+        throw 'Remembered patterns must include new slots only'
+    }
+    [IO.File]::WriteAllText("$smart/Save01.rvdata2",'new')
+    $added=$smartScan.Invoke($null,@($smart,[string[]]@(),$learned,''))
+    $hits=$results.GetValue($added)
+    if ($hits.Count -ne 1 -or $hits[0].ToString() -notmatch '变化 1 个') {throw 'New RPG save missed'}
+    'Windows smart detection, comparison, scoped memory and backup passed.'
+
     $bad="$work/broken.zip"
     $damaged=[IO.Compression.ZipFile]::Open($bad,'Create')
     try {

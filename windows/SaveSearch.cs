@@ -11,7 +11,7 @@ namespace DirectUnzip
         internal sealed class Match
         {
             internal string Folder, Evidence;
-            internal bool FilesOnly;
+            internal bool FilesOnly, Inferred;
             internal HashSet<string> SelectedFiles;
             internal int Score;
             public override string ToString() { return Evidence+"    "+Folder; }
@@ -107,22 +107,30 @@ namespace DirectUnzip
 
         internal readonly List<Match> Results = new List<Match>();
         internal bool Partial;
+        internal readonly SaveHints Hints=new SaveHints();
         readonly HashSet<string> visited=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        internal static SaveSearch Find(string path)
+        internal static SaveSearch Find(string path) { return Detect(path,null); }
+
+        internal static SaveSearch Detect(string path,SaveSearch before)
         {
             string profile=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             string docs=Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
             string roaming=Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            return Scan(path,new[]{Path.Combine(profile,"Saved Games"), Path.Combine(docs,"My Games"),
+            return ScanWithHints(path,new[]{Path.Combine(profile,"Saved Games"), Path.Combine(docs,"My Games"),
                 docs, Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 roaming, Path.Combine(roaming,"RenPy"),Path.Combine(roaming,"Godot","app_userdata"),
-                Path.Combine(profile,"AppData","LocalLow")});
+                Path.Combine(profile,"AppData","LocalLow")},before,GameTools.Get(SaveHints.Key(path)));
         }
 
         // Only descend into matching titles in shared locations. Never accept an executable
         // or folder name from the game as a path to open elsewhere.
         internal static SaveSearch Scan(string path,string[] locations)
+        {
+            return ScanWithHints(path,locations,null,"");
+        }
+
+        internal static SaveSearch ScanWithHints(string path,string[] locations,SaveSearch before,string preference)
         {
             var search=new SaveSearch();
             var root=new DirectoryInfo(path);
@@ -151,6 +159,8 @@ namespace DirectUnzip
                 } catch (IOException) { search.Partial=true; }
                   catch (UnauthorizedAccessException) { search.Partial=true; }
             }
+            search.Hints.Rank(search.Results,before==null ? null : before.Hints,preference);
+            if (before!=null) search.Partial|=before.Partial;
             search.Results.Sort((a,b)=>a.Score!=b.Score ? b.Score.CompareTo(a.Score) :
                 StringComparer.OrdinalIgnoreCase.Compare(a.Folder,b.Folder));
             return search;
@@ -210,6 +220,7 @@ namespace DirectUnzip
                         if (--remaining<0) { Partial=true; break; }
                         if ((entry.Attributes & FileAttributes.ReparsePoint)!=0) continue;
                         var child=entry as DirectoryInfo;
+                        if (child==null) Hints.Observe(dir.FullName,(FileInfo)entry);
                         if (child!=null)
                         {
                             if (Ignore.IsMatch(child.Name)) continue;

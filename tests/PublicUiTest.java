@@ -111,6 +111,7 @@ public class PublicUiTest {
                     if(c.equals("document_id")) row.add(root.toPath().relativize(f.toPath()).toString().replace('\\','/'));
                     else if(c.equals("_display_name")) row.add(f.getName());
                     else if(c.equals("_size")) row.add(f.length());
+                    else if(c.equals("last_modified")) row.add(f.lastModified());
                     else if(c.equals("mime_type")) row.add(f.isDirectory()?"vnd.android.document/directory":"application/octet-stream");
                     else row.add(null);
                 }
@@ -448,6 +449,64 @@ public class PublicUiTest {
         assertEquals(2,kag.results.size());
         assertEquals("savedata_zh",kag.results.get(0).name);
         assertEquals("savedata",kag.results.get(1).name);
+    }
+
+    @Test public void compareThenRememberAndBackUpNewSlots() throws Exception {
+        for (String name:new String[]{"UnityPlayer.dll","player/slot01.amber","player/slot02.amber",
+                "state/data001.blue","state/debug.log","assets/slot01.amber","music/BGM001.nwa","music/BGM002.nwa"})
+            fixture("game/"+name);
+        file("out").mkdirs();
+        assertTrue(file("game/state/data001.blue").setLastModified(System.currentTimeMillis()-172800000L));
+        SaveSearch scan=SaveSearch.find(app,tree("game"),()->{});
+        assertEquals("Unity",scan.hints.engine());
+        assertEquals(1,scan.results.size());
+        assertTrue(scan.results.get(0).inferred);
+        assertEquals(2,scan.results.get(0).selected.size());
+        assertTrue(SaveSearch.detect(app,tree("game"),()->{},scan,"").results.isEmpty());
+        pick(46,tree("game"));idle();
+        assertEquals("开始对比",dialog().getButton(-1).getText().toString());
+        dialog().getButton(-1).performClick();idle();
+        assertEquals("完成检测",dialog().getButton(-1).getText().toString());
+        java.nio.file.Files.write(file("game/state/data001.blue").toPath(),new byte[]{1,2,3});
+        fixture("game/assets/slot02.amber");
+        fixture("game/state/trace.log");
+        dialog().getButton(-1).performClick();idle();
+        assertEquals(1,dialog().getListView().getAdapter().getCount());
+        Shadows.shadowOf(dialog()).clickOnItem(0);
+        String message=Shadows.shadowOf(dialog()).getMessage().toString();
+        assertTrue(message,message.contains("新增或修改 1 个"));
+        assertTrue(message.contains("data001.blue"));
+        fixture("game/state/data002.blue");
+        fixture("game/state/slot1.other");
+        dialog().getButton(-3).performClick();idle();
+        String key=SaveHints.key(tree("game"));
+        assertTrue(prefs.contains(key));
+        assertFalse(prefs.getString(key,"").contains("blue"));
+        assertFalse(prefs.contains(SaveHints.key(tree("game/player"))));
+        assertEquals(0,file("out").list().length);
+        Shadows.shadowOf(dialog()).clickOnItem(0);
+        message=Shadows.shadowOf(dialog()).getMessage().toString();
+        assertTrue(message,message.contains("已记住"));
+        assertTrue(message.contains("data002.blue"));
+        assertFalse(message.contains("slot1.other"));
+        dialog().getButton(-1).performClick();idle();
+        pick(45,tree("out"));idle();
+        assertEquals(1,file("out").list().length);
+        assertEquals(new HashSet<>(Arrays.asList("data001.blue","data002.blue")),
+                new HashSet<>(Arrays.asList(file("out").listFiles()[0].list())));
+        pick(46,tree("game"));idle();
+        dialog().getButton(-2).performClick();idle();
+        assertFalse(prefs.contains(key));
+    }
+
+    @Test public void comparisonKeepsKnownRpgSave() throws Exception {
+        fixture("game/Game.exe");
+        SaveSearch before=SaveSearch.find(app,tree("game"),()->{});
+        fixture("game/Save01.rvdata2");
+        SaveSearch after=SaveSearch.detect(app,tree("game"),()->{},before,"");
+        assertEquals(1,after.results.size());
+        assertFalse(after.results.get(0).inferred);
+        assertTrue(after.results.get(0).scope().contains("变化 1 个"));
     }
 
     private void gameAction(int index) {

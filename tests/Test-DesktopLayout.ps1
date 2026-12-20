@@ -318,7 +318,7 @@ try {
                 try {
                     $choices.Show($shelf)
                     $choices.Size=$choices.MinimumSize
-                    Assert-ControlsFit $choices @('选择备份位置…','手动选择存档…','取消')
+                    Assert-ControlsFit $choices @('开始对比','记住位置','清除记忆','选择备份位置…','手动选择存档…','取消')
                     if ((Get-Controls $choices | Where-Object Text -EQ '选择备份位置…').Enabled) {throw 'Empty result allows backup'}
                 } finally { $choices.Dispose() }
                 $sampleSearch=[Activator]::CreateInstance($searchType,$true)
