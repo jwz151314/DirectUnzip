@@ -189,7 +189,8 @@ final class AndroidShelf {
 
     private void snapshot(Uri from, Uri to,boolean restore) {
         app.beginTransfer("正在整理存档…",task -> {
-            List<VideoEngine.SourceEntry> entries=AndroidFiles.folderSources(app,from,Uri.EMPTY,task);
+            task.startItem(restore ? "恢复存档" : "备份存档",0,1);
+            List<VideoEngine.SourceEntry> entries=AndroidFiles.saveSources(app,from,to,task);
             long total=0,done=0;
             int count=0;
             for (VideoEngine.SourceEntry entry:entries) if (entry.source!=null) {total=Math.addExact(total,entry.size);count++;}
@@ -215,7 +216,8 @@ final class AndroidShelf {
                 }
                 task.check();
                 String name=tree.publish((restore?"Restored-":"Backup-")+System.currentTimeMillis());
-                return ()->{ app.setStatus("存档已复制到 "+name+"，原文件未覆盖。",false); };
+                task.progress(100);
+                return ()->app.setStatus("存档已复制到 "+name+"，原文件未覆盖。",false);
             }
         });
     }

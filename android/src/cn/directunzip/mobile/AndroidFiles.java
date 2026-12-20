@@ -270,6 +270,18 @@ final class AndroidFiles {
 
     static List<VideoEngine.SourceEntry> folderSources(Context context, Uri tree, Uri output,
             ArchiveEngine.Cancellation cancel) throws IOException {
+        return folderSources(context,tree,output,cancel,null);
+    }
+
+    static List<VideoEngine.SourceEntry> saveSources(Context context, Uri source, Uri destination,
+            ArchiveEngine.Cancellation cancel) throws IOException {
+        String excluded=Objects.equals(source.getAuthority(),destination.getAuthority())
+                ? DocumentsContract.getTreeDocumentId(destination) : null;
+        return folderSources(context,source,Uri.EMPTY,cancel,excluded);
+    }
+
+    private static List<VideoEngine.SourceEntry> folderSources(Context context, Uri tree, Uri output,
+            ArchiveEngine.Cancellation cancel, String excludedFolder) throws IOException {
         ContentResolver resolver = context.getContentResolver();
         String treeId = DocumentsContract.getTreeDocumentId(tree);
         String rootName = name(resolver, root(tree), "文件夹");
@@ -287,6 +299,7 @@ final class AndroidFiles {
         while (!pending.isEmpty()) {
             cancel.check();
             String[] folder = pending.pop();
+            if (folder[0].equals(excludedFolder)) throw new IOException("请将保存位置选在来源文件夹之外。");
             if (!visited.add(folder[0])) throw new IOException("所选文件夹包含重复或循环的子目录。");
             entries.add(new VideoEngine.SourceEntry(folder[1], 0, null));
             Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, folder[0]);

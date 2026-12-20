@@ -38,13 +38,22 @@ final class GameIntegrity {
             if (current.isEmpty()) throw new IOException("游戏目录为空。");
             File tmp=File.createTempFile("index-", ".tmp",index.getParentFile());
             try {
-                try (FileOutputStream out=new FileOutputStream(tmp)) { current.store(out,"SHA-256"); }
+                try (FileOutputStream out=new FileOutputStream(tmp)) { current.store(out,"SHA-256 entries="+current.size()); }
                 Files.move(tmp.toPath(),index.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
             } finally { tmp.delete(); }
             return "已保存 "+current.size()+" 个文件的 SHA-256 清单。";
         }
         Properties saved=new Properties();
-        try (FileInputStream data=new FileInputStream(index)) {saved.load(data);}
+        String damaged="文件清单损坏，无法可靠核对。请确认游戏完整后重新保存清单。";
+        try (BufferedReader data=Files.newBufferedReader(index.toPath(),StandardCharsets.ISO_8859_1)) {
+            String header=data.readLine();
+            if (header==null) throw new IOException(damaged);
+            saved.load(data);
+            if (saved.isEmpty() || (!header.equals("#SHA-256") && !header.equals("#SHA-256 entries="+saved.size())))
+                throw new IOException(damaged);
+            for (String name:saved.stringPropertyNames())
+                if (name.isEmpty() || !saved.getProperty(name).matches("[a-f0-9]{64}")) throw new IOException(damaged);
+        } catch (IllegalArgumentException e) { throw new IOException(damaged,e); }
         int missing=0,changed=0;
         StringBuilder detail=new StringBuilder();
         for (String name:saved.stringPropertyNames()) {

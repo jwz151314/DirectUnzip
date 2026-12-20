@@ -78,11 +78,26 @@ try {
     [IO.File]::WriteAllText("$save/slot.dat","slot B")
     if ($integrity.Invoke($null,@($save.FullName,$index,$false)) -notmatch '缺失 1 · 变化 1 · 新增 1'){throw 'Manifest mismatch'}
     [IO.File]::WriteAllText("$save/slot.dat","slot A")
+    $lines=[IO.File]::ReadAllLines($index)
+    foreach($invalid in '',($lines[0] + "`n" + $lines[1]),'abc|unknown.txt') {
+        [IO.File]::WriteAllText($index,$invalid)
+        Assert-Rejected {$integrity.Invoke($null,@($save.FullName,$index,$false))}
+    }
+    [IO.File]::WriteAllLines($index,[string[]]$lines[1..2])
+    if ($integrity.Invoke($null,@($save.FullName,$index,$false)) -notmatch '缺失 1 · 变化 0 · 新增 1'){throw 'Legacy index'}
+    $null=New-Item -ItemType Directory -Path "$save/config/empty"
     $snapshot=$game.GetMethod('Snapshot',$static)
+    try {
+        $snapshot.Invoke($null,@($save.FullName,"$save/config",$false))
+        throw 'Backup allowed inside source'
+    } catch [System.Management.Automation.MethodInvocationException] {
+        if ($_.Exception.GetBaseException().Message -notmatch '来源文件夹之外') {throw}
+    }
     $backup=$snapshot.Invoke($null,@($save.FullName,$work,$false))
     [IO.File]::WriteAllText("$save/slot.dat","slot B")
     $restored=$snapshot.Invoke($null,@($backup,$work,$true))
     if ([IO.File]::ReadAllText("$restored/slot.dat") -ne 'slot A' -or [IO.File]::ReadAllText("$save/slot.dat") -ne 'slot B') {throw 'Snapshot overwrote live data'}
+    if (![IO.Directory]::Exists("$restored/config/empty")) {throw 'Empty directory lost during save backup'}
     if ($game.GetMethod('Diagnosis',$static).Invoke($null,@("fault in dxgi.dll")) -notmatch 'DirectX') {throw 'Diagnostic'}
     $bad="$work/broken.zip"
     $damaged=[IO.Compression.ZipFile]::Open($bad,'Create')

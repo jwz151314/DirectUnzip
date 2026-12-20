@@ -57,6 +57,7 @@ namespace DirectUnzip
             string staging = Path.Combine(parent,".save-" + id);
             string result = Path.Combine(parent,(restore ? "Restored-" : "Backup-") + DateTime.Now.ToString("yyyyMMdd-HHmmss-") + id.Substring(0,6));
             var files = new List<string>();
+            var folders = new List<string>();
             var pending = new Stack<string>();
             pending.Push(source);
             long bytes = 0;
@@ -66,7 +67,10 @@ namespace DirectUnzip
                 FileAttributes tag = File.GetAttributes(item);
                 if ((tag & FileAttributes.ReparsePoint) != 0) throw new IOException("存档不能包含链接。");
                 if ((tag & FileAttributes.Directory) != 0)
+                {
+                    if (item.Length>source.Length) folders.Add(item.Substring(source.Length));
                     foreach (string child in Directory.EnumerateFileSystemEntries(item)) pending.Push(child);
+                }
                 else { files.Add(item); bytes = checked(bytes + new FileInfo(item).Length); }
             }
             if (files.Count == 0) throw new IOException("没有找到存档文件。");
@@ -74,6 +78,7 @@ namespace DirectUnzip
             Directory.CreateDirectory(staging);
             try
             {
+                foreach (string folder in folders) Directory.CreateDirectory(Path.Combine(staging,folder));
                 foreach (string file in files)
                 {
                     string target = Path.Combine(staging,file.Substring(source.Length));
@@ -114,7 +119,7 @@ namespace DirectUnzip
                 string tmp=index+Guid.NewGuid().ToString("N")+".tmp";
                 try
                 {
-                    File.WriteAllLines(tmp,current.Select(kv=>kv.Value+"|"+kv.Key));
+                    File.WriteAllLines(tmp,new[]{"#SHA256 "+current.Count}.Concat(current.Select(kv=>kv.Value+"|"+kv.Key)));
                     if (File.Exists(index)) File.Replace(tmp,index,null); else File.Move(tmp,index);
                 }
                 finally { if (File.Exists(tmp)) File.Delete(tmp); }
@@ -122,14 +127,26 @@ namespace DirectUnzip
             }
             int missing=0, changed=0;
             var report=new List<string>();
+            int expected=-1;
+            const string damaged="文件清单损坏，无法可靠核对。请确认游戏完整后重新保存清单。";
+            var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (string line in File.ReadLines(index))
             {
+                if (line.StartsWith("#SHA256 ",StringComparison.Ordinal) && expected<0 && seen.Count==0)
+                {
+                    if (!int.TryParse(line.Substring(8),out expected) || expected<=0) throw new InvalidDataException(damaged);
+                    continue;
+                }
                 string[] kv=line.Split('|');
+                if (kv.Length!=2 || kv[1].Length==0 || !seen.Add(kv[1]) ||
+                    !System.Text.RegularExpressions.Regex.IsMatch(kv[0],@"^[A-F0-9]{2}(-[A-F0-9]{2}){31}$"))
+                    throw new InvalidDataException(damaged);
                 string actual;
                 if (!current.TryGetValue(kv[1],out actual)) { missing++; if (report.Count<10) report.Add("缺失  "+kv[1]); }
                 else if (actual!=kv[0]) { changed++; if (report.Count<10) report.Add("变化  "+kv[1]); }
                 current.Remove(kv[1]);
             }
+            if (seen.Count==0 || (expected>=0 && seen.Count!=expected)) throw new InvalidDataException(damaged);
             return "缺失 "+missing+" · 变化 "+changed+" · 新增 "+current.Count+"\n"+
                 string.Join("\n",report.Concat(current.Keys.Take(10-report.Count).Select(k=>"新增  "+k)));
         }
@@ -183,16 +200,32 @@ namespace DirectUnzip
             return hits.Count == 0 ? "最近 1500 条应用日志中未找到包含此目录的崩溃记录。" : string.Join("\n\n",hits);
         }
 
-        internal static void ShellMenu(bool add)
+        internal static void ShellMenu(bool add) { ConfigureMenu(Registry.CurrentUser, add); }
+
+        internal static void ConfigureMenu(RegistryKey user,bool add)
         {
             const string root = @"Software\Classes\*\shell\DirectUnzipPublic";
-            if (!add) { Registry.CurrentUser.DeleteSubKeyTree(root,false); return; }
-            using (var menu = Registry.CurrentUser.CreateSubKey(root))
+            if (!add) { user.DeleteSubKeyTree(root,false); return; }
+            using (var menu = user.CreateSubKey(root))
             {
                 menu.SetValue("", "用解读解压到当前目录");
                 menu.SetValue("Icon", "\"" + Application.ExecutablePath + "\"");
                 using (var command = menu.CreateSubKey("command"))
                     command.SetValue("", "\"" + Application.ExecutablePath + "\" --extract \"%1\"");
+            }
+        }
+
+        internal static void ClearEngines(string temp)
+        {
+            foreach (var dir in new DirectoryInfo(temp).EnumerateDirectories("directunzip-7z-*"))
+            {
+                if (!System.Text.RegularExpressions.Regex.IsMatch(dir.Name,"^directunzip-7z-[a-f0-9]{32}$") ||
+                    dir.LastWriteTimeUtc>DateTime.UtcNow.AddDays(-1) || (dir.Attributes&FileAttributes.ReparsePoint)!=0) continue;
+                try {
+                    foreach (string name in new[]{"7z.exe","7z.dll"}) File.Delete(Path.Combine(dir.FullName,name));
+                    dir.Delete(false);
+                } catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
             }
         }
 

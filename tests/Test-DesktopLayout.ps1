@@ -95,6 +95,98 @@ function Assert-ExtractionPhases($App, $Meter, $PhaseLog) {
     }
 }
 
+function Assert-WorkspaceTools($App, $Form, $Archive, $WindowFlags) {
+    $static=[Reflection.BindingFlags]'Static,NonPublic'
+    $game=$App.GetType('DirectUnzip.GameTools',$true)
+    foreach($example in @{'0xc000007b'='32 位'; '0xc0000135'='依赖库'; 'msvcp140.dll'='VC\+\+'; 'd3d11.dll'='DirectX'; '0xc0000005'='内存'; 'other'='无法确定'}.GetEnumerator()) {
+        if ($game.GetMethod('Diagnosis',$static).Invoke($null,@($example.Key.ToString())) -notmatch $example.Value) {throw "Diagnostic mismatch for $($example.Key)"}
+    }
+    $report=$game.GetMethod('Components',$static).Invoke($null,@())
+    if ($report -notmatch 'd3d11.dll' -or $report -notmatch 'vcruntime140.dll') {throw 'Component inventory missing'}
+    $registry='Software\DirectUnzip-Test-'+[Guid]::NewGuid().ToString('N')
+    $user=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($registry)
+    try {
+        $shell=$game.GetMethod('ConfigureMenu',$static)
+        $shell.Invoke($null,@($user,$true))
+        $key='Software\Classes\*\shell\DirectUnzipPublic'
+        $command=$user.OpenSubKey($key+'\command')
+        try {
+            if ($command.GetValue('') -cne ('"'+[Windows.Forms.Application]::ExecutablePath+'" --extract "%1"')) {throw 'Unquoted shell command'}
+        } finally { $command.Dispose() }
+        $shell.Invoke($null,@($user,$false))
+        if ($user.OpenSubKey($key)) { throw 'Menu not removed' }
+    } finally {
+        $user.Dispose()
+        [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($registry,$false)
+    }
+
+    $formType=$Form.GetType()
+    $formType.GetMethod('ShowFloat',$WindowFlags).Invoke($Form,@())
+    $window=$formType.GetField('floating',$WindowFlags).GetValue($Form)
+    try {
+        $window.Location=$Form.Location
+        $formType.GetField('progress',$WindowFlags).GetValue($Form).Value=37
+        $formType.GetMethod('SetStatus',$WindowFlags).Invoke($Form,@('test 37%',$false))
+        if (!$window.TopMost -or $formType.GetField('miniBar',$WindowFlags).GetValue($Form).Value -ne 37 -or
+            $formType.GetField('miniText',$WindowFlags).GetValue($Form).Text -ne 'test 37%') {throw 'Floating progress did not follow main form'}
+    } finally { $window.Close() }
+    if ($formType.GetField('floating',$WindowFlags).GetValue($Form)) {throw 'Floating window left behind'}
+
+    $root=[IO.Path]::GetTempPath().TrimEnd('\')
+    $work=[IO.Directory]::CreateDirectory((Join-Path $root ('du-tools-'+[Guid]::NewGuid().ToString('N')))).FullName
+    $policy=$App.GetType('DirectUnzip.PublicTransfers',$true)
+    $cache=$policy.GetField('Cache',$static)
+    $old=$cache.GetValue($null)
+    $settings=$App.GetType('DirectUnzip.GameSettings',$true)
+    $current=$settings.GetField('Current',$static).GetValue($null)
+    $remember=$settings.GetField('Remember',$WindowFlags)
+    $history=$remember.GetValue($current)
+    try {
+        $cache.SetValue($null,$work)
+        if ($cache.GetValue($null) -ne $work) {throw 'Temp isolation failed'}
+        $testPart=Join-Path $work (('a'*64)+'.du2')
+        [IO.File]::WriteAllText($testPart,'test')
+        [IO.File]::WriteAllText("$work/user.du2",'test')
+        $policy.GetMethod('Clear',$static).Invoke($null,@())
+        if ([IO.File]::Exists($testPart) -or ![IO.File]::Exists("$work/user.du2")) {throw 'Unexpected cache cleanup'}
+        $oldEngine="$work/directunzip-7z-"+('1'*32)
+        $newEngine="$work/directunzip-7z-"+('2'*32)
+        foreach ($folder in @($oldEngine,$newEngine)) {
+            $null=[IO.Directory]::CreateDirectory($folder)
+            [IO.File]::WriteAllText("$folder/7z.exe",'fixture')
+        }
+        [IO.Directory]::SetLastWriteTimeUtc($oldEngine,[DateTime]::UtcNow.AddDays(-2))
+        $game.GetMethod("ClearEngines",$static).Invoke($null,@($work))
+        if ([IO.Directory]::Exists($oldEngine) -or ![IO.File]::Exists("$newEngine/7z.exe")) { throw 'Wrong engine cleanup' }
+        $remember.SetValue($current,$false)
+        $path="$work\test archive.zip"
+        [IO.File]::Copy($Archive,$path)
+        $direct=$formType.GetConstructor($WindowFlags,$null,[type[]]@([string]),$null).Invoke(@($path))
+        try {
+            $direct.StartPosition='Manual'
+            $direct.Location=$Form.Location
+            $formType.GetField('Direct',$WindowFlags).SetValue($direct,$true)
+            $direct.Show()
+            $deadline=[DateTime]::UtcNow.AddSeconds(15)
+            do {
+                [Windows.Forms.Application]::DoEvents()
+                Start-Sleep -Milliseconds 15
+                $result=$formType.GetField('result',$WindowFlags).GetValue($direct)
+            } while (!$result -and [DateTime]::UtcNow -lt $deadline)
+            if (!$result -or [IO.File]::ReadAllText("$result/使用说明.txt") -cne 'DirectUnzip UI test') {throw 'Shell direct extraction failed'}
+        } finally { $direct.Dispose() }
+    } finally {
+        $remember.SetValue($current,$history)
+        $cache.SetValue($null,$old)
+        $folder=Get-Item -LiteralPath $work
+        if ($folder.Parent.FullName -eq $root -and $folder.Name -match '^du-tools-[0-9a-f]{32}$' -and
+                !($folder.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            Remove-Item -LiteralPath $folder.FullName -Force -Recurse
+        }
+    }
+    'Workspace tests passed for temporary shell registration, direct extraction, diagnostics, progress and isolated cache cleanup.'
+}
+
 function Assert-BatchPackaging($Dialog, $DialogType) {
     $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('directunzip-ui-pack-' + [Guid]::NewGuid().ToString('N'))
     [IO.Directory]::CreateDirectory($testRoot) > $null
@@ -183,7 +275,7 @@ try {
             $bytesMethod.Invoke($null, @($meter, [long]2048, [long]4096))
             [Windows.Forms.Application]::DoEvents()
             if ($sample.Percent -ne 50 -or $sample.Detail -notmatch '/秒 · 约剩 .+ 秒') {
-                throw 'The transfer meter failed to report speed and remaining time.'
+                throw "The transfer meter failed to report speed and remaining time: $($sample.Percent) $($sample.Detail)"
             }
             $writing = $meterType.GetMethod('Writing', [Reflection.BindingFlags]'Static,NonPublic')
             $writing.Invoke($null, @($meter, [long]0, [long]5GB))
@@ -208,6 +300,16 @@ try {
             $shelf = $app.GetType('DirectUnzip.GameShelf',$true).GetConstructors($windowFlags)[0].Invoke([object[]]::new(1))
             try {
                 $shelf.Show($form)
+                $art = [IO.Path]::GetFullPath((Join-Path $ReleaseRoot '../android/res/drawable-nodpi/jiedu.png'))
+                if ([IO.File]::Exists($art)) {
+                    $shelf.GetType().GetField('paths',$windowFlags).GetValue($shelf).Add([IO.Path]::GetDirectoryName($art))
+                    $shelf.GetType().GetField('covers',$windowFlags).GetValue($shelf).Add($art)
+                    $shelf.GetType().GetMethod('RefreshShelf',$windowFlags).Invoke($shelf,@($false))
+                    $view=$shelf.GetType().GetField('shelf',$windowFlags).GetValue($shelf)
+                    if ($view.Items[$view.Items.Count-1].Text -ne 'drawable-nodpi' -or $view.LargeImageList.Images.Count -ne $view.Items.Count) {
+                        throw 'Game shelf artwork or title missing'
+                    }
+                }
                 $shelf.Size=$shelf.MinimumSize
                 Assert-ControlsFit $shelf @('添加游戏','选择封面','备份存档','恢复到新目录','运行环境','闪退诊断','保存文件清单','核对文件')
             } finally { $shelf.Dispose() }
@@ -321,6 +423,7 @@ try {
                 (Get-Controls $batch | Where-Object Text -CEQ '移除').PerformClick()
                 if ($rows.Items.Count -ne 1) {throw 'Pending task failed to leave queue'}
             } finally { $batch.Dispose() }
+            Assert-WorkspaceTools $app $form $zip $windowFlags
         } finally { $form.Dispose() }
     }
 } finally { Remove-Item -LiteralPath $zip -Force }

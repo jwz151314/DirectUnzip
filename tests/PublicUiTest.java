@@ -1,0 +1,346 @@
+package cn.directunzip.mobile;
+
+import android.app.*;
+import android.content.*;
+import android.net.Uri;
+import android.os.*;
+import android.provider.DocumentsContract;
+import android.view.*;
+import android.widget.*;
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.*;
+import org.junit.*;
+import static org.junit.Assert.*;
+import org.junit.runner.RunWith;
+import org.robolectric.*;
+import org.robolectric.android.controller.ActivityController;
+import org.robolectric.annotation.Config;
+import org.robolectric.shadows.*;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk=35, packageName="cn.directunzip.publicapp",qualifiers="zh-rCN-w360dp-h740dp")
+public class PublicUiTest {
+    MainActivity app;
+    ActivityController<MainActivity> ctl;
+    SharedPreferences prefs;
+    private static final String AUTH="test.documents";
+    private File root;
+    private static Uri tree(String id) {return DocumentsContract.buildTreeDocumentUri(AUTH,id);}
+    private static Uri doc(String id) {return DocumentsContract.buildDocumentUri(AUTH,id);}
+    private File file(String name) {return new File(root,name);}
+    private void pick(int code,Uri uri) {app.onActivityResult(code,Activity.RESULT_OK,new Intent().setData(uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION));}
+    private void idle() throws Exception {
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        CountDownLatch done=new CountDownLatch(1);
+        app.background(done::countDown);
+        assertTrue(done.await(20,TimeUnit.SECONDS));
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+    }
+    TextView status() throws Exception {
+        java.lang.reflect.Field f=MainActivity.class.getDeclaredField("status");
+        f.setAccessible(true);
+        return (TextView)f.get(app);
+    }
+    @Before public void before() {
+        ctl=Robolectric.buildActivity(MainActivity.class).setup();
+        app=ctl.get();
+        prefs=app.getSharedPreferences("direct-unzip",0);
+        prefs.edit().putBoolean("notificationAsked",true).apply();
+        root=new File(app.getFilesDir(),"sandbox");
+        root.mkdirs();
+        Docs provider=new Docs();
+        provider.root=root;
+        android.content.pm.ProviderInfo info=new android.content.pm.ProviderInfo();
+        info.authority=AUTH;
+        provider.attachInfo(app,info);
+        ShadowContentResolver.registerProviderInternal(AUTH,provider);
+    }
+    @After public void close() {
+        if (ctl!=null) ctl.pause().stop().destroy();
+    }
+    static TextView search(View v,String text) {
+        if (v instanceof TextView && ((TextView)v).getText().toString().equals(text)) return (TextView)v;
+        if (v instanceof ViewGroup) {
+            ViewGroup g=(ViewGroup)v;
+            for(int i=0;i<g.getChildCount();i++) {
+                TextView hit=search(g.getChildAt(i),text);
+                if(hit!=null)return hit;
+            }
+        }
+        return null;
+    }
+    TextView find(String text) {
+        TextView hit=search(app.getWindow().getDecorView(),text);
+        assertNotNull(text,hit);
+        return hit;
+    }
+    @Test public void home() {
+        assertEquals("cn.directunzip.publicapp",app.getPackageName());
+        assertTrue(find("游戏资源库").performClick());
+        AlertDialog shelf=ShadowAlertDialog.getLatestAlertDialog();
+        assertNotNull(search(shelf.getWindow().getDecorView(),"添加游戏文件夹"));
+        shelf.dismiss();
+        assertTrue(find("工具与外观").performClick());
+        AlertDialog tools=ShadowAlertDialog.getLatestAlertDialog();
+        assertEquals(8,tools.getListView().getAdapter().getCount());
+        tools.dismiss();
+        assertTrue(find("封装成视频").performClick());
+        AlertDialog video=ShadowAlertDialog.getLatestAlertDialog();
+        assertTrue(((CheckBox)search(video.getWindow().getDecorView(),"完成后自动校验")).isChecked());
+        assertNotNull(search(video.getWindow().getDecorView(),"估算大小与时间"));
+        video.dismiss();
+    }
+    static class Docs extends ContentProvider {
+        File root;
+        @Override public boolean onCreate(){return true;}
+        private File local(Uri u) {
+            String id=DocumentsContract.getDocumentId(u);
+            if(id.contains("..")||id.startsWith("/")||id.contains(":")) throw new IllegalArgumentException(id);
+            return new File(root,id);
+        }
+        @Override public android.database.Cursor query(Uri u, String[] columns,String s,String[] a,String sort) {
+            android.database.MatrixCursor out=new android.database.MatrixCursor(columns);
+            File item=local(u);
+            File[] files="children".equals(u.getLastPathSegment()) ? item.listFiles():new File[]{item};
+            if(files==null) return null;
+            for(File f:files){
+                android.database.MatrixCursor.RowBuilder row=out.newRow();
+                for(String c:columns) {
+                    if(c.equals("document_id")) row.add(root.toPath().relativize(f.toPath()).toString().replace('\\','/'));
+                    else if(c.equals("_display_name")) row.add(f.getName());
+                    else if(c.equals("_size")) row.add(f.length());
+                    else if(c.equals("mime_type")) row.add(f.isDirectory()?"vnd.android.document/directory":"application/octet-stream");
+                    else row.add(null);
+                }
+            }
+            return out;
+        }
+        @Override public ParcelFileDescriptor openFile(Uri uri,String mode) throws FileNotFoundException {
+            return ParcelFileDescriptor.open(local(uri), ParcelFileDescriptor.parseMode(mode));
+        }
+        @Override public Bundle call(String method,String arg,Bundle data) {
+            Uri u=data.getParcelable("uri");
+            File f=local(u);
+            Bundle result=new Bundle();
+            String name=data.getString("_display_name");
+            try {
+                if(method.equals("android:createDocument")){
+                    f=new File(f,name);
+                    if("vnd.android.document/directory".equals(data.getString("mime_type")))assertTrue(f.mkdir());
+                    else assertTrue(f.createNewFile());
+                } else if (method.equals("android:renameDocument")){
+                    File out=new File(f.getParentFile(),name);
+                    assertTrue(f.renameTo(out));
+                    f=out;
+                } else if(method.equals("android:deleteDocument")) {assertTrue(f.delete());return result;}
+                else throw new AssertionError(method);
+                result.putParcelable("uri",DocumentsContract.buildDocumentUriUsingTree(u,
+                        root.toPath().relativize(f.toPath()).toString().replace('\\','/')));
+                return result;
+            } catch(IOException e) {throw new IllegalStateException(e);}
+        }
+        @Override public String getType(Uri uri){return "application/octet-stream";}
+        @Override public Uri insert(Uri uri,ContentValues values){throw new UnsupportedOperationException();}
+        @Override public int delete(Uri uri,String s,String[] args){throw new UnsupportedOperationException();}
+        @Override public int update(Uri uri,ContentValues v,String s,String[] args){throw new UnsupportedOperationException();}
+    }
+    @Test public void backups() throws Exception {
+        assertTrue(file("game/save/empty").mkdirs());
+        file("backups").mkdir(); file("restored").mkdir();
+        byte[] bytes={9,8,7};
+        java.nio.file.Files.write(file("game/save/slot.sav").toPath(),bytes);
+        pick(43,tree("game/save"));pick(45,tree("backups"));idle();
+        File[] list=file("backups").listFiles();
+        assertEquals(status().getText().toString(),1,list.length);
+        assertTrue(list[0].getName().startsWith("Backup-"));
+        assertTrue(new File(list[0],"empty").isDirectory());
+        java.nio.file.Files.write(file("game/save/slot.sav").toPath(),new byte[]{6});
+        pick(44,tree("backups/"+list[0].getName()));pick(45,tree("restored"));idle();
+        File copy=file("restored").listFiles()[0];
+        assertTrue(copy.getName().startsWith("Restored-"));
+        assertArrayEquals(bytes,java.nio.file.Files.readAllBytes(new File(copy,"slot.sav").toPath()));
+        assertEquals(1,file("game/save/slot.sav").length());
+        assertEquals("Save stopped at 99%",100,((ProgressBar)field("progress")).getProgress());
+    }
+    @Test public void nestedBackup() throws Exception {
+        file("game/save/backups").mkdirs();
+        java.nio.file.Files.write(file("game/save/slot.sav").toPath(),new byte[]{1,2,3});
+        pick(43,tree("game/save"));pick(45,tree("game/save/backups"));idle();
+        assertEquals(0,file("game/save/backups").list().length);
+    }
+    @Test public void libraryTheme() throws Exception {
+        file("game").mkdir();
+        pick(40,tree("game"));
+        assertNotNull(search(ShadowAlertDialog.getLatestAlertDialog().getWindow().getDecorView(),"game"));
+        assertTrue(prefs.getStringSet("games",Collections.emptySet()).contains(tree("game").toString()));
+        ShadowAlertDialog.getLatestAlertDialog().dismiss();
+        app.code.setText("test");
+        find("深色模式").performClick();
+        assertEquals("test",app.code.getText().toString());
+        assertTrue(prefs.getBoolean("dark",false));
+        find("工具与外观").performClick();
+        Shadows.shadowOf(ShadowAlertDialog.getLatestAlertDialog()).clickOnItem(3);
+        Shadows.shadowOf(ShadowAlertDialog.getLatestAlertDialog()).clickOnItem(1);
+        assertEquals(0xff2457ab,prefs.getInt("accent",0));
+    }
+    @Test public void cleanup() throws Exception {
+        File junk=new File(app.getCacheDir(),"directunzip-input-test.tmp");
+        File unrelated=new File(app.getCacheDir(),"unrelated.tmp");
+        File part=ResumeOutput.location(TransferPolicy.directory(app),"fixture");
+        part.getParentFile().mkdirs(); part.createNewFile(); junk.createNewFile(); unrelated.createNewFile();
+        find("工具与外观").performClick();
+        Shadows.shadowOf(ShadowAlertDialog.getLatestAlertDialog()).clickOnItem(7);
+        ShadowAlertDialog.getLatestAlertDialog().getButton(-1).performClick();
+        idle();
+        assertFalse("junk "+status().getText(),junk.exists()); assertFalse("part "+status().getText(),part.exists()); assertTrue(unrelated.exists());
+    }
+    private Object field(String name) throws Exception {
+        java.lang.reflect.Field f=MainActivity.class.getDeclaredField(name);
+        f.setAccessible(true);
+        return f.get(app);
+    }
+    @Test public void progress() throws Exception {
+        TextView overlay=(TextView)field("overlay");
+        app.beginTransfer("运行测试",task -> {
+            task.startItem("解压",0,1);
+            task.progress(55);
+            return ()->{};
+        });
+        assertEquals(View.VISIBLE,overlay.getVisibility());
+        assertTrue(overlay.performClick());
+        assertEquals(View.GONE,overlay.getVisibility());
+        idle();
+        assertEquals(View.GONE,overlay.getVisibility());
+        find("工具与外观").performClick();
+        Shadows.shadowOf(ShadowAlertDialog.getLatestAlertDialog()).clickOnItem(6);
+        app.beginTransfer("关闭浮条",task -> ()->{});
+        assertEquals(View.GONE,overlay.getVisibility());
+        idle();
+    }
+
+    @Test public void videoAndParts() throws Exception {
+        String hex="000000146674797069736f6d0000000069736f6d0000002c6d6f6f76000000247472616b0000001c6d6469610000001468646c72000000000000000076696465000000096d64617400";
+        byte[] cover=new byte[hex.length()/2];
+        for(int i=0;i<cover.length;i++) cover[i]=(byte)Integer.parseInt(hex.substring(2*i,2*i+2),16);
+        byte[] payload=new byte[32769]; new Random(17).nextBytes(payload);
+        java.nio.file.Files.write(file("cover.mp4").toPath(),cover);
+        java.nio.file.Files.write(file("readme.txt").toPath(),payload);
+        file("movie.mp4").createNewFile();
+        find("封装成视频").performClick();
+        AlertDialog dlg=ShadowAlertDialog.getLatestAlertDialog();
+        pick(3,doc("readme.txt"));pick(4,doc("cover.mp4"));
+        search(dlg.getWindow().getDecorView(),"估算大小与时间").performClick();
+        idle();
+        AlertDialog estimate=ShadowAlertDialog.getLatestAlertDialog();
+        String summary=Shadows.shadowOf(estimate).getMessage().toString();
+        assertTrue(summary,summary.contains("成品约"));
+        estimate.dismiss();
+        ((EditText)field("packCode")).setText("test-only");
+        dlg.getButton(-1).performClick();
+        pick(5,doc("movie.mp4"));
+        idle();
+        AlertDialog result=ShadowAlertDialog.getLatestAlertDialog();
+        String msg=Shadows.shadowOf(result).getMessage().toString();
+        assertTrue(msg,msg.contains("自动校验通过 1 个"));
+        result.dismiss();
+        assertTrue(file("vol").mkdir());
+        ArchiveEngine.Cancellation task=()->{};
+        int count=AndroidFiles.splitVideo(app,doc("movie.mp4"),tree("vol"),12000,task);
+        assertEquals(3,count);
+        List<Uri> files=new ArrayList<>();
+        List<String> labels=Arrays.asList(file("vol").list());
+        labels.sort(Collections.reverseOrder());
+        for(String label:labels) files.add(doc("vol/"+label));
+        try (AndroidFiles.ArchiveInput joined=AndroidFiles.openVolumes(app,files,new VolumeSet(labels),task)) {
+            assertEquals(1,joined.verifyAll("test-only",p->{},task));
+        }
+        assertEquals(0,app.getCacheDir().listFiles(f->f.getName().startsWith("parts-")).length);
+    }
+
+    @Test public void warningAndRecovery() throws Exception {
+        java.util.zip.ZipOutputStream zip=new java.util.zip.ZipOutputStream(new FileOutputStream(file("bad.zip")));
+        for(String name:new String[]{"program.exe","good.txt"}) {
+            byte[] bytes=new byte[]{1,2,3};
+            java.util.zip.CRC32 crc=new java.util.zip.CRC32(); crc.update(bytes);
+            java.util.zip.ZipEntry item=new java.util.zip.ZipEntry(name);
+            item.setMethod(0);item.setSize(3);item.setCompressedSize(3);item.setCrc(crc.getValue());
+            zip.putNextEntry(item);zip.write(bytes);zip.closeEntry();
+        }
+        zip.close();
+        try (RandomAccessFile data=new RandomAccessFile(file("bad.zip"),"rw")) {
+            data.seek(30+"program.exe".length());data.write(9);
+        }
+        pick(1,doc("bad.zip"));idle();
+        String preview=((TextView)field("preview")).getText().toString();
+        assertTrue(preview+" "+status().getText(),preview.contains("程序或脚本"));
+        app.recover();idle();
+        assertEquals(Collections.singleton("good.txt"),field("selection"));
+    }
+    private AlertDialog dialog() {return ShadowAlertDialog.getLatestAlertDialog();}
+    private void gameAction(int index) {
+        search(dialog().getWindow().getDecorView(),"game").performClick();
+        Shadows.shadowOf(dialog()).clickOnItem(index);
+    }
+    @Test public void imagesAndIndex() throws Exception {
+        file("game").mkdir();
+        java.nio.file.Files.write(file("game/data").toPath(),new byte[]{3,4});
+        android.graphics.Bitmap pic=android.graphics.Bitmap.createBitmap(24,18,android.graphics.Bitmap.Config.ARGB_8888);
+        try(FileOutputStream image=new FileOutputStream(file("sample.png"))) {
+            assertTrue(pic.compress(android.graphics.Bitmap.CompressFormat.PNG,100,image));
+        }
+        pick(42,doc("sample.png"));idle();
+        FrameLayout container=(FrameLayout)((ViewGroup)app.findViewById(android.R.id.content)).getChildAt(0);
+        assertTrue(container.getChildAt(0) instanceof ImageView);
+        assertNotNull(((ImageView)container.getChildAt(0)).getDrawable());
+        pick(40,tree("game"));
+        gameAction(1);pick(41,doc("sample.png"));idle();
+        ViewGroup row=(ViewGroup)search(dialog().getWindow().getDecorView(),"game").getParent();
+        assertEquals(24,((ImageView)row.getChildAt(0)).getDrawable().getIntrinsicWidth());
+        gameAction(3);
+        dialog().getButton(-1).performClick();idle();
+        assertTrue(status().getText().toString(),Shadows.shadowOf(dialog()).getMessage().toString().contains("已保存 1"));
+        dialog().dismiss();
+        java.nio.file.Files.write(file("game/data").toPath(),new byte[]{1,2});
+        find("游戏资源库").performClick();
+        gameAction(4);idle();
+        assertTrue(Shadows.shadowOf(dialog()).getMessage().toString().contains("变化 1"));
+        dialog().dismiss();
+        find("游戏资源库").performClick();gameAction(2);
+        assertTrue(file("game/data").exists());
+        assertTrue(prefs.getStringSet("games",Collections.emptySet()).isEmpty());
+        dialog().dismiss();
+    }
+    @Test public void volumeCancelAndFailure() throws Exception {
+        file("vol").mkdir();
+        java.nio.file.Files.write(file("x.mp4").toPath(),new byte[65537]);
+        int[] calls={0};
+        try {
+            AndroidFiles.splitVideo(app,doc("x.mp4"),tree("vol"),4000,()->{
+                if(++calls[0]==4)throw new InterruptedIOException();
+            });
+            fail("cancel ignored");
+        } catch(InterruptedIOException expected){}
+        assertEquals(0,file("vol").list().length);
+        assertEquals(65537,file("x.mp4").length());
+        assertEquals(0,AndroidFiles.splitVideo(app,doc("x.mp4"),tree("vol"),65537,()->{}));
+        assertEquals(0,file("vol").list().length);
+    }
+    @Test public void bigWindowsVideo() throws Exception {
+        String folder=System.getProperty("video.case");
+        Assume.assumeNotNull(folder);
+        File[] parts=new File(folder).listFiles(f->f.getName().matches(".*[.]mp4[.]00[12]"));
+        assertEquals(2,parts.length);
+        List<Uri> files=new ArrayList<>();
+        List<String> names=new ArrayList<>();
+        for(File f:parts) {
+            java.nio.file.Files.copy(f.toPath(),file(f.getName()).toPath());
+            files.add(doc(f.getName())); names.add(f.getName());
+        }
+        try (AndroidFiles.ArchiveInput joined=AndroidFiles.openVolumes(app,files,new VolumeSet(names),()->{})){
+            assertEquals(101L*1024*1024,joined.inspect("fixture",()->{}).total);
+            assertEquals(1,joined.verifyAll("fixture",p->{},()->{}));
+        }
+    }
+}

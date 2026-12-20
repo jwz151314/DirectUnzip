@@ -20,6 +20,16 @@ final class GameSmoke {
         VideoEngine.SourceEntry added = new VideoEngine.SourceEntry("new",1,two.source);
         GameIntegrity.compare(index,java.util.Arrays.asList(one,lost),true,cancel);
         require(GameIntegrity.compare(index,java.util.Arrays.asList(two,added),false,cancel).contains("缺失 1 · 变化 1 · 新增 1"));
+        String original = new String(Files.readAllBytes(index.toPath()),"ISO-8859-1");
+        for (String badIndex:new String[]{"",original.replace("entries=2","entries=3"),"#SHA-256\nfile=broken"}) {
+            Files.write(index.toPath(),badIndex.getBytes("ISO-8859-1"));
+            try {
+                GameIntegrity.compare(index,java.util.Arrays.asList(one,lost),false,cancel);
+                throw new AssertionError("accepted malformed file index");
+            } catch (IOException expected) {require(expected.getMessage().contains("清单损坏"));}
+        }
+        Files.write(index.toPath(),original.replace(" entries=2","").getBytes("ISO-8859-1"));
+        require(GameIntegrity.compare(index,java.util.Arrays.asList(one,lost),false,cancel).contains("缺失 0 · 变化 0 · 新增 0"));
         byte[] sample = new byte[8199];
         new java.util.Random(5).nextBytes(sample);
         ByteArrayOutputStream joined = new ByteArrayOutputStream();

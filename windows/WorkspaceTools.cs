@@ -81,15 +81,7 @@ namespace DirectUnzip
                 if (batch!=null && !batch.IsDisposed && batch.Busy) throw new IOException("请等待队列结束。");
                 if (MessageBox.Show(this,"清理本应用的断点和过期的引擎临时文件？断点无法恢复。","清理缓存",MessageBoxButtons.OKCancel)!=DialogResult.OK) return;
                 PublicTransfers.Clear();
-                foreach (var dir in new DirectoryInfo(Path.GetTempPath()).EnumerateDirectories("directunzip-7z-*"))
-                {
-                    if (!System.Text.RegularExpressions.Regex.IsMatch(dir.Name,"^directunzip-7z-[a-f0-9]{32}$") ||
-                        dir.LastWriteTimeUtc>DateTime.UtcNow.AddDays(-1) || (dir.Attributes&FileAttributes.ReparsePoint)!=0) continue;
-                    try {
-                        foreach (string name in new[]{"7z.exe","7z.dll"}) File.Delete(Path.Combine(dir.FullName,name));
-                        dir.Delete(false);
-                    } catch (IOException) { }
-                }
+                GameTools.ClearEngines(Path.GetTempPath());
                 SetStatus("已清理断点和可删除的过期引擎文件。");
             });
             menu.Items.Add(new ToolStripSeparator());

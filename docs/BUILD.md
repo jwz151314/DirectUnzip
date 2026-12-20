@@ -30,6 +30,14 @@ $env:ANDROID_HOME = 'C:\Android\Sdk'
 
 ## 安卓界面测试
 
+在 Windows 完成双端构建后，可以用 Robolectric 4.14.1 运行 Android 15 模拟测试。脚本会编译当前 Java 源码，加载 APK 资源和应用清单，使用临时文档目录验证存档、文件核对、封装、恢复和界面交互。Windows 会生成 101 MiB 的测试文件，按 100 MiB 分卷，再由安卓代码校验。
+
+```powershell
+./tests/Test-AndroidFeatures.ps1 -JdkDir $env:JAVA_HOME -PlatformJar "$env:ANDROID_HOME/platforms/android-35/android.jar"
+```
+
+首次运行从 Maven Central 和 Google Maven 获取依赖并核对 `tests/robolectric.lock` 中的 SHA-256。缓存齐全后可加 `-Offline`。模拟测试不会安装 APK。要检查真实设备上的系统文件选择器和通知栏，请另行执行下面的设备测试。
+
 使用专用模拟器。测试会在指定设备上安装构建的 APK、打开界面和切换主题。设备序列号可通过 adb devices 查询。
 
 ```powershell
