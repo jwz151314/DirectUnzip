@@ -74,6 +74,18 @@ final class AndroidShelf {
             end.setOnClickListener(v->{dialog.dismiss();play(Uri.parse(prefs.getString("playing","")));});
             body.addView(end,MainActivity.wide());
         }
+        if(!prefs.contains("playing")) {
+            String mode=prefs.getBoolean("autoClock",false)?"自动 · "+PlayClock.minutes(prefs)+" 分钟":"手动";
+            Button timer=app.button("游戏计时 · "+mode,false);
+            timer.setOnClickListener(v->{dialog.dismiss();timerSettings();});
+            body.addView(timer,MainActivity.wide());
+            if(prefs.contains("playResult")) {
+                TextView result=new TextView(app);
+                result.setText(prefs.getString("playResult",""));
+                result.setPadding(0,app.dp(8),0,app.dp(8));
+                body.addView(result,MainActivity.wide());
+            }
+        }
         for (String key:games()) {
             Uri game=Uri.parse(key);
             LinearLayout row=new LinearLayout(app);
@@ -105,6 +117,8 @@ final class AndroidShelf {
                             .setPositiveButton("保存",(a,b)->integrity(game,true)).setNegativeButton("取消",null).show();
                     else if (i==4) integrity(game,false);
                     else if (i==5) findSaves(game);
+                    else if ((i==6 || i==7) && key.equals(prefs.getString("playing","")))
+                        app.setStatus("请结束游玩后再修改关联或备份。",true);
                     else if (i==6) bind(game,false);
                     else if (i==7) autoBackup(game);
                     else {
@@ -130,6 +144,16 @@ final class AndroidShelf {
         Button scan=app.button("批量扫描添加",false);
         scan.setOnClickListener(v->{dialog.dismiss();pick(SCAN,false);});
         body.addView(scan,MainActivity.wide());
+        if(prefs.contains("playToken")) {
+            SharedPreferences.OnSharedPreferenceChangeListener listener=(s,key)->{
+                if("playToken".equals(key) && dialog.isShowing() && !app.isDestroyed()) {
+                    dialog.dismiss();
+                    show();
+                }
+            };
+            prefs.registerOnSharedPreferenceChangeListener(listener);
+            dialog.setOnDismissListener(d->prefs.unregisterOnSharedPreferenceChangeListener(listener));
+        }
         dialog.show();
     }
 
@@ -190,10 +214,83 @@ final class AndroidShelf {
         });
     }
 
+    private void timerSettings() {
+        String[] options={"手动计时","自动 · 离开 1 分钟后结束","自动 · 离开 3 分钟后结束",
+                "自动 · 离开 5 分钟后结束","自动 · 离开 10 分钟后结束"};
+        int index=0;
+        if(prefs.getBoolean("autoClock",false))
+            for(int i=0;i<PlayClock.MINUTES.length;i++) if(PlayClock.MINUTES[i]==PlayClock.minutes(prefs)) index=i+1;
+        new AlertDialog.Builder(app).setTitle("游戏计时模式")
+                .setSingleChoiceItems(options,index,(d,i)->{
+                    d.dismiss();
+                    if(i==0) {prefs.edit().putBoolean("autoClock",false).apply();show();return;}
+                    new AlertDialog.Builder(app).setTitle(options[i])
+                        .setMessage("仅检测从资源库启动的游戏。需允许使用情况访问和计时通知。切应用或锁屏会暂停，超时后按离开时间结算，即使游戏仍在后台。"+
+                                "\n\n仅在本机处理，不记录其他应用的使用历史。需要备份时，请在游戏菜单单独开启「结束游玩时备份」。")
+                        .setPositiveButton("启用",(a,b)->{
+                            prefs.edit().putBoolean("autoClock",true).putInt("awayMinutes",PlayClock.MINUTES[i-1]).apply();
+                            if(ready(null)) show();
+                        }).setNegativeButton("取消",(a,b)->show()).show();
+                }).setNegativeButton("返回",(d,i)->show()).show();
+    }
+
+    private boolean ready(Uri game) {
+        boolean usage=PlayService.allowed(app);
+        if(usage && PlayService.notifications(app)) return true;
+        AlertDialog.Builder prompt=new AlertDialog.Builder(app).setTitle(usage?"允许游戏计时通知":"允许使用情况访问")
+                .setMessage(usage?"自动模式需要常驻通知来显示时长和结束按钮。授权后请回到资源库重新启动游戏。":
+                        "请在系统设置中允许「解读」访问使用情况，以判断游戏是否在前台。授权后请返回资源库启动游戏。")
+                .setPositiveButton(usage?"设置通知":"前往设置",(d,i)->{
+                    try {
+                        if(!usage) app.startActivity(new Intent(android.provider.Settings.ACTION_USAGE_ACCESS_SETTINGS));
+                        else if(android.os.Build.VERSION.SDK_INT>=33 && app.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                                !=android.content.pm.PackageManager.PERMISSION_GRANTED && !prefs.getBoolean("timerAsked",false)) {
+                            prefs.edit().putBoolean("timerAsked",true).apply();
+                            app.requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},119);
+                        } else app.startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,app.getPackageName()));
+                    } catch(RuntimeException unavailable) {app.setStatus("请在系统设置中手动授权，或改用手动计时。",true);}
+                }).setNegativeButton("取消",null);
+        if(game!=null) prompt.setNeutralButton("本次手动计时",(d,i)->manual(game));
+        prompt.show();
+        return false;
+    }
+
+    private void startAuto(Uri game,ComponentName component,String baseline) {
+        if(app.isFinishing() || app.isDestroyed() || !ready(game)) return;
+        try {
+            PlayService.begin(app,prefs,game,component,baseline);
+            app.setStatus("自动计时已开启，可从通知栏结束游玩。",false);
+        } catch(RuntimeException e) {app.setStatus("无法启动自动计时，请检查关联应用或改用手动模式。",true);}
+    }
+
+    private void manual(Uri game) {
+        ComponentName component=ComponentName.unflattenFromString(prefs.getString("app:"+game,""));
+        if(component==null || prefs.contains("playing")) return;
+        try {
+            app.startActivity(GameLibrary.launch(component));
+            prefs.edit().putString("playing",game.toString()).putLong("started",System.currentTimeMillis()).apply();
+            app.setStatus("计时中，退出游戏后请回到资源库点「结束游玩」。",false);
+        } catch(RuntimeException e) {
+            prefs.edit().remove("app:"+game).apply();
+            app.setStatus("应用无法启动，请重新关联已安装的游戏。",true);
+        }
+    }
+
     private void play(Uri game) {
         String running=prefs.getString("playing","");
         if(!running.isEmpty()) {
             Uri active=Uri.parse(running);
+            String id=prefs.getString("playToken",null);
+            if(id!=null) {
+                new AlertDialog.Builder(app).setTitle("自动计时 · "+prefs.getString("game:"+active,"游戏"))
+                        .setMessage("已记录 "+GameLibrary.duration(prefs.getLong("playElapsed",0))+
+                                "\n离开游戏 "+PlayClock.minutes(prefs)+" 分钟后自动结束。手动结束前请先在游戏中保存。")
+                        .setPositiveButton("结束游玩",(d,i)->PlayService.command(app,id,false))
+                        .setNeutralButton("放弃本次",(d,i)->PlayService.command(app,id,true))
+                        .setNegativeButton("继续计时",null).show();
+                return;
+            }
             long elapsed=Math.max(0,System.currentTimeMillis()-prefs.getLong("started",0));
             new AlertDialog.Builder(app).setTitle("结束游玩 · "+prefs.getString("game:"+active,"游戏"))
                 .setMessage("本次计时 "+GameLibrary.duration(elapsed)+"。请先保存并退出游戏。"+
@@ -210,14 +307,14 @@ final class AndroidShelf {
         }
         ComponentName component=ComponentName.unflattenFromString(prefs.getString("app:"+game,""));
         if(component==null) {bind(game,true);return;}
-        try {
-            app.startActivity(GameLibrary.launch(component));
-            prefs.edit().putString("playing",game.toString()).putLong("started",System.currentTimeMillis()).apply();
-            app.setStatus("计时中，退出游戏后请回到资源库点「结束游玩」。",false);
-        } catch (RuntimeException e) {
-            prefs.edit().remove("app:"+game).apply();
-            app.setStatus("应用无法启动，请重新关联已安装的游戏。",true);
-        }
+        if(!prefs.getBoolean("autoClock",false)) {manual(game);return;}
+        if(!ready(game)) return;
+        String target=prefs.getString("auto:"+game,"");
+        if(target.isEmpty()) startAuto(game,component,"");
+        else app.begin("正在记录启动前的存档…",task->{
+            String baseline=SaveBackup.fingerprint(app,prefs,game,Uri.parse(target),task);
+            return ()->startAuto(game,component,baseline);
+        });
     }
 
     private void autoBackup(Uri game) {
@@ -426,42 +523,11 @@ final class AndroidShelf {
     private void snapshot(Uri from, Uri to,boolean restore,SaveSearch.Folder selection,boolean automatic) {
         app.beginTransfer("正在整理存档…",task -> {
             task.startItem(restore ? "恢复存档" : "备份存档",0,1);
-            SaveSearch.Folder match=selection;
-            if(automatic) {
-                String memory=prefs.getString(SaveHints.key(from),"");
-                match=GameLibrary.remembered(SaveSearch.detect(app,from,task,null,memory),memory);
-                if(!prefs.getString("scope:"+from,"").equals(GameLibrary.scope(match)+":"+memory))
-                    throw new IOException("备份范围已变化，请重新设置结束备份。");
-            }
+            SaveSearch.Folder match=automatic?SaveBackup.remembered(app,prefs,from,task):selection;
             List<VideoEngine.SourceEntry> entries=AndroidFiles.saveSources(app,from,to,task,match);
-            long total=0,done=0;
-            int count=0;
-            for (VideoEngine.SourceEntry entry:entries) if (entry.source!=null) {total=Math.addExact(total,entry.size);count++;}
-            if (count==0) throw new IOException("没有找到存档文件。");
-            byte[] buffer=new byte[131072];
-            try (AndroidFiles.Tree tree=new AndroidFiles.Tree(app.getContentResolver(),to)) {
-                for (VideoEngine.SourceEntry entry:entries) {
-                    task.check();
-                    String full=new String(entry.name,java.nio.charset.StandardCharsets.UTF_8);
-                    String name=full.substring(full.indexOf('/')+1);
-                    if (name.isEmpty()) continue;
-                    if (entry.source==null) {tree.directory(name.substring(0,name.length()-1));continue;}
-                    try (InputStream input=entry.source.open(); OutputStream output=tree.file(name)) {
-                        long left=entry.size;
-                        for (int n;(n=input.read(buffer))!=-1;) {
-                            task.check();
-                            if (n>left) throw new IOException("来源文件已变化。");
-                            output.write(buffer,0,n); left-=n; done+=n;
-                            task.progress((int)(99.0*done/Math.max(total,1)));
-                        }
-                        if (left!=0) throw new IOException("存档读取不完整。");
-                    }
-                }
-                task.check();
-                String name=tree.publish((restore?"Restored-":"Backup-")+System.currentTimeMillis());
-                task.progress(100);
-                return ()->app.setStatus("存档已复制到 "+name+"，原文件未覆盖。",false);
-            }
+            String name=SaveBackup.copy(app,to,entries,restore,task,task::progress);
+            task.progress(100);
+            return ()->app.setStatus("存档已复制到 "+name+"，原文件未覆盖。",false);
         });
     }
 }

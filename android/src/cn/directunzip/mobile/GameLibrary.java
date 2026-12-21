@@ -91,7 +91,7 @@ final class GameLibrary {
         return seconds/3600+" 小时 "+seconds/60%60+" 分 "+seconds%60+" 秒";
     }
     static long finish(SharedPreferences prefs,Uri game,long now,boolean keep) {
-        if(!game.toString().equals(prefs.getString("playing",""))) return 0;
+        if(prefs.contains("playToken") || !game.toString().equals(prefs.getString("playing",""))) return 0;
         long elapsed=Math.max(0,now-prefs.getLong("started",now));
         SharedPreferences.Editor edit=prefs.edit().remove("playing").remove("started");
         if(keep) edit.putLong("played:"+game,prefs.getLong("played:"+game,0)+elapsed);

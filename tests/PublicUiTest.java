@@ -575,6 +575,178 @@ public class PublicUiTest {
         assertEquals("0 小时 1 分 5 秒",GameLibrary.duration(65000));
     }
 
+    @Test public void pauseOnSwitchAndLockAndHonorEveryTimeout() {
+        for(int minutes:new int[]{1,3,5,10}) {
+            PlayClock clock=new PlayClock("example.play",1000,minutes);
+            assertFalse(clock.expired(1000000));
+            clock.event(1,"example.play","A",1200);
+            clock.event(1,"example.play","B",1500);
+            clock.event(2,"example.play","A",1600);
+            assertTrue(clock.running);
+            clock.event(1,"other",null,2200);
+            assertFalse(clock.running);
+            assertEquals(1000,clock.elapsed(3000));
+            clock.event(1,"example.play","B",3500);
+            assertTrue(clock.running);
+            clock.event(android.app.usage.UsageEvents.Event.SCREEN_NON_INTERACTIVE,"android",null,4000);
+            clock.sample(5000,true);
+            assertEquals(1500,clock.elapsed(5000));
+            clock.sample(6000,false);
+            assertTrue(clock.running);
+            clock.event(2,"example.play","B",8000);
+            clock.event(1,"example.play","B",5000); // ignored if before cursor
+            clock.sample(8500,false);
+            assertFalse(clock.expired(8000+minutes*60000L-1));
+            assertTrue(clock.expired(8000+minutes*60000L));
+            assertEquals(3500,clock.elapsed(8000+minutes*60000L));
+        }
+    }
+
+    @Test public void sleepingPhoneDoesNotMergeTwoSessions() {
+        PlayClock clock=new PlayClock("game",0,1);
+        clock.event(1,"game","Main",1000);
+        clock.event(2,"game","Main",4000);
+        clock.event(1,"game","Main",65000);
+        clock.sample(70000,false);
+        assertTrue(clock.expired(70000));
+        assertTrue(clock.front);
+        assertFalse(clock.running);
+        assertEquals(3000,clock.elapsed(70000));
+    }
+
+    @Test public void optInAndManualFallback() throws Exception {
+        Uri game=tree("game");
+        file("game").mkdirs();
+        prefs.edit().putString("app:"+game,"example.play/.Game").apply();
+        pick(40,game);idle();
+        search(dialog().getWindow().getDecorView(),"游戏计时 · 手动").performClick();
+        assertEquals(5,dialog().getListView().getCount());
+        Shadows.shadowOf(dialog()).clickOnItem(4);
+        dialog().getButton(-1).performClick();idle();
+        assertTrue(prefs.getBoolean("autoClock",false));
+        assertEquals(10,PlayClock.minutes(prefs));
+        dialog().dismiss();
+        find("游戏资源库").performClick();
+        search(dialog().getWindow().getDecorView(),"启动").performClick();
+        assertFalse(prefs.contains("playing"));
+        dialog().getButton(-3).performClick();idle();
+        assertTrue(prefs.contains("playing"));
+        assertFalse(prefs.contains("playToken"));
+        GameLibrary.finish(prefs,game,System.currentTimeMillis(),false);
+        find("游戏资源库").performClick();
+        search(dialog().getWindow().getDecorView(),"游戏计时 · 自动 · 10 分钟").performClick();
+        Shadows.shadowOf(dialog()).clickOnItem(0);
+        assertFalse(prefs.getBoolean("autoClock",true));
+    }
+
+    private String startSession(long since) {
+        Shadows.shadowOf(app.getSystemService(AppOpsManager.class)).setMode(AppOpsManager.OPSTR_GET_USAGE_STATS,
+                android.os.Process.myUid(),app.getPackageName(),AppOpsManager.MODE_ALLOWED);
+        assertTrue(PlayService.allowed(app));
+        PlayService.begin(app,prefs,tree("game"),new ComponentName("example.play","example.play.Game"),"");
+        prefs.edit().putLong("started",since).putInt("awayMinutes",1).apply();
+        return prefs.getString("playToken",null);
+    }
+
+    private void waitSession(boolean complete) throws Exception {
+        for(int i=0;i<680;i++) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            if(complete?!prefs.contains("playToken"):prefs.getLong("playElapsed",0)>0) return;
+            Thread.sleep(15);
+        }
+        fail("Session state: "+prefs.getString("playResult","pending"));
+    }
+
+    @Test public void sessionServiceTimeoutAndDuplicateEnd() throws Exception {
+        long now=System.currentTimeMillis();
+        String id=startSession(now-100000);
+        ShadowUsageStatsManager events=Shadows.shadowOf(app.getSystemService(android.app.usage.UsageStatsManager.class));
+        events.addEvent("example.play",now-95000,1);
+        events.addEvent("example.play",now-70000,2);
+        PlayService service=Robolectric.buildService(PlayService.class).create().get();
+        try {
+            service.onStartCommand(new Intent().putExtra("session",id),0,1);
+            waitSession(true);
+            assertEquals(25000,prefs.getLong("played:"+tree("game"),0));
+            assertFalse(PlayService.settle(prefs,id,25000,true,"duplicate"));
+            assertEquals(25000,prefs.getLong("played:"+tree("game"),0));
+        } finally {service.onDestroy();}
+    }
+
+    @Test public void serviceBacksUpOnlyAfterAwayDeadline() throws Exception {
+        fixture("game/save/one.sav");
+        file("out").mkdirs();
+        Uri game=tree("game"),target=tree("out");
+        SaveSearch.Folder hit=SaveSearch.find(app,game,()->{}).results.get(0);
+        String memory=SaveHints.remember(hit);
+        prefs.edit().putString(SaveHints.key(game),memory).putString("scope:"+game,GameLibrary.scope(hit)+":"+memory)
+                .putString("auto:"+game,target.toString()).apply();
+        String before=SaveBackup.fingerprint(app,prefs,game,target,()->{});
+        long now=System.currentTimeMillis();
+        String id=startSession(now-100000);
+        prefs.edit().putString("playBase",before).apply();
+        ShadowUsageStatsManager events=Shadows.shadowOf(app.getSystemService(android.app.usage.UsageStatsManager.class));
+        events.addEvent("example.play",now-90000,1);
+        events.addEvent("example.play",now-70000,2);
+        java.nio.file.Files.write(file("game/save/one.sav").toPath(),new byte[]{1,2,3});
+        PlayService service=Robolectric.buildService(PlayService.class).create().get();
+        try {
+            service.onStartCommand(new Intent().putExtra("session",id),0,1);
+            Thread.sleep(500);
+            assertEquals(0,file("out").list().length);
+            java.nio.file.Files.write(file("game/save/one.sav").toPath(),new byte[]{7,8,9});
+            waitSession(true);
+            assertEquals(20000,prefs.getLong("played:"+game,0));
+            assertEquals(prefs.getString("playResult",""),1,file("out").list().length);
+            File backup=new File(file("out").listFiles()[0],"one.sav");
+            assertArrayEquals(new byte[]{7,8,9},java.nio.file.Files.readAllBytes(backup.toPath()));
+        } finally {service.onDestroy();}
+    }
+
+    @Test public void notificationEndAppliesOnlyToItsSession() throws Exception {
+        long now=System.currentTimeMillis();
+        String id=startSession(now-30000);
+        ShadowUsageStatsManager events=Shadows.shadowOf(app.getSystemService(android.app.usage.UsageStatsManager.class));
+        events.addEvent("example.play",now-20000,1);
+        PlayService service=Robolectric.buildService(PlayService.class).create().get();
+        try {
+            service.onStartCommand(new Intent().putExtra("session",id),0,1);
+            waitSession(false);
+            Notification note=Shadows.shadowOf(service).getLastForegroundNotification();
+            assertEquals("结束游玩",note.actions[0].title.toString());
+            Intent end=Shadows.shadowOf(note.actions[0].actionIntent).getSavedIntent();
+            assertEquals(id,end.getStringExtra("session"));
+            service.onStartCommand(new Intent(end).putExtra("session","old"),0,2);
+            assertTrue(prefs.contains("playing"));
+            service.onStartCommand(end,0,3);
+            waitSession(true);
+            assertTrue(prefs.getLong("played:"+tree("game"),0)>=20000);
+        } finally {service.onDestroy();}
+    }
+
+    @Test public void automaticBackupSkipsUnchangedAndWaitsForStableContents() throws Exception {
+        fixture("game/save/one.sav");
+        file("out").mkdirs();
+        Uri game=tree("game"),target=tree("out");
+        SaveSearch.Folder hit=SaveSearch.find(app,game,()->{}).results.get(0);
+        String memory=SaveHints.remember(hit),scope=GameLibrary.scope(hit)+":"+memory;
+        prefs.edit().putString(SaveHints.key(game),memory).putString("scope:"+game,scope)
+                .putString("auto:"+game,target.toString()).apply();
+        String before=SaveBackup.fingerprint(app,prefs,game,target,()->{});
+        assertTrue(SaveBackup.changed(app,prefs,game,target,scope,before,()->{},1).contains("跳过"));
+        assertEquals(0,file("out").list().length);
+        java.nio.file.Files.write(file("game/save/one.sav").toPath(),new byte[]{1,2,3});
+        try {
+            SaveBackup.changed(app,prefs,game,target,"stale",before,()->{},1);
+            fail("Accepted changed scope");
+        } catch(IOException expected) {assertTrue(expected.getMessage().contains("设置已变化"));}
+        assertEquals(0,file("out").list().length);
+        assertTrue(SaveBackup.changed(app,prefs,game,target,scope,before,()->{},1).contains("已备份"));
+        assertEquals(1,file("out").list().length);
+        File backup=new File(file("out").listFiles()[0],"one.sav");
+        assertArrayEquals(new byte[]{1,2,3},java.nio.file.Files.readAllBytes(backup.toPath()));
+    }
+
     private void gameAction(int index) {
         search(dialog().getWindow().getDecorView(),"game").performClick();
         Shadows.shadowOf(dialog()).clickOnItem(index);

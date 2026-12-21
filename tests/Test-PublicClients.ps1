@@ -106,7 +106,7 @@ try {
         !($manifest -match "^application-icon-160:'res/drawable/ic_launcher.xml'")) {
         throw 'Unexpected Android launcher name or icon.'
     }
-    foreach ($permission in 'POST_NOTIFICATIONS','FOREGROUND_SERVICE','FOREGROUND_SERVICE_DATA_SYNC') {
+    foreach ($permission in 'POST_NOTIFICATIONS','FOREGROUND_SERVICE','FOREGROUND_SERVICE_DATA_SYNC','FOREGROUND_SERVICE_SPECIAL_USE','PACKAGE_USAGE_STATS') {
         if (!($manifest -match "android.permission.$permission'")) {throw "Missing notification permission $permission"}
     }
     if ($manifest -match 'android.permission.INTERNET') { throw 'Public APK requests network access.' }

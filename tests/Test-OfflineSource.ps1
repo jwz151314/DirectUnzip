@@ -9,7 +9,13 @@ if ($runtime | Where-Object Extension -in '.cs','.java','.xml' | Select-String -
     throw 'Client UI should not show the edition label.'
 }
 [xml]$manifest = Get-Content -LiteralPath "$root/android/AndroidManifest.xml" -Raw -Encoding utf8
-$service = $manifest.manifest.application.service
+$services = @($manifest.manifest.application.service)
+if ($services.Count -ne 2 -or ($services | Where-Object { $_.exported -ne 'false' })) {throw 'Unexpected exported service'}
+$timer = $services | Where-Object name -EQ 'cn.directunzip.mobile.PlayService'
+if ($timer.foregroundServiceType -ne 'specialUse' -or $timer.property.name -ne 'android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE') {
+    throw 'Missing game timer service declaration'
+}
+$service = $services | Where-Object name -EQ 'cn.directunzip.mobile.TransferService'
 if ($service.name -ne 'cn.directunzip.mobile.TransferService' -or $service.exported -ne 'false' -or
     $service.foregroundServiceType -ne 'dataSync') {throw 'Unexpected Android foreground service declaration'}
 if ($manifest.manifest.application.label -cne '解读') { throw 'Unexpected Android launcher name.' }
