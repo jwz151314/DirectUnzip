@@ -16,6 +16,12 @@ final class GameLibrary {
         final String name,path;
         final int depth;
         Uri cover;
+        final Map<Uri,String> apks=new LinkedHashMap<>();
+        boolean windows,overflow;
+        void addApk(Uri file,String name) {
+            if(apks.size()<GameResolver.MAX_APKS) apks.put(file,name);
+            else overflow=true;
+        }
         Game(Uri uri,String name,String path,int depth) {
             this.uri=uri;this.name=name;this.path=path;this.depth=depth;
         }
@@ -23,19 +29,34 @@ final class GameLibrary {
     static final class Inventory {
         final List<Game> games=new ArrayList<>();
         boolean partial;
+        Game root;
+        Game single() {
+            if(root.apks.isEmpty()) {
+                for(Game dir:games) {
+                    if(dir==root) continue;
+                    dir.apks.forEach(root::addApk);
+                    root.overflow|=dir.overflow;
+                    root.windows|=dir.windows;
+                    if(root.cover==null && games.size()==1) root.cover=dir.cover;
+                }
+            }
+            root.overflow|=partial;
+            return root;
+        }
     }
     private static final Pattern MARKER=Pattern.compile(
             "(?:.+[.](?:apk|xp3|rpa|godot|uproject)|nscript.dat|scene.pck|unityplayer.dll|rpg_rt.ldb|(?!(?:bandizip|winrar|unrar|rar[.]|7z(?:g|fm)?[.]|unitycrashhandler|setup|unins|install|config|patch|update|crash|vc_redist|dxsetup|redist|安装|卸载|补丁))(?!.+(?:patch[0-9_.-]|_crack[.])).+[.]exe)");
     private static final Pattern ART=Pattern.compile("(?:cover|folder|poster|title|icon)[.](?:jpg|png|jpeg)");
     private static final String[] COLUMNS={Document.COLUMN_DOCUMENT_ID,Document.COLUMN_DISPLAY_NAME,Document.COLUMN_MIME_TYPE};
-    static Inventory scan(Context app,Uri tree,boolean recursive,ArchiveEngine.Cancellation task) throws IOException {
+    static Inventory scan(Context app,Uri tree,boolean batch,ArchiveEngine.Cancellation task) throws IOException {
         ContentResolver resolver=app.getContentResolver();
         String title=AndroidFiles.name(resolver,AndroidFiles.root(tree),"游戏");
         Inventory found=new Inventory();
         Deque<Game> queue=new ArrayDeque<>();
         Set<String> visited=new HashSet<>();
         visited.add(AndroidFiles.rootId(tree));
-        queue.add(new Game(tree,title,title,0));
+        found.root=new Game(tree,title,title,0);
+        queue.add(found.root);
         int remaining=25000;
         while(!queue.isEmpty() && remaining>=0) {
             task.check();
@@ -51,14 +72,18 @@ final class GameLibrary {
                     if(id==null || name==null || name.isEmpty() || name.contains("/") || name.contains("\\")) continue;
                     String lower=name.toLowerCase(Locale.ROOT);
                     if(Document.MIME_TYPE_DIR.equals(rows.getString(2))) {
-                        if(!recursive || lower.startsWith(".") || lower.startsWith("backup-") ||
+                        if(lower.startsWith(".") || lower.startsWith("backup-") ||
                                 lower.startsWith("restored-") || lower.contains("补丁") || lower.endsWith("备份") ||
                                 lower.matches("cache|saves?|savedata|userdata|plugins|_?redist|_commonredist|.*_data|patch(?:es)?|backups?|winrar|bandizip|7-zip")) continue;
                         if(dir.depth>=7 || visited.size()>=512) {found.partial=true;continue;}
                         if(visited.add(id)) queue.add(new Game(DocumentsContract.buildDocumentUriUsingTree(tree,id),
                                 name,dir.path+"/"+name,dir.depth+1));
                     } else {
-                        if(MARKER.matcher(lower).matches()) marker=true;
+                        if(MARKER.matcher(lower).matches()) {
+                            marker=true;
+                            if(lower.endsWith(".apk")) dir.addApk(DocumentsContract.buildDocumentUriUsingTree(tree,id),name);
+                            if(lower.endsWith(".exe")) dir.windows=true;
+                        }
                         if(ART.matcher(lower).matches() && (dir.cover==null || lower.startsWith("cover.")))
                             dir.cover=DocumentsContract.buildDocumentUriUsingTree(tree,id);
                     }
@@ -67,7 +92,9 @@ final class GameLibrary {
                 if(dir.depth==0) throw new IOException("无法读取游戏目录，请重新授权。",e);
                 found.partial=true;
             }
-            if(marker || !recursive) found.games.add(dir);
+            if(marker) found.games.add(dir);
+            // A single game's root APK takes precedence over utilities in subdirectories.
+            if(!batch && dir==found.root && !dir.apks.isEmpty()) break;
         }
         found.games.sort((a,b)->a.path.compareToIgnoreCase(b.path));
         return found;
@@ -79,7 +106,6 @@ final class GameLibrary {
                 new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),0));
         apps.removeIf(item->item.activityInfo==null || !item.activityInfo.exported ||
                 context.getPackageName().equals(item.activityInfo.packageName));
-        apps.sort(new ResolveInfo.DisplayNameComparator(pm));
         return apps;
     }
     static Intent launch(ComponentName component) {

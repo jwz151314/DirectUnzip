@@ -65,7 +65,7 @@ try {
     try {
         & "$jdk/bin/javac.exe" -encoding UTF-8 --release 8 -cp "$classpath;$sdk" -d out @src "$PSScriptRoot/PublicUiTest.java"
         if ($LASTEXITCODE){throw 'Android feature tests did not compile'}
-        & "$jdk/bin/java.exe" --add-opens java.base/java.io=ALL-UNNAMED "-Dvideo.case=$run" '-Drobolectric.offline=true' "-Drobolectric.dependency.dir=$cache" '-Dfile.encoding=UTF-8' -cp "out;$classpath;$sdk" org.junit.runner.JUnitCore cn.directunzip.mobile.PublicUiTest
+        & "$jdk/bin/java.exe" --add-opens java.base/java.io=ALL-UNNAMED "-Djava.io.tmpdir=$run" "-Dvideo.case=$run" '-Drobolectric.offline=true' "-Drobolectric.dependency.dir=$cache" '-Dfile.encoding=UTF-8' -cp "out;$classpath;$sdk" org.junit.runner.JUnitCore cn.directunzip.mobile.PublicUiTest
         if ($LASTEXITCODE){throw 'Android simulated feature checks failed'}
     } finally {Pop-Location}
 } finally {

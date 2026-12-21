@@ -174,7 +174,7 @@ public class PublicUiTest {
     }
     @Test public void libraryTheme() throws Exception {
         file("game").mkdir();
-        pick(40,tree("game"));
+        pick(40,tree("game"));idle();
         assertNotNull(search(ShadowAlertDialog.getLatestAlertDialog().getWindow().getDecorView(),"game"));
         assertTrue(prefs.getStringSet("games",Collections.emptySet()).contains(tree("game").toString()));
         ShadowAlertDialog.getLatestAlertDialog().dismiss();
@@ -296,7 +296,7 @@ public class PublicUiTest {
         fixture("game/Game.exe");
         file("game/empty/saves").mkdirs();
         file("backups").mkdir();
-        pick(40,tree("game"));
+        pick(40,tree("game"));idle();
         gameAction(5);idle();
         ListAdapter entries=dialog().getListView().getAdapter();
         assertEquals(2,entries.getCount());
@@ -369,7 +369,7 @@ public class PublicUiTest {
                 "UserData/cache.bin","UserData/old/a.sud"}) fixture("game/"+name);
         java.nio.file.Files.write(file("game/全CG存档/BGI.gdb").toPath(),new byte[]{9});
         file("backups").mkdir();
-        pick(40,tree("game"));
+        pick(40,tree("game"));idle();
         gameAction(5);idle();
         ListAdapter hits=dialog().getListView().getAdapter();
         assertEquals(1,hits.getCount());
@@ -572,6 +572,157 @@ public class PublicUiTest {
                 }
             }
         } finally {old.delete();}
+    }
+
+    private ComponentName launcher(String pkg,String label) {
+        android.content.pm.ResolveInfo info=new android.content.pm.ResolveInfo();
+        info.nonLocalizedLabel=label;
+        info.activityInfo=new android.content.pm.ActivityInfo();
+        info.activityInfo.applicationInfo=new android.content.pm.ApplicationInfo();
+        info.activityInfo.applicationInfo.packageName=pkg;
+        info.activityInfo.packageName=pkg;
+        info.activityInfo.name=pkg+".Play";
+        info.activityInfo.exported=true;
+        Shadows.shadowOf(app.getPackageManager()).addResolveInfoForIntent(
+                new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),info);
+        return new ComponentName(pkg,info.activityInfo.name);
+    }
+
+    @Test public void folderMatchesInstalledGameAndStartsDirectly() throws Exception {
+        launcher("example.cloud","云盘");
+        ComponentName expected=launcher("example.sakuya","咲夜叙 - 妖刀的约定");
+        String name="【安卓直装】咲夜叙-妖刀的约定";
+        file(name).mkdirs();
+        find("游戏资源库").performClick();
+        View panel=dialog().getWindow().getDecorView();
+        search(panel,"添加后立即启动").performClick();
+        search(panel,"添加游戏文件夹").performClick();
+        ShadowActivity.IntentForResult pick=Shadows.shadowOf(app).getNextStartedActivityForResult();
+        assertEquals(49,pick.requestCode);
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT_TREE,pick.intent.getAction());
+        Shadows.shadowOf(app).getNextStartedActivity();
+        pick(49,tree(name));idle();
+        assertEquals(expected.flattenToString(),prefs.getString("app:"+tree(name),""));
+        assertEquals(expected,Shadows.shadowOf(app).getNextStartedActivity().getComponent());
+        assertEquals(tree(name).toString(),prefs.getString("playing",""));
+    }
+
+    @Test public void apkIdentityBeatsLabelsAndRejectsUninstalledGames() throws Exception {
+        fixture("云盘/android/real.apk");
+        fixture("云盘/backup-old/ignore.apk");
+        GameLibrary.Game game=GameLibrary.scan(app,tree("云盘"),false,()->{}).single();
+        assertEquals(1,game.apks.size());
+        ComponentName expected=launcher("example.rpg","星光");
+        launcher("example.cloud","云盘");
+        List<GameResolver.Entry> apps=GameResolver.installed(app);
+        Set<String> ids=Collections.singleton("example.rpg");
+        assertEquals(expected,GameResolver.match(game,ids,false,apps).direct.component);
+        assertNull(GameResolver.match(game,ids,true,apps).direct);
+        assertTrue(GameResolver.match(game,Collections.singleton("example.missing"),false,apps).matches.isEmpty());
+        java.nio.file.Files.copy(new File("app.apk").toPath(),file("云盘/android/real.apk").toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        assertEquals("cn.directunzip.publicapp",GameResolver.packageId(app,game.apks.keySet().iterator().next(),()->{}));
+        // A known, uninstalled package must not fall back to an unrelated app with the folder's name.
+        assertTrue(GameResolver.resolve(app,game,apps,()->{}).matches.isEmpty());
+        for(File cached:app.getCacheDir().listFiles((dir,name)->name.startsWith("game-manifest-"))) {
+            // Robolectric's Windows asset mapping prevents unlink until its JVM exits.
+            assertTrue(System.getProperty("os.name").startsWith("Windows"));
+            assertThrows(java.nio.file.FileSystemException.class,()->java.nio.file.Files.delete(cached.toPath()));
+        }
+    }
+
+    @Test public void ambiguousNamesOnlyShowMatchingAppsAndRememberChoice() throws Exception {
+        launcher("example.a","月之声");
+        launcher("example.b","月之声");
+        launcher("example.storage","云盘");
+        file("月之声").mkdirs();
+        Uri game=tree("月之声");
+        pick(40,game);idle();
+        assertFalse(prefs.contains("app:"+game));
+        assertNull(Shadows.shadowOf(app).getNextStartedActivity());
+        search(dialog().getWindow().getDecorView(),"启动").performClick();idle();
+        ListAdapter list=dialog().getListView().getAdapter();
+        assertEquals(2,list.getCount());
+        for(int i=0;i<2;i++) assertTrue(list.getItem(i).toString().startsWith("月之声"));
+        Shadows.shadowOf(dialog()).clickOnItem(0);
+        ComponentName selected=Shadows.shadowOf(app).getNextStartedActivity().getComponent();
+        assertEquals(selected.flattenToString(),prefs.getString("app:"+game,""));
+    }
+
+    @Test public void refreshReplacesOnlyLaunchBindingAndNeverStartsGame() throws Exception {
+        Uri game=tree("月之声");
+        ComponentName expected=launcher("example.game","月之声");
+        file("月之声").mkdirs();
+        prefs.edit().putString("app:"+game,"example.old/.Old").putLong("played:"+game,87000)
+                .putString("auto:"+game,"target").apply();
+        pick(40,game);idle();
+        assertEquals("example.old/.Old",prefs.getString("app:"+game,""));
+        search(dialog().getWindow().getDecorView(),"管理").performClick();
+        Shadows.shadowOf(dialog()).clickOnItem(8);idle();
+        assertEquals(expected.flattenToString(),prefs.getString("app:"+game,""));
+        assertEquals(87000,prefs.getLong("played:"+game,0));
+        assertEquals("target",prefs.getString("auto:"+game,""));
+        assertNull(Shadows.shadowOf(app).getNextStartedActivity());
+    }
+
+    @Test public void oldLibraryEntryAutoResolvesOnFirstLaunch() throws Exception {
+        Uri game=tree("雨之歌");
+        file("雨之歌").mkdirs();
+        ComponentName expected=launcher("example.rain","雨之歌");
+        prefs.edit().putStringSet("games",Collections.singleton(game.toString()))
+                .putString("game:"+game,"雨之歌").apply();
+        find("游戏资源库").performClick();
+        search(dialog().getWindow().getDecorView(),"启动").performClick();idle();
+        assertEquals(expected,Shadows.shadowOf(app).getNextStartedActivity().getComponent());
+    }
+
+    @Test public void batchBindsWithoutStartingAndSinglePrefersRootApk() throws Exception {
+        launcher("example.moon","月之声");
+        fixture("合集/月之声/scene.pck");
+        pick(47,tree("合集"));idle();
+        dialog().getButton(-1).performClick();idle();
+        Uri child=DocumentsContract.buildDocumentUriUsingTree(tree("合集"),"合集/月之声");
+        assertTrue(prefs.contains("app:"+child));
+        assertNull(Shadows.shadowOf(app).getNextStartedActivity());
+        fixture("folder/main.apk");
+        fixture("folder/tools/utility.apk");
+        GameLibrary.Game single=GameLibrary.scan(app,tree("folder"),false,()->{}).single();
+        assertEquals(Collections.singletonList("main.apk"),new ArrayList<>(single.apks.values()));
+        assertEquals(2,GameLibrary.scan(app,tree("folder"),true,()->{}).games.size());
+    }
+
+    @Test public void windowsGameDoesNotOpenUnrelatedApplications() throws Exception {
+        launcher("example.storage","云盘");
+        fixture("云盘/start.exe");
+        pick(40,tree("云盘"));idle();
+        search(dialog().getWindow().getDecorView(),"启动").performClick();idle();
+        assertTrue(Shadows.shadowOf(dialog()).getMessage().toString().contains("EXE"));
+        assertNull(Shadows.shadowOf(app).getNextStartedActivity());
+        assertFalse(prefs.contains("playing"));
+    }
+
+    @Test @Config(qualifiers="zh-rCN-w320dp-h480dp")
+    public void compactLibraryWrapsAndKeepsControlsReachable() throws Exception {
+        String title="【安卓直装】咲夜叙-妖刀的约定- サヤガタリ-妖刀の約束-";
+        file(title).mkdirs();
+        pick(40,tree(title));idle();
+        View root=dialog().getWindow().getDecorView();
+        root.measure(View.MeasureSpec.makeMeasureSpec(app.dp(300),View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(app.dp(440),View.MeasureSpec.AT_MOST));
+        root.layout(0,0,root.getMeasuredWidth(),root.getMeasuredHeight());
+        TextView name=search(root,title);
+        assertTrue(name.getWidth()>app.dp(155));
+        assertEquals(0,name.getLayout().getEllipsisCount(name.getLineCount()-1));
+        for(String text:new String[]{"管理","启动","批量扫描添加","添加游戏文件夹","关闭"}) {
+            TextView button=search(root,text);
+            assertTrue(text,button.getHeight()>=app.dp(48));
+            assertTrue(text,button.getBackground() instanceof android.graphics.drawable.RippleDrawable);
+            assertNotNull(button.getStateListAnimator());
+            assertTrue(text,button.isClickable());
+        }
+        assertTrue(search(root,"启动").getTop()>=search(root,"管理").getBottom());
+        search(root,"管理").performClick();
+        assertEquals(9,dialog().getListView().getCount());
     }
 
     @Test public void gameSessionLaunchFinishAndDiscard() throws Exception {
@@ -782,7 +933,7 @@ public class PublicUiTest {
         FrameLayout container=(FrameLayout)((ViewGroup)app.findViewById(android.R.id.content)).getChildAt(0);
         assertTrue(container.getChildAt(0) instanceof ImageView);
         assertNotNull(((ImageView)container.getChildAt(0)).getDrawable());
-        pick(40,tree("game"));
+        pick(40,tree("game"));idle();
         gameAction(1);pick(41,doc("sample.png"));idle();
         ViewGroup row=(ViewGroup)search(dialog().getWindow().getDecorView(),"game").getParent();
         assertEquals(24,((ImageView)row.getChildAt(0)).getDrawable().getIntrinsicWidth());

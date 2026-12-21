@@ -99,6 +99,19 @@ final class ArchiveEngine {
         return root;
     }
 
+    // Unlike wrapped archives, APKs end at the ZIP comment. Never search a whole
+    // multi-gigabyte file when a game directory contains a corrupt installation.
+    static Package inspectApk(FileChannel file,Cancellation cancel) throws IOException {
+        long size=file.size();
+        int length=(int)Math.min(size,22+65535);
+        byte[] tail=at(file,size-length,length);
+        for(int i=length-22;i>=0;i--) {
+            if(i32(tail,i)==END && i+22+u16(tail,i+20)==length)
+                return candidate(file,size-length+i,size,false,cancel);
+        }
+        throw new ZipException("未找到 APK 目录。");
+    }
+
     static Package inspect(FileChannel file, Cancellation cancel) throws IOException {
         long size = file.size();
         boolean mp4 = size >= 8 && i32(at(file, 0, 8), 4) == 0x70797466;

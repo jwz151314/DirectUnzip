@@ -61,7 +61,8 @@ public final class MainActivity extends Activity {
             }
         });
     }
-    private int INK, MUTED, ERROR, CANVAS, FIELD, BORDER;
+    int INK, MUTED, CANVAS, FIELD, BORDER;
+    private int ERROR;
     private boolean dark;
     private Button members, theme, advanced, organize, pauseButton, verifyButton, vaultButton;
     private CheckBox nested;
@@ -217,7 +218,7 @@ public final class MainActivity extends Activity {
         INK = dark ? 0xffe8f0f8 : 0xff16273a;
         MUTED = dark ? 0xffb4c8d9 : 0xff4b6074;
         ERROR = dark ? 0xffff9b92 : 0xff9e2c2c;
-        CANVAS = dark ? 0xff131c27 : 0xffeaf1f7;
+        CANVAS = dark ? 0xff101822 : 0xfff1f5f9;
         FIELD = dark ? 0xff223242 : 0xfff6f9fc;
         BORDER = dark ? 0xff42586b : 0xffd7e3ec;
         setTheme(dark ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar);
@@ -259,16 +260,13 @@ public final class MainActivity extends Activity {
         stage.addView(overlay,floatSize);
         setContentView(stage);
         body.addView(banner(), wide());
-        LinearLayout quick=row();
         games=button("游戏资源库",false);
         tools=button("工具与外观",false);
         games.setOnClickListener(v->shelf.show());
         tools.setOnClickListener(v->shelf.tools());
-        quick.addView(games,weighted());
-        LinearLayout.LayoutParams right=weighted();
-        right.leftMargin=dp(8);
-        quick.addView(tools,right);
-        body.addView(quick,spaced(8));
+        icon(games,ActionIcon.Kind.LIBRARY);
+        icon(tools,ActionIcon.Kind.TOOLS);
+        pair(body,games,tools,12);
 
         LinearLayout fileSection = section(body, null);
         LinearLayout sourceTitle = row();
@@ -278,16 +276,18 @@ public final class MainActivity extends Activity {
         batchButton = button("批量解压", false);
         organize = button("整理与历史", false);
         organize.setOnClickListener(view -> organizeSettings());
-        sourceTitle.addView(batchButton);
+        if(!compact()) sourceTitle.addView(batchButton);
         fileSection.addView(sourceTitle, wide());
+        if(compact()) fileSection.addView(batchButton,spaced(6));
         LinearLayout pick = row();
         selectedName = text("分卷请长按并选齐整组", 14, MUTED);
-        selectedName.setMaxLines(2);
-        selectedName.setEllipsize(TextUtils.TruncateAt.END);
+        selectedName.setSingleLine(false);
         pick.addView(selectedName, weighted());
         choose = button("选择文件", true);
-        pick.addView(choose);
+        icon(choose,ActionIcon.Kind.FILE);
+        if(!compact()) pick.addView(choose);
         fileSection.addView(pick, spaced(5));
+        if(compact()) fileSection.addView(choose,spaced(6));
         preview = text("选择文件后可预览包内内容", 13, MUTED);
         preview.setMaxLines(8);
         preview.setEllipsize(TextUtils.TruncateAt.END);
@@ -304,7 +304,7 @@ public final class MainActivity extends Activity {
         if ("cn.directunzip.publicapp".equals(getPackageName())) {
             advanced = button("高级设置", false);
             advanced.setOnClickListener(view -> advancedSettings());
-            options.addView(advanced);
+            if(!compact()) options.addView(advanced);
         }
         nested = new CheckBox(this);
         nested.setText("自动解压内层包");
@@ -314,14 +314,15 @@ public final class MainActivity extends Activity {
         nested.setTextColor(INK);
         nested.setMinHeight(dp(40));
         settings.addView(options, wide());
+        if(compact() && advanced!=null) settings.addView(advanced,spaced(6));
         LinearLayout output = row();
         outputName = text("", 14, MUTED);
-        outputName.setMaxLines(2);
-        outputName.setEllipsize(TextUtils.TruncateAt.END);
+        outputName.setSingleLine(false);
         output.addView(outputName, weighted());
         folder = button("选择目录", false);
-        output.addView(folder);
+        if(!compact()) output.addView(folder);
         settings.addView(output, spaced(5));
+        if(compact()) settings.addView(folder,spaced(6));
         showOutput();
 
         LinearLayout credentials = row();
@@ -339,20 +340,20 @@ public final class MainActivity extends Activity {
         });
         credentials.addView(show);
         settings.addView(credentials, spaced(6));
-        LinearLayout checks = row();
         verifyButton = button("完整性检测",false);
         verifyButton.setOnClickListener(view -> checkArchive("verify"));
         vaultButton = button("本地密码本",false);
         vaultButton.setOnClickListener(view -> vaultMenu());
-        checks.addView(verifyButton,weighted());
-        LinearLayout.LayoutParams vaultSize = weighted();
-        vaultSize.leftMargin = dp(8);
-        checks.addView(vaultButton,vaultSize);
-        settings.addView(checks,spaced(6));
-        LinearLayout extras=row();
-        extras.addView(nested,weighted());
-        extras.addView(organize);
-        settings.addView(extras,spaced(6));
+        pair(settings,verifyButton,vaultButton,8);
+        if(compact()) {
+            settings.addView(nested,spaced(6));
+            settings.addView(organize,spaced(4));
+        } else {
+            LinearLayout extras=row();
+            extras.addView(nested,weighted());
+            extras.addView(organize);
+            settings.addView(extras,spaced(6));
+        }
 
         LinearLayout extraction = row();
         unpack = button("解压", true);
@@ -362,6 +363,7 @@ public final class MainActivity extends Activity {
 
         LinearLayout footer = section(body, null);
         pack = button("封装成视频", false);
+        icon(pack,ActionIcon.Kind.VIDEO);
         footer.addView(pack, wide());
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setMax(100);
@@ -372,12 +374,14 @@ public final class MainActivity extends Activity {
         LinearLayout footerStatus = row();
         status = text("等待选择文件", 13, MUTED);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        footerStatus.addView(status, weighted());
+        footer.addView(status,spaced(6));
         pauseButton = button("暂停",false);
         pauseButton.setOnClickListener(view -> { if (active != null) active.toggle(); });
-        footerStatus.addView(pauseButton);
+        footerStatus.addView(pauseButton,weighted());
         stop = button("取消", false);
-        footerStatus.addView(stop);
+        LinearLayout.LayoutParams stopSize=weighted();
+        stopSize.leftMargin=dp(8);
+        footerStatus.addView(stop,stopSize);
         footer.addView(footerStatus, spaced(5));
 
         choose.setOnClickListener(view -> openFile(OPEN));
@@ -403,20 +407,20 @@ public final class MainActivity extends Activity {
         return layout;
     }
 
-    private LinearLayout row() {
+    LinearLayout row() {
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.HORIZONTAL);
         layout.setGravity(Gravity.CENTER_VERTICAL);
         return layout;
     }
 
-    private LinearLayout.LayoutParams spaced(int top) {
+    LinearLayout.LayoutParams spaced(int top) {
         LinearLayout.LayoutParams layout = wide();
         layout.topMargin = dp(top);
         return layout;
     }
 
-    private GradientDrawable shape(int color, int radius, int stroke) {
+    GradientDrawable shape(int color, int radius, int stroke) {
         GradientDrawable shape = new GradientDrawable();
         shape.setColor(color);
         shape.setCornerRadius(dp(radius));
@@ -424,10 +428,11 @@ public final class MainActivity extends Activity {
         return shape;
     }
 
-    private LinearLayout section(LinearLayout body, String title) {
+    LinearLayout section(LinearLayout body, String title) {
         LinearLayout section = column();
         section.setPadding(dp(14), dp(10), dp(14), dp(12));
-        section.setBackground(shape(dark ? 0xff1c2937 : 0xffffffff, 14, BORDER));
+        section.setBackground(shape(dark ? 0xff1c2937 : 0xffffffff, 18, BORDER));
+        section.setElevation(dp(2));
         if (title != null) {
             TextView label = heading(title, 17, INK);
             if (Build.VERSION.SDK_INT >= 28) label.setAccessibilityHeading(true);
@@ -438,12 +443,7 @@ public final class MainActivity extends Activity {
     }
 
     private LinearLayout banner() {
-        LinearLayout banner = row();
-        GradientDrawable background = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[] { 0xff102135, ACCENT });
-        background.setCornerRadius(dp(14));
-        banner.setBackground(background);
-        banner.setPadding(dp(14), dp(12), dp(14), dp(12));
+        LinearLayout banner = hero();
 
         ImageView mark = new ImageView(this);
         mark.setImageResource(getApplicationInfo().icon);
@@ -463,22 +463,78 @@ public final class MainActivity extends Activity {
             config.edit().putBoolean("dark", dark).apply();
             redraw();
         });
+        if(compact()) {
+            LinearLayout header=column();
+            header.addView(banner,wide());
+            header.addView(theme,spaced(8));
+            return header;
+        }
         banner.addView(theme);
         return banner;
     }
 
-    private TextView heading(String contents, int size, int color) {
+    TextView heading(String contents, int size, int color) {
         TextView label = text(contents, size, color);
         label.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         return label;
     }
 
-    private TextView text(String contents, int size, int color) {
+    TextView text(String contents, int size, int color) {
         TextView text = new TextView(this);
         text.setText(contents);
         text.setTextSize(size);
         text.setTextColor(color);
         return text;
+    }
+
+    private int tint(int base,float amount) {
+        return Color.rgb(Math.round(Color.red(base)*(1-amount)+Color.red(ACCENT)*amount),
+                Math.round(Color.green(base)*(1-amount)+Color.green(ACCENT)*amount),
+                Math.round(Color.blue(base)*(1-amount)+Color.blue(ACCENT)*amount));
+    }
+
+    LinearLayout hero() {
+        LinearLayout layout=row();
+        GradientDrawable background=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{0xff101c32,tint(0xff14253c,0.48f),ACCENT});
+        background.setCornerRadius(dp(20));
+        background.setStroke(dp(1),0x22ffffff);
+        layout.setBackground(background);
+        layout.setElevation(dp(3));
+        layout.setPadding(dp(16),dp(14),dp(14),dp(14));
+        return layout;
+    }
+
+    boolean compact() {
+        android.content.res.Configuration cfg=getResources().getConfiguration();
+        return cfg.screenWidthDp<350*cfg.fontScale;
+    }
+
+    void pair(LinearLayout parent,View left,View right,int margin) {
+        if(compact()) {
+            parent.addView(left,spaced(margin));
+            parent.addView(right,spaced(7));
+        } else {
+            LinearLayout line=row();
+            line.addView(left,weighted());
+            LinearLayout.LayoutParams second=weighted();
+            second.leftMargin=dp(9);
+            line.addView(right,second);
+            parent.addView(line,spaced(margin));
+        }
+    }
+
+    void icon(Button button,ActionIcon.Kind kind) {
+        button.setCompoundDrawablePadding(dp(5));
+        button.setCompoundDrawablesRelative(new ActionIcon(kind,button.getCurrentTextColor(),dp(18)),null,null,null);
+    }
+
+    private android.animation.Animator scale(Button button,float value,int ms) {
+        android.animation.ObjectAnimator move=android.animation.ObjectAnimator.ofPropertyValuesHolder(button,
+                android.animation.PropertyValuesHolder.ofFloat(View.SCALE_X,value),
+                android.animation.PropertyValuesHolder.ofFloat(View.SCALE_Y,value));
+        move.setDuration(ms);
+        return move;
     }
 
     Button button(String title, boolean primary) {
@@ -487,20 +543,35 @@ public final class MainActivity extends Activity {
         button.setText(title);
         button.setTextSize(14);
         button.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        button.setMinHeight(dp(44));
-        button.setMinimumHeight(dp(44));
+        button.setSingleLine(false);
+        button.setEllipsize(null);
+        button.setMinHeight(dp(48));
+        button.setMinimumHeight(dp(48));
         button.setMinWidth(0);
         button.setMinimumWidth(0);
-        button.setPadding(dp(11), dp(4), dp(11), dp(4));
-        button.setStateListAnimator(null);
-        int[] disabled = new int[] { -android.R.attr.state_enabled };
-        int[] normal = new int[0];
-        StateListDrawable surface = new StateListDrawable();
-        surface.addState(disabled, shape(FIELD, 9, BORDER));
-        surface.addState(normal, shape(primary ? ACCENT : dark ? 0xff23484b : 0xffe6f6f1, 9, 0));
-        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x220c6c5e), surface, null));
-        button.setTextColor(new ColorStateList(new int[][] { disabled, normal },
-                new int[] { dark ? 0xffa1b4c3 : 0xff657789, primary ? 0xffffffff : dark ? 0xffa0efd2 : 0xff0a5b4f }));
+        int[] disabled={-android.R.attr.state_enabled};
+        int[] pressed={android.R.attr.state_pressed,android.R.attr.state_enabled};
+        int[] normal={};
+        StateListDrawable surface=new StateListDrawable();
+        surface.addState(disabled,shape(FIELD,13,BORDER));
+        surface.addState(pressed,shape(primary?tint(Color.BLACK,0.76f):tint(FIELD,0.30f),13,0));
+        surface.addState(new int[]{android.R.attr.state_focused},shape(primary?ACCENT:FIELD,13,primary?INK:ACCENT));
+        if(primary) {
+            GradientDrawable gradient=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                    new int[]{tint(Color.WHITE,0.94f),ACCENT,tint(Color.BLACK,0.85f)});
+            gradient.setCornerRadius(dp(13));
+            gradient.setStroke(dp(1),0x18ffffff);
+            surface.addState(normal,gradient);
+        } else surface.addState(normal,shape(tint(dark?FIELD:Color.WHITE,dark?0.26f:0.065f),13,tint(BORDER,0.08f)));
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(primary || dark?0x55ffffff:
+                (ACCENT & 0x00ffffff) | 0x38000000),surface,shape(Color.WHITE,13,0)));
+        button.setPadding(dp(10),dp(7),dp(10),dp(7));
+        button.setTextColor(new ColorStateList(new int[][]{disabled,normal},
+                new int[]{MUTED,primary?Color.WHITE:dark?INK:tint(Color.BLACK,0.86f)}));
+        android.animation.StateListAnimator feedback=new android.animation.StateListAnimator();
+        feedback.addState(pressed,scale(button,0.96f,75));
+        feedback.addState(normal,scale(button,1f,145));
+        button.setStateListAnimator(feedback);
         return button;
     }
 
@@ -562,7 +633,7 @@ public final class MainActivity extends Activity {
         Job task = new Job();
         active = task;
         task.foreground = foreground;
-        if (foreground && config.getBoolean("float",true)) overlay.setVisibility(View.VISIBLE);
+        if (config.getBoolean("float",true)) overlay.setVisibility(View.VISIBLE);
         if (foreground) {
             if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
                     != android.content.pm.PackageManager.PERMISSION_GRANTED && !config.getBoolean("notificationAsked",false)) {
@@ -676,7 +747,7 @@ public final class MainActivity extends Activity {
                     data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION)); }
             catch (SecurityException ignored) { }
         }
-        if (request >= 40 && request <= 48) { shelf.result(request,uri); return; }
+        if (request >= 40 && request <= 49) { shelf.result(request,uri); return; }
         switch (request) {
             case OPEN: load(uri); break;
             case FOLDER:
@@ -1003,7 +1074,7 @@ public final class MainActivity extends Activity {
         form.addView(clear, spaced(8));
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("高级设置").setView(scroll)
                 .setNeutralButton("关于", (dialogView, whichButton) -> new AlertDialog.Builder(this)
-                        .setTitle("解读 1.25.0")
+                        .setTitle("解读 1.26.0")
                         .setMessage("原创代码采用 GPL-3.0-only。文件和解压码在本机处理。\n\n"
                             + "7-Zip 26.06 © Igor Pavlov，含 LGPL、BSD 和 unRAR 相关条款。"
                             + "Android 组件来自 Termux，使用 LLVM libc++。\n"
@@ -1165,13 +1236,8 @@ public final class MainActivity extends Activity {
         packCode = secretField();
         packCode.setHint("设置新视频的解压码");
         packError = text("", 14, ERROR);
-        LinearLayout sourceChoices = row();
-        sourceChoices.addView(input, weighted());
-        LinearLayout.LayoutParams folderSize = weighted();
-        folderSize.leftMargin = dp(8);
-        sourceChoices.addView(inputFolder, folderSize);
         fields.addView(text("可多选文件或逐次添加文件夹", 13, MUTED), wide());
-        fields.addView(sourceChoices, spaced(4));
+        pair(fields,input,inputFolder,6);
         fields.addView(packInputLabel, spaced(5));
         LinearLayout modes = row();
         separate = new CheckBox(this);
@@ -1180,8 +1246,9 @@ public final class MainActivity extends Activity {
         modes.addView(separate, weighted());
         Button clear = button("清空来源", false);
         clear.setOnClickListener(view -> { packInputs.clear(); packInputLabel.setText(packSourceName()); });
-        modes.addView(clear);
+        if(!compact()) modes.addView(clear);
         fields.addView(modes, spaced(5));
+        if(compact()) fields.addView(clear,spaced(5));
         fields.addView(cover, spaced(10));
         fields.addView(packVideoLabel, spaced(5));
         autoVerify = option(fields,"完成后自动校验","verifyPack",true);
