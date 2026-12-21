@@ -35,6 +35,8 @@ namespace DirectUnzip
         private readonly CheckBox separate = new CheckBox { Text = "分别生成视频", AutoSize = true };
         private readonly Button clear = new Button { Text = "清空来源", Width = 94 };
         private string verificationCode;
+        private readonly CheckBox resume = new CheckBox { Text = "断点续传", AutoSize = true,
+            Checked = PublicTransfers.Current.Resume, AccessibleDescription = "关闭时直接写入更快，中断后需要重新开始。" };
         private readonly CheckBox autoVerify = new CheckBox { Text = "自动校验", AutoSize = true, Checked = true };
         private readonly ComboBox split = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 155 };
         private readonly Button estimate = new Button { Text = "估算大小与时间", Width = 132, Height = 32 };
@@ -109,7 +111,11 @@ namespace DirectUnzip
             split.BackColor=AppTheme.Field;
             split.ForeColor=AppTheme.Ink;
             split.FlatStyle=FlatStyle.Flat;
-            autoVerify.Margin = new Padding(0, 7, 12, 0);
+            resume.Margin = autoVerify.Margin = new Padding(0, 7, 8, 0);
+            resume.CheckedChanged += delegate {
+                SetStatus(resume.Checked ? "8 MiB 起保留加密断点，需额外空间和写入时间。" :
+                    "快速封装 · 直接写入，中断后需重新开始。");
+            };
             split.Margin = new Padding(3, 5, 12, 0);
             AppTheme.StyleButton(estimate, tinted:true);
             estimate.Click += async delegate {
@@ -129,7 +135,7 @@ namespace DirectUnzip
                 catch (Exception ex) { SetStatus(ex.Message,true); }
                 finally { current.Dispose(); operation = null; UpdateControls(); if (closeAfterOperation) Close(); }
             };
-            choices.Controls.AddRange(new Control[] { autoVerify, split, estimate });
+            choices.Controls.AddRange(new Control[] { autoVerify, resume, split, estimate });
             AddWide(layout, choices, 5);
             AddWide(layout, status, 6);
             progress.Dock = DockStyle.Fill;
@@ -301,6 +307,12 @@ namespace DirectUnzip
                 password.Focus();
                 return;
             }
+            var preferences = PublicTransfers.Current;
+            if (preferences.Resume != resume.Checked) {
+                bool previous = preferences.Resume;
+                try { preferences.Resume = resume.Checked; preferences.Save(); }
+                catch (Exception e) { preferences.Resume = previous; SetStatus("无法保存续传设置。"+e.Message,true);return; }
+            }
             string[] sources = inputs.ToArray();
             bool batch = separate.Checked;
             long limit = new long[] { 0, 100, 1024, 2048 }[split.SelectedIndex] << 20;
@@ -441,7 +453,7 @@ namespace DirectUnzip
             bool ready = operation == null;
             pickSource.Enabled = ready;
             separate.Enabled = ready;
-            autoVerify.Enabled = split.Enabled = ready;
+            resume.Enabled = autoVerify.Enabled = split.Enabled = ready;
             estimate.Enabled = ready && inputs.Count > 0 && coverPath.TextLength > 0;
             clear.Enabled = ready && inputs.Count > 0;
             pickOutput.Text = separate.Checked ? "选择保存目录…" : "另存为…";

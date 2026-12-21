@@ -24,6 +24,7 @@ final class TransferPolicy {
     static final int FAST = 0, STABLE = 1, SMART = 2;
     final int mode;
     final File videoCache;
+    private final boolean useLegacyPart;
     boolean canResume;
     boolean videoSpaceUnknown;
     final AndroidFiles.Tree.Expansion budget = new AndroidFiles.Tree.Expansion();
@@ -31,7 +32,8 @@ final class TransferPolicy {
     TransferPolicy(Context context, SharedPreferences prefs) {
         this.context = context;
         enabled = "cn.directunzip.publicapp".equals(context.getPackageName());
-        videoCache = enabled && prefs.getBoolean("resume", true) ? directory(context) : null;
+        videoCache = enabled && prefs.getBoolean("resume", false) ? directory(context) : null;
+        useLegacyPart = enabled && !prefs.contains("resume");
         mode = prefs.getInt("extractionMode", FAST);
         if (!enabled) return;
         budget.depth = prefs.getInt("depth", 3);
@@ -134,8 +136,11 @@ final class TransferPolicy {
 
     OutputStream video(OutputStream stream, Uri destination, String identity, ArchiveEngine.Cancellation task) {
         OutputStream buffered = new BufferedOutputStream(stream, 32768);
-        canResume = videoCache != null;
-        return enabled ? new ResumeOutput(buffered, videoCache, "pack\n" + identity,
+        File cache = videoCache;
+        if (useLegacyPart && ResumeOutput.location(directory(context),"pack\n"+identity).isFile())
+            cache = directory(context);
+        canResume = cache != null;
+        return enabled ? new ResumeOutput(buffered, cache, "pack\n" + identity,
                 (size, extra) -> checkVideo(stream, destination, size, extra), task) : buffered;
     }
 

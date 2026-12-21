@@ -154,19 +154,20 @@ namespace DirectUnzip
                 CommentOffset = endOffset + 22,
                 CommentLength = U16(end, 20)
             };
+            var directory = new DirectoryWindow(input,directoryEnd);
             long cursor = directoryStart;
             for (long i = 0; i < count; i++)
             {
                 token.ThrowIfCancellationRequested();
                 Require(directoryEnd - cursor >= 46);
-                byte[] header = ReadAt(input, cursor, 46);
+                byte[] header = directory.Read(cursor,46);
                 Require(U32(header, 0) == CentralSignature);
                 int nameLength = U16(header, 28);
                 int extraLength = U16(header, 30);
                 long next = checked(cursor + 46 + nameLength + extraLength + U16(header, 32));
                 Require(nameLength > 0 && next <= directoryEnd);
-                byte[] name = ReadAt(input, cursor + 46, nameLength);
-                byte[] extra = ReadAt(input, cursor + 46 + nameLength, extraLength);
+                byte[] name = directory.Read(cursor+46,nameLength);
+                byte[] extra = directory.Read(cursor+46+nameLength,extraLength);
                 ZipItem item = ReadItem(header, name, extra);
                 item.LocalOffset = checked(item.LocalOffset + archiveStart);
                 InspectLocalHeader(input, item, name, directoryStart);
@@ -221,6 +222,28 @@ namespace DirectUnzip
             byte[] header = ReadAt(input, offset, 12);
             return U32(header, 0) == Zip64EndSignature &&
                 BitConverter.ToUInt64(header, 4) == (ulong)(locatorOffset - offset - 12);
+        }
+
+        // Keep a bounded window of the central directory while checking each local header.
+        private sealed class DirectoryWindow
+        {
+            private readonly FileStream source;
+            private readonly long end;
+            private byte[] data = new byte[0];
+            private long start;
+            internal DirectoryWindow(FileStream source,long end) { this.source=source;this.end=end; }
+            internal byte[] Read(long offset,int length)
+            {
+                if (length == 0) return new byte[0];
+                if (offset < start || offset-start > data.Length-length)
+                {
+                    start=offset;
+                    data=ReadAt(source,offset,(int)Math.Min(65536,end-offset));
+                }
+                byte[] result=new byte[length];
+                Buffer.BlockCopy(data,(int)(offset-start),result,0,length);
+                return result;
+            }
         }
 
         private static ZipItem ReadItem(byte[] header, byte[] name, byte[] extra)
@@ -291,16 +314,15 @@ namespace DirectUnzip
 
         private static void InspectLocalHeader(FileStream input, ZipItem item, byte[] name, long directoryStart)
         {
-            Require(item.LocalOffset >= 0 && directoryStart - item.LocalOffset >= 30);
-            byte[] header = ReadAt(input, item.LocalOffset, 30);
+            Require(item.LocalOffset >= 0 && directoryStart - item.LocalOffset >= 30 + name.Length);
+            byte[] header = ReadAt(input, item.LocalOffset, 30 + name.Length);
             Require(U32(header, 0) == LocalSignature &&
                 U16(header, 6) == item.Flags && U16(header, 8) == item.HeaderMethod &&
                 U16(header, 26) == name.Length);
             item.DataOffset = checked(item.LocalOffset + 30 + name.Length + U16(header, 28));
             Require(item.DataOffset <= directoryStart && item.PackedSize <= directoryStart - item.DataOffset);
-            byte[] localName = ReadAt(input, item.LocalOffset + 30, name.Length);
             for (int i = 0; i < name.Length; i++)
-                Require(name[i] == localName[i]);
+                Require(name[i] == header[30+i]);
             if (item.KeyBytes != 0)
                 Require(item.PackedSize >= item.KeyBytes / 2 + 12);
         }
@@ -396,11 +418,12 @@ namespace DirectUnzip
                 PublicTransfers.CheckSpace(destination, required);
                 bool[] checkpoints = new bool[archive.Items.Count];
                 bool direct = true;
-                int useful = 0;
+                int useful = 0, filesToWrite = 0;
                 for (int i = 0; i < archive.Items.Count; i++)
                 {
                     ZipItem member = archive.Items[i];
                     if (member.Directory) continue;
+                    filesToWrite++;
                     if (member.Size >= 64 * 1024) useful++;
                     if (depth == 0 && member.Size >= PublicTransfers.Threshold &&
                         PublicTransfers.Current.UseCheckpoint(identity + member.Name, destination, member.Size, required))
@@ -410,7 +433,9 @@ namespace DirectUnzip
                     }
                 }
                 int cores = Environment.ProcessorCount;
-                int workers = direct && archive.NativeFormat == null && required >= 4 * PublicTransfers.MiB
+                // Many independent small files can be CPU-bound even below 4 MiB.
+                if (filesToWrite >= 16) useful = filesToWrite;
+                int workers = direct && archive.NativeFormat == null && (required >= 4 * PublicTransfers.MiB || filesToWrite >= 16)
                     ? Math.Max(1, Math.Min(Math.Min(cores, 4), useful)) : 1;
                 int block = required < PublicTransfers.MiB ? 32768 :
                     (cores <= 2 || !Environment.Is64BitProcess ? BufferSize : workers > 1 ? 262144 : 524288);
@@ -674,12 +699,22 @@ namespace DirectUnzip
                 ZipPackage archive = ReadDirectory(input, token);
                 if (!archive.IsMp4 || !archive.Encrypted || archive.Unsupported)
                     throw new InvalidDataException("未找到可验证的加密视频封装。");
-                byte[] buffer = new byte[BufferSize];
-                foreach (ZipItem item in archive.Items)
+                int workers = Math.Min(4,Environment.ProcessorCount);
+                if (workers > 1 && archive.Items.Count >= 8)
+                    ExtractParallel(input.Name,archive.Items.Count,workers,BufferSize,(i,reader,buffer,stop) =>
+                    {
+                        ZipItem entry = archive.Items[i];
+                        if (!entry.Directory) CopyZipMember(reader,Stream.Null,entry,password,buffer,stop,_ => { });
+                    },token);
+                else
                 {
-                    token.ThrowIfCancellationRequested();
-                    if (!item.Directory)
-                        CopyZipMember(input, Stream.Null, item, password, buffer, token, _ => { });
+                    byte[] buffer = new byte[BufferSize];
+                    foreach (ZipItem item in archive.Items)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        if (!item.Directory)
+                            CopyZipMember(input, Stream.Null, item, password, buffer, token, _ => { });
+                    }
                 }
                 return archive;
             }
@@ -868,20 +903,35 @@ namespace DirectUnzip
 
         private static uint[] CreateTable()
         {
-            var table = new uint[256];
-            for (uint i = 0; i < table.Length; i++)
+            var table = new uint[8 * 256];
+            for (uint i = 0; i < 256; i++)
             {
                 uint value = i;
                 for (int bit = 0; bit < 8; bit++)
                     value = (value & 1) == 0 ? value >> 1 : (value >> 1) ^ 0xEDB88320;
                 table[i] = value;
             }
+            for (int i = 256; i < table.Length; i++)
+            {
+                uint prior = table[i - 256];
+                table[i] = table[prior & 255] ^ (prior >> 8);
+            }
             return table;
         }
 
         internal static uint Update(uint crc, byte[] data, int count)
         {
-            for (int i = 0; i < count; i++)
+            // ZIP CRC-32, slicing by 8. Keep the running state for partial reads.
+            int i = 0;
+            for (; i <= count - 8; i += 8)
+            {
+                uint first = crc ^ (uint)(data[i] | data[i+1] << 8 | data[i+2] << 16 | data[i+3] << 24);
+                crc = Table[1792 + (first & 255)] ^ Table[1536 + ((first >> 8) & 255)]
+                    ^ Table[1280 + ((first >> 16) & 255)] ^ Table[1024 + (first >> 24)]
+                    ^ Table[768 + data[i+4]] ^ Table[512 + data[i+5]]
+                    ^ Table[256 + data[i+6]] ^ Table[data[i+7]];
+            }
+            for (; i < count; i++)
                 crc = Table[(crc ^ data[i]) & 0xff] ^ (crc >> 8);
             return crc;
         }

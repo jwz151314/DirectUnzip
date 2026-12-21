@@ -8,12 +8,15 @@ namespace DirectUnzip
         internal const int BufferSize = 128 * 1024;
         private readonly Aes aes = Aes.Create();
         private readonly ICryptoTransform encryptor;
-        private readonly byte[] counters = new byte[BufferSize];
-        private readonly byte[] keystream = new byte[BufferSize];
+        private readonly byte[] counters;
+        private readonly byte[] keystream;
         private ulong nextCounter = 1;
 
-        internal WinZipCounter(byte[] key)
+        internal WinZipCounter(byte[] key, long bytes)
         {
+            int capacity = ((int)Math.Min(BufferSize, Math.Max(1,bytes)) + 15) & ~15;
+            counters = new byte[capacity];
+            keystream = new byte[capacity];
             try
             {
                 aes.Mode = CipherMode.ECB;

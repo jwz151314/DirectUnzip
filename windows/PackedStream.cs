@@ -26,7 +26,7 @@ namespace DirectUnzip
             byte[] check = new byte[2];
             ArchiveReader.ReadExactly(source, salt, 0, salt.Length);
             ArchiveReader.ReadExactly(source, check, 0, check.Length);
-            using (var keys = new Rfc2898DeriveBytes(password, salt, 1000))
+            using (var keys = new ZipEntryKeys(password, salt, keyBytes))
             {
                 byte[] encryptionKey = keys.GetBytes(keyBytes);
                 byte[] authenticationKey = keys.GetBytes(keyBytes);
@@ -35,7 +35,7 @@ namespace DirectUnzip
                     if (!Matches(check, keys.GetBytes(2)))
                         throw new ArchivePasswordException();
 
-                    counter = new WinZipCounter(encryptionKey);
+                    counter = new WinZipCounter(encryptionKey, size);
                     hmac = new HMACSHA1(authenticationKey);
                 }
                 catch
@@ -51,7 +51,7 @@ namespace DirectUnzip
             }
 
             remaining -= salt.Length + check.Length + 10;
-            plain = new byte[WinZipCounter.BufferSize];
+            plain = new byte[(int)Math.Min(WinZipCounter.BufferSize,remaining)];
         }
 
         public override int Read(byte[] buffer, int offset, int count)
@@ -69,6 +69,12 @@ namespace DirectUnzip
             if (consumed == buffered)
             {
                 if (remaining == 0) return 0;
+                int length = (int)Math.Min(remaining,plain.Length);
+                if (offset == 0 && count >= length)
+                {
+                    Decode(buffer,length);
+                    return length;
+                }
                 ReadEncryptedBlock();
             }
             int available = Math.Min(count, buffered - consumed);
@@ -81,10 +87,15 @@ namespace DirectUnzip
         {
             buffered = (int)Math.Min(remaining, plain.Length);
             consumed = 0;
-            ArchiveReader.ReadExactly(source, plain, 0, buffered);
-            hmac.TransformBlock(plain, 0, buffered, null, 0);
-            counter.Apply(plain, buffered);
-            remaining -= buffered;
+            Decode(plain,buffered);
+        }
+
+        private void Decode(byte[] data,int count)
+        {
+            ArchiveReader.ReadExactly(source,data,0,count);
+            hmac.TransformBlock(data,0,count,null,0);
+            counter.Apply(data,count);
+            remaining -= count;
         }
 
         internal void Verify(CancellationToken token)

@@ -121,7 +121,7 @@ namespace DirectUnzip
                     Stream sink;
                     size = checked(cover.Length + zipSize + (zipSize > uint.MaxValue - 24 ? 32 : 24));
                     string identity = "pack\n" + outputPath + "\n" + coverPath + "\n" + string.Join("\n", sources);
-                    resumable = ResumeFile.Enabled(size);
+                    resumable = ResumeFile.Enabled(size, identity);
                     PublicTransfers.CheckSpace(Path.GetDirectoryName(outputPath), size);
                     if (resumable)
                     {
@@ -138,19 +138,7 @@ namespace DirectUnzip
                         VideoCover.WritePayloadHeader(output, zipSize);
                         long zipStart = output.Position;
                         var buffer = new byte[WinZipCounter.BufferSize];
-                        foreach (SourceEntry entry in entries)
-                        {
-                            token.ThrowIfCancellationRequested();
-                            WriteEntryHeader(writer, entry, false);
-                            if (entry.Directory) continue;
-                            if ((File.GetAttributes(entry.Source) & FileAttributes.ReparsePoint) != 0)
-                                throw new IOException("文件夹内的链接无法封装：" + entry.Source);
-                            using (var source = File.OpenRead(entry.Source))
-                            {
-                                if (source.Length != entry.Size) throw new IOException("封装时源文件大小发生变化：" + entry.Source);
-                                WriteEncryptedData(writer, source, password, buffer, onBytes, token);
-                            }
-                        }
+                        WriteSources(writer,entries,password,buffer,onBytes,token);
                         foreach (SourceEntry entry in entries)
                         {
                             token.ThrowIfCancellationRequested();
@@ -268,6 +256,68 @@ namespace DirectUnzip
             writer.Write((ushort)0); // Store the input file as-is.
         }
 
+        private static void WriteSource(BinaryWriter writer, SourceEntry entry, string password,
+            byte[] buffer, Action<int> onBytes, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            WriteEntryHeader(writer, entry, false);
+            if (entry.Directory) return;
+            if ((File.GetAttributes(entry.Source) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("文件夹内的链接无法封装：" + entry.Source);
+            using (var source = File.OpenRead(entry.Source))
+            {
+                if (source.Length != entry.Size) throw new IOException("封装时源文件大小发生变化：" + entry.Source);
+                WriteEncryptedData(writer, source, password, buffer, onBytes, token);
+            }
+        }
+
+        private static void WriteSources(BinaryWriter writer,List<SourceEntry> entries,string password,
+            byte[] buffer,Action<int> onBytes,CancellationToken token)
+        {
+            var resume = writer.BaseStream as ResumeFile;
+            int workers = Math.Min(4,Environment.ProcessorCount);
+            for (int index=0; index<entries.Count; )
+            {
+                // One ordered writer. Never prepare random salts ahead of a replayed prefix.
+                int count=0;
+                if (workers>1 && (resume==null || !resume.Replaying))
+                    while (index+count<entries.Count && count<workers*2 && entries[index+count].Size<=65536) count++;
+                if (count<4)
+                {
+                    WriteSource(writer,entries[index++],password,buffer,onBytes,token);
+                    continue;
+                }
+                var chunks=new byte[count][];
+                try
+                {
+                    System.Threading.Tasks.Parallel.For(0,count,new System.Threading.Tasks.ParallelOptions {
+                        MaxDegreeOfParallelism=workers,CancellationToken=token
+                    }, i=>{
+                        var entry=entries[index+i];
+                        using (var chunk=new MemoryStream((int)entry.Size+entry.Name.Length+128))
+                        using (var sink=new BinaryWriter(chunk,Encoding.UTF8,true))
+                        {
+                            WriteSource(sink,entry,password,new byte[(int)entry.Size],n=>{},token);
+                            chunks[i]=chunk.ToArray();
+                        }
+                    });
+                }
+                catch (AggregateException error)
+                {
+                    token.ThrowIfCancellationRequested();
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error.Flatten().InnerExceptions[0]).Throw();
+                    throw;
+                }
+                for (int i=0;i<count;i++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    writer.Write(chunks[i]);
+                    onBytes((int)entries[index+i].Size);
+                }
+                index+=count;
+            }
+        }
+
         private static void WriteEncryptedData(BinaryWriter writer, FileStream archive, string password, byte[] buffer,
             Action<int> onBytes, CancellationToken token)
         {
@@ -275,13 +325,13 @@ namespace DirectUnzip
             using (var random = RandomNumberGenerator.Create()) random.GetBytes(salt);
             var checkpoint = writer.BaseStream as ResumeFile;
             if (checkpoint != null) checkpoint.RestoreSalt(salt);
-            using (var keys = new Rfc2898DeriveBytes(password, salt, 1000))
+            using (var keys = new ZipEntryKeys(password, salt, KeyBytes))
             {
                 byte[] encryptionKey = keys.GetBytes(KeyBytes);
                 byte[] authenticationKey = keys.GetBytes(KeyBytes);
                 try
                 {
-                    using (var counter = new WinZipCounter(encryptionKey))
+                    using (var counter = new WinZipCounter(encryptionKey, archive.Length))
                     using (var hmac = new HMACSHA1(authenticationKey))
                     {
                         writer.Write(salt);

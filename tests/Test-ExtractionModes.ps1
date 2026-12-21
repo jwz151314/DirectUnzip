@@ -27,8 +27,8 @@ try {
     & "$JdkDir/bin/javac.exe" -encoding UTF-8 -d $dir $engineSource "$PSScriptRoot/FastExtractionSmoke.java"
     if ($LASTEXITCODE) { throw 'Failed to compile extraction tests' }
     $random = [Random]::new(17)
-    foreach ($count in 1,4) {
-        $size = if ($Benchmark) { 64MB / $count } else { 12MB / $count }
+    foreach ($count in 1,4,19) {
+        $size = if ($count -eq 19) { 8197 } elseif ($Benchmark) { 64MB / $count } else { 12MB / $count }
         $archive = Join-Path $dir "$count.zip"
         $expected = @{}
         $zip = [IO.Compression.ZipFile]::Open($archive,'Create')
@@ -38,7 +38,10 @@ try {
                 $data = [byte[]]::new($size)
                 $random.NextBytes($data)
                 $expected[$path] = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($data))
-                $stream = $zip.CreateEntry($path,'Fastest').Open()
+                $entry = $zip.CreateEntry($path,'Fastest')
+                # Put the second header across the 64 KiB central directory read boundary.
+                if ($count -eq 19 -and !$k) { $entry.Comment = 'x' * 65463 }
+                $stream = $entry.Open()
                 try { $stream.Write($data,0,$data.Length) } finally { $stream.Dispose() }
             }
         } finally { $zip.Dispose() }

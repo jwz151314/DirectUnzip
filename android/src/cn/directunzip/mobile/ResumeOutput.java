@@ -57,6 +57,8 @@ final class ResumeOutput extends OutputStream implements VideoEngine.Checkpoint 
         if (prefix > 0) cancel.resuming(prefix);
     }
 
+    @Override public boolean replaying() { return position < prefix; }
+
     @Override public void restoreSalt(byte[] salt) throws IOException {
         if (position >= prefix) return;
         saved.readFully(salt, 0, (int)Math.min(prefix - position, salt.length));

@@ -89,6 +89,7 @@ public class PublicUiTest {
         assertTrue(find("封装成视频").performClick());
         AlertDialog video=ShadowAlertDialog.getLatestAlertDialog();
         assertTrue(((CheckBox)search(video.getWindow().getDecorView(),"完成后自动校验")).isChecked());
+        assertFalse(((CheckBox)search(video.getWindow().getDecorView(),"断点续传（关闭更快，中断后需重来）")).isChecked());
         assertNotNull(search(video.getWindow().getDecorView(),"估算大小与时间"));
         video.dismiss();
     }
@@ -552,6 +553,25 @@ public class PublicUiTest {
         assertTrue(prefs.getLong("played:"+game,0)>=65000);
         assertEquals(1,file("out").list().length);
         assertArrayEquals(new String[]{"one.sav"},file("out").listFiles()[0].list());
+    }
+
+    @Test public void packagingCacheIsOptInAndReusesExistingPart() throws Exception {
+        File dir=TransferPolicy.directory(app);
+        dir.mkdirs();
+        File old=ResumeOutput.location(dir,"pack\nfixture");
+        assertTrue(old.createNewFile());
+        try {
+            for(int choice=0;choice<3;choice++) {
+                if(choice!=0) prefs.edit().putBoolean("resume",choice==1).apply();
+                TransferPolicy policy=new TransferPolicy(app,prefs);
+                try(OutputStream out=policy.video(new ByteArrayOutputStream(),doc("out"),"fixture",()->{})) {
+                    assertEquals(choice!=2,policy.canResume);
+                }
+                try(OutputStream out=policy.video(new ByteArrayOutputStream(),doc("out"),"fresh",()->{})) {
+                    assertEquals(choice==1,policy.canResume);
+                }
+            }
+        } finally {old.delete();}
     }
 
     @Test public void gameSessionLaunchFinishAndDiscard() throws Exception {

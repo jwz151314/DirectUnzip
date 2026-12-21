@@ -8,12 +8,14 @@ import java.security.*;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.*;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
 final class VideoEngine {
     interface Checkpoint {
         void prepare(long size) throws IOException;
+        default boolean replaying() { return true; }
         void restoreSalt(byte[] salt) throws IOException;
     }
     private static final long MAX32 = 0xffffffffL;
@@ -104,15 +106,7 @@ final class VideoEngine {
         big(output, UUID, 4);
         if (large) big(output, Math.addExact(zipSize, 32), 8);
         output.write(ID);
-        for (SourceEntry entry : entries) {
-            cancel.check();
-            entry(output, entry, 0, false);
-            if (entry.source != null) {
-                try (InputStream input = entry.source.open()) {
-                    encrypt(input, entry.size, output, code, buffer, addBytes, cancel);
-                }
-            }
-        }
+        writeSources(entries,output,code,buffer,addBytes,cancel);
         for (int index = 0; index < entries.size(); index++) {
             cancel.check();
             entry(output, entries.get(index), offsets[index], true);
@@ -131,6 +125,66 @@ final class VideoEngine {
         little(output, 0, 2);
         cancel.check();
         output.flush();
+    }
+
+    // Keep the output stream and progress callback on one thread. Only small entries
+    // are buffered, at most two per worker. Replayed salts must come from the checkpoint.
+    private static void writeSources(List<SourceEntry> entries,OutputStream output,String code,byte[] buffer,
+            ArchiveEngine.Progress progress,ArchiveEngine.Cancellation cancel) throws IOException,GeneralSecurityException {
+        Runtime runtime=Runtime.getRuntime();
+        int workers=Math.min(runtime.availableProcessors(),runtime.maxMemory() < (128L<<20) ? 2 : 4);
+        ExecutorService pool=null;
+        try {
+            for (int index=0;index<entries.size();) {
+                cancel.check();
+                int count=0;
+                if (workers>1 && (!(output instanceof Checkpoint) || !((Checkpoint)output).replaying())) {
+                    while (count<workers*2 && index+count<entries.size() && entries.get(index+count).size<=65536) count++;
+                }
+                if (count<4) {
+                    writeSource(entries.get(index++),output,code,buffer,progress,cancel);
+                    continue;
+                }
+                if (pool==null) pool=Executors.newFixedThreadPool(workers);
+                List<Future<ByteArrayOutputStream>> results=new java.util.ArrayList<>(count);
+                for (int j=0;j<count;j++) {
+                    SourceEntry source=entries.get(index+j);
+                    results.add(pool.submit(()->{
+                        ByteArrayOutputStream part=new ByteArrayOutputStream((int)source.size+source.name.length+128);
+                        writeSource(source,part,code,new byte[(int)source.size],n->{},cancel);
+                        return part;
+                    }));
+                }
+                for (Future<ByteArrayOutputStream> result:results) {
+                    ByteArrayOutputStream part=result.get();
+                    cancel.check();
+                    part.writeTo(output);
+                    progress.update((int)entries.get(index++).size);
+                }
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new InterruptedIOException("操作已取消。");
+        } catch (ExecutionException failed) {
+            Throwable cause=failed.getCause();
+            if (cause instanceof IOException) throw (IOException)cause;
+            if (cause instanceof GeneralSecurityException) throw (GeneralSecurityException)cause;
+            if (cause instanceof Error) throw (Error)cause;
+            throw new IOException("无法封装文件。",cause);
+        } finally {
+            if (pool!=null) ArchiveEngine.join(pool);
+        }
+    }
+
+    private static void writeSource(SourceEntry source,OutputStream output,String code,byte[] buffer,
+            ArchiveEngine.Progress progress,ArchiveEngine.Cancellation cancel) throws IOException,GeneralSecurityException {
+        cancel.check();
+        entry(output,source,0,false);
+        if (source.source!=null) {
+            try (InputStream input=source.source.open()) {
+                encrypt(input,source.size,output,code,buffer,progress,cancel);
+            }
+        }
     }
 
     private static void entry(OutputStream output, SourceEntry entry, long offset, boolean central) throws IOException {
@@ -161,7 +215,7 @@ final class VideoEngine {
         if (output instanceof Checkpoint) ((Checkpoint)output).restoreSalt(salt);
         byte[] key = ArchiveEngine.keys(code, salt, 66);
         try {
-            ArchiveEngine.Counter counter = new ArchiveEngine.Counter(Arrays.copyOf(key, 32));
+            ArchiveEngine.Counter counter = new ArchiveEngine.Counter(Arrays.copyOf(key, 32),size);
             Mac auth = Mac.getInstance("HmacSHA1");
             auth.init(new SecretKeySpec(key, 32, 32, "HmacSHA1"));
             output.write(salt);

@@ -95,6 +95,9 @@ final class VideoFilePackagingSmoke {
             if (ArchiveEngine.verifyVideo(input, code, percent -> {}, cancel).items.size() < 2)
                 throw new AssertionError("Wrong verification result for folder packaging");
         }
+        try (FileChannel input = FileChannel.open(root.resolve("unicode.mp4"))) {
+            ArchiveEngine.verifyVideo(input,"兼容性テスト🌙",percent -> {},cancel);
+        }
         assertRejected(root.resolve("windows-0.mp4"), "wrong code", cancel);
         assertRejected(root.resolve("corrupt.mp4"), code, cancel);
         if (samples[0] == 0) throw new AssertionError("No mobile speed samples");
@@ -135,6 +138,7 @@ final class VideoFilePackagingSmoke {
                 throw new AssertionError("Unexpected folder archive entries");
             }
             ArchiveEngine.extract(input, archive, code, new ArchiveEngine.OutputTree() {
+                public boolean direct() { return true; }
                 public void directory(String path) throws java.io.IOException {
                     found.add(path);
                     Files.createDirectories(restored.resolve(path));
@@ -142,6 +146,7 @@ final class VideoFilePackagingSmoke {
 
                 public OutputStream file(String path) throws java.io.IOException {
                     found.add(path);
+                    Files.createDirectories(restored.resolve(path).getParent());
                     return Files.newOutputStream(restored.resolve(path));
                 }
             }, percent -> {}, cancel);

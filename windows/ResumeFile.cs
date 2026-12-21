@@ -20,6 +20,7 @@ namespace DirectUnzip
         private bool closed;
         private readonly long expected;
         internal string Name { get { return disk.Name; } }
+        internal bool Replaying { get { return position < prefix; } }
         public override bool CanRead { get { return false; } }
         public override bool CanWrite { get { return !closed; } }
         public override bool CanSeek { get { return false; } }
@@ -36,9 +37,11 @@ namespace DirectUnzip
                     BitConverter.ToString(digest.ComputeHash(Encoding.UTF8.GetBytes(identity))).Replace("-", "") + ".du2");
         }
 
-        internal static bool Enabled(long size)
+        internal static bool Enabled(long size, string identity)
         {
-            return PublicTransfers.Current.Resume && size >= PublicTransfers.Threshold;
+            var options = PublicTransfers.Current;
+            return size >= PublicTransfers.Threshold &&
+                (options.Resume || (!options.ResumeConfigured && File.Exists(Location(identity))));
         }
 
         internal static ResumeFile Open(string identity, long size, IProgress<int> progress)

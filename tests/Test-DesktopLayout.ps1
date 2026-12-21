@@ -432,7 +432,7 @@ try {
                     $limits.Location = $form.Location
                     $limits.Show($form)
                     Assert-ControlsFit $limits @('内层累计解压上限（GiB）','普通内层包深度（1–64）','同密码视频深度（1–64）',
-                        '解除内层容量限制，仍检查磁盘空间','解压模式','视频封装断点续传（8 MiB 起）','清除断点','保存','关于与开源许可')
+                        '解除内层容量限制，仍检查磁盘空间','解压模式','视频封装断点续传（8 MiB 起，关闭更快）','清除断点','保存','关于与开源许可')
                     $mode = $limits.Controls | Where-Object { $_ -is [Windows.Forms.ComboBox] }
                     if (($mode.Items -join ',') -ne '极速模式,稳定模式,智能模式') { throw 'Extraction choices missing.' }
                     foreach ($index in 0..2) {
@@ -491,9 +491,9 @@ try {
                 if ($public) { Save-Preview $dialog 'windows-video.png' }
                 Assert-BatchPackaging $dialog $dialogType
                 $dialogType.GetField('separate', $windowFlags).GetValue($dialog).Checked = $false
-                Assert-ControlsFit $dialog @('自动校验','估算大小与时间')
+                Assert-ControlsFit $dialog @('自动校验','断点续传','估算大小与时间')
                 $dialog.Size = $dialog.MinimumSize
-                Assert-ControlsFit $dialog @('自动校验','估算大小与时间')
+                Assert-ControlsFit $dialog @('自动校验','断点续传','估算大小与时间')
                 Assert-ControlsFit $dialog $dialogControls
             } finally { $dialog.Dispose() }
             $batchType = $app.GetType('DirectUnzip.BatchDialog', $true)

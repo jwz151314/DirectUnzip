@@ -59,9 +59,25 @@ try {
     }
 
     # Simulate an interrupted write in the middle of an AES block, then retry.
+    $resumeEnabled=$assembly.GetType('DirectUnzip.ResumeFile').GetMethod('Enabled',$static)
+    $resumeFlag=$policy.GetField('Resume',$instance)
+    $identity="pack`n$movie`n$cover`n$sample"
+    if ($resumeFlag.GetValue($current) -or $resumeEnabled.Invoke($null,@([long]9MB,$identity))) {
+        throw 'New video jobs must write directly by default'
+    }
+    $resumeFlag.SetValue($current,$true)
+    if (!$resumeEnabled.Invoke($null,@([long]9MB,$identity)) -or $resumeEnabled.Invoke($null,@([long]7MB,$identity))) {
+        throw 'Explicit packaging resume threshold changed'
+    }
+    $resumeFlag.SetValue($current,$false)
     $movieBytes = [IO.File]::ReadAllBytes($movie)
     $stream = Invoke-Transfer ResumeFile Open @("pack`n$movie`n$cover`n$sample",[long]$movieBytes.Length,$progress)
     try { $stream.Write($movieBytes,0,3MB+7) } finally { $stream.Dispose() }
+    if (!$resumeEnabled.Invoke($null,@([long]9MB,$identity))) { throw 'Existing video checkpoint missed after upgrade' }
+    $configured=$policy.GetField('ResumeConfigured',$instance)
+    $configured.SetValue($current,$true)
+    if ($resumeEnabled.Invoke($null,@([long]9MB,$identity))) { throw 'Explicit direct choice ignored' }
+    $configured.SetValue($current,$false)
     [IO.File]::Delete($movie)
     Invoke-Transfer EncryptedVideoWriter Create $packArgs
     if ((Test-Path $part) -or (Get-FileHash $movie).Hash -cne $original) { throw 'Packaging did not reuse the encrypted prefix.' }

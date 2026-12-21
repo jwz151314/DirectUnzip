@@ -145,25 +145,26 @@ final class ArchiveEngine {
         require(!zip64 || dirEnd - recorded64 == base);
         Package result = new Package();
         result.mp4 = mp4; result.zip64 = zip64; result.end = archiveEnd; result.start = dirStart;
+        DirectoryWindow directory = new DirectoryWindow(file,dirEnd);
         long cursor = dirStart;
         for (int i = 0; i < count; i++) {
             cancel.check();
             require(dirEnd - cursor >= 46);
-            byte[] header = at(file, cursor, 46);
+            byte[] header = directory.read(cursor,46);
             require(i32(header, 0) == CENTRAL);
             int n = u16(header, 28), x = u16(header, 30);
             long next = Math.addExact(cursor, 46L + n + x + u16(header, 32));
             require(n > 0 && next <= dirEnd);
-            byte[] name = at(file, cursor + 46, n);
-            Entry entry = entry(header, name, at(file, cursor + 46 + n, x));
+            byte[] name = directory.read(cursor+46,n);
+            Entry entry = entry(header, name, directory.read(cursor+46+n,x));
             entry.local = Math.addExact(base, entry.local);
-            require(entry.local >= 0 && dirStart - entry.local >= 30);
-            byte[] local = at(file, entry.local, 30);
+            require(entry.local >= 0 && dirStart - entry.local >= 30 + n);
+            byte[] local = at(file, entry.local, 30 + n);
             require(i32(local, 0) == LOCAL && u16(local, 6) == entry.flags
                     && u16(local, 8) == entry.headerMethod && u16(local, 26) == n);
             entry.data = Math.addExact(entry.local, 30L + n + u16(local, 28));
-            require(entry.data <= dirStart && entry.packed <= dirStart - entry.data
-                    && Arrays.equals(name, at(file, entry.local + 30, n)));
+            require(entry.data <= dirStart && entry.packed <= dirStart - entry.data);
+            for (int j=0;j<n;j++) require(name[j]==local[30+j]);
             require(entry.keyBytes == 0 || entry.packed >= entry.keyBytes / 2 + 12);
             result.items.add(entry);
             result.start = Math.min(result.start, entry.local);
@@ -180,6 +181,24 @@ final class ArchiveEngine {
             require(i32(signature, 0) == 0x05054b50 && dirEnd - cursor == 6 + u16(signature, 4));
         }
         return result;
+    }
+
+    // Local header checks seek away from the central directory after every entry.
+    private static final class DirectoryWindow {
+        private final FileChannel file;
+        private final long end;
+        private long start;
+        private byte[] data=new byte[0];
+        DirectoryWindow(FileChannel file,long end) {this.file=file;this.end=end;}
+        byte[] read(long offset,int length) throws IOException {
+            if (length==0) return new byte[0];
+            if (offset<start || offset-start>data.length-length) {
+                start=offset;
+                data=at(file,offset,(int)Math.min(65536,end-offset));
+            }
+            int pos=(int)(offset-start);
+            return Arrays.copyOfRange(data,pos,pos+length);
+        }
     }
 
     private static long find64(FileChannel file, long end, long recorded) throws IOException {
@@ -272,12 +291,16 @@ final class ArchiveEngine {
             paths.add(path);
         }
 
-        int useful = 0;
-        for (Entry entry : archive.items) if (!entry.directory && entry.size >= 65536) useful++;
+        int useful = 0, filesToWrite = 0;
+        for (Entry entry : archive.items) if (!entry.directory) {
+            filesToWrite++;
+            if (entry.size >= 65536) useful++;
+        }
+        if (filesToWrite >= 16) useful = filesToWrite;
         Runtime runtime = Runtime.getRuntime();
         int cores = runtime.availableProcessors();
         boolean constrained = cores <= 2 || runtime.maxMemory() < (128L << 20);
-        int workers = target.direct() && archive.total >= (4L << 20)
+        int workers = target.direct() && (archive.total >= (4L << 20) || filesToWrite >= 16)
                 ? Math.max(1, Math.min(useful, Math.min(cores, constrained ? 2 : 4))) : 1;
         int block = archive.total < (1L << 20) ? 32768 : constrained ? 65536 : workers > 1 ? BLOCK : 262144;
         Extraction job = new Extraction(archive.total, progress, cancel);
@@ -312,7 +335,7 @@ final class ArchiveEngine {
     }
 
     // Never close a provider stream or delete staging until its worker has stopped.
-    private static void join(ExecutorService pool) throws IOException {
+    static void join(ExecutorService pool) throws IOException {
         pool.shutdown();
         boolean interrupted = false;
         while (!pool.isTerminated()) {
@@ -435,6 +458,7 @@ final class ArchiveEngine {
         };
         extract(file, archive, code, new OutputTree() {
             @Override public void directory(String path) { }
+            @Override public boolean direct() { return archive.items.size() >= 16; }
             @Override public OutputStream file(String path) { return discard; }
         }, progress, cancel);
         cancel.check();
@@ -477,30 +501,24 @@ final class ArchiveEngine {
     }
 
     static byte[] keys(String code, byte[] salt, int size) throws GeneralSecurityException {
-        Mac mac = Mac.getInstance("HmacSHA1");
-        byte[] password = code.getBytes(StandardCharsets.UTF_8);
-        mac.init(new SecretKeySpec(password.length == 0 ? new byte[1] : password, "HmacSHA1"));
-        Arrays.fill(password, (byte)0);
-        byte[] output = new byte[size];
-        byte[] seed = Arrays.copyOf(salt, salt.length + 4);
-        for (int block = 1, offset = 0; offset < size; block++, offset += 20) {
-            seed[seed.length - 1] = (byte)block;
-            byte[] step = mac.doFinal(seed), mixed = step.clone();
-            for (int i = 1; i < 1000; i++) {
-                step = mac.doFinal(step);
-                for (int k = 0; k < step.length; k++) mixed[k] ^= step[k];
-            }
-            System.arraycopy(mixed, 0, output, offset, Math.min(20, size - offset));
-        }
-        return output;
+        // Android 8+ provides WinZip's PBKDF2-HMAC-SHA1 with UTF-8 passwords.
+        char[] input = code.toCharArray();
+        javax.crypto.spec.PBEKeySpec spec = new javax.crypto.spec.PBEKeySpec(input, salt, 1000, size * 8);
+        Arrays.fill(input, '\0');
+        try {
+            return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA1").generateSecret(spec).getEncoded();
+        } finally { spec.clearPassword(); }
     }
 
     static final class Counter {
         final Cipher cipher;
-        final byte[] counters = new byte[BLOCK], mask = new byte[BLOCK];
+        final byte[] counters, mask;
         long next = 1;
 
-        Counter(byte[] key) throws GeneralSecurityException {
+        Counter(byte[] key, long size) throws GeneralSecurityException {
+            int capacity = ((int)Math.min(BLOCK,Math.max(1,size)) + 15) & ~15;
+            counters = new byte[capacity];
+            mask = new byte[capacity];
             cipher = Cipher.getInstance("AES/ECB/NoPadding");
             cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "AES"));
         }
@@ -537,12 +555,12 @@ final class ArchiveEngine {
             try {
                 if (((header[saltLength] ^ key[bits * 2]) | (header[saltLength + 1] ^ key[bits * 2 + 1])) != 0)
                     throw new WrongCode();
-                counter = new Counter(Arrays.copyOf(key, bits));
+                counter = new Counter(Arrays.copyOf(key, bits),remaining);
                 auth = Mac.getInstance("HmacSHA1");
                 auth.init(new SecretKeySpec(key, bits, bits, "HmacSHA1"));
             } finally { Arrays.fill(key, (byte)0); }
-            data = new byte[BLOCK];
             remaining -= saltLength + 12;
+            data = new byte[(int)Math.min(BLOCK,remaining)];
         }
 
         @Override public int read() throws IOException {
@@ -561,12 +579,16 @@ final class ArchiveEngine {
             }
             if (used == buffered) {
                 if (remaining == 0) return -1;
-                buffered = (int)Math.min(remaining, data.length);
+                int n = (int)Math.min(remaining, data.length);
+                boolean direct = offset == 0 && count >= n;
+                byte[] block = direct ? output : data;
+                readAt(block, 0, n);
+                auth.update(block, 0, n);
+                counter.apply(block, n);
+                remaining -= n;
+                if (direct) return n;
+                buffered = n;
                 used = 0;
-                readAt(data, 0, buffered);
-                auth.update(data, 0, buffered);
-                counter.apply(data, buffered);
-                remaining -= buffered;
             }
             int length = Math.min(count, buffered - used);
             System.arraycopy(data, used, output, offset, length);

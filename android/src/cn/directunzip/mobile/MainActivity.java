@@ -76,7 +76,7 @@ public final class MainActivity extends Activity {
     Uri selected, outputTree;
     private Uri packVideo;
     private final LinkedHashMap<Uri, Boolean> packInputs = new LinkedHashMap<>();
-    private CheckBox separate, autoVerify;
+    private CheckBox separate, autoVerify, packResume;
     private Spinner splitSize;
     private long splitLimit() { return new long[] {0, 100, 1024, 2048}[splitSize.getSelectedItemPosition()] << 20; }
 
@@ -988,9 +988,9 @@ public final class MainActivity extends Activity {
         int selectedMode = config.getInt("extractionMode", TransferPolicy.FAST);
         modes.check(modes.getChildAt(selectedMode >= 0 && selectedMode < 3 ? selectedMode : 0).getId());
         CheckBox resume = new CheckBox(this);
-        resume.setText("视频封装断点续传（8 MiB 起）");
+        resume.setText("视频封装断点续传（8 MiB 起，关闭更快）");
         resume.setTextColor(INK);
-        resume.setChecked(config.getBoolean("resume", true));
+        resume.setChecked(config.getBoolean("resume", false));
         form.addView(resume, spaced(10));
         form.addView(text("断点使用设备密钥加密，超过 7 天自动清理。", 13, MUTED));
         TextView usage = text("断点占用 " + formatSize(TransferPolicy.usage(this)), 13, MUTED);
@@ -1003,7 +1003,7 @@ public final class MainActivity extends Activity {
         form.addView(clear, spaced(8));
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("高级设置").setView(scroll)
                 .setNeutralButton("关于", (dialogView, whichButton) -> new AlertDialog.Builder(this)
-                        .setTitle("解读 1.24.0")
+                        .setTitle("解读 1.25.0")
                         .setMessage("原创代码采用 GPL-3.0-only。文件和解压码在本机处理。\n\n"
                             + "7-Zip 26.06 © Igor Pavlov，含 LGPL、BSD 和 unRAR 相关条款。"
                             + "Android 组件来自 Termux，使用 LLVM libc++。\n"
@@ -1185,6 +1185,7 @@ public final class MainActivity extends Activity {
         fields.addView(cover, spaced(10));
         fields.addView(packVideoLabel, spaced(5));
         autoVerify = option(fields,"完成后自动校验","verifyPack",true);
+        packResume = option(fields,"断点续传（关闭更快，中断后需重来）","resume",false);
         splitSize = new Spinner(this);
         splitSize.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,
                 new String[]{"不分卷","另存分卷 · 100 MiB","另存分卷 · 1 GiB","另存分卷 · 2 GiB"}));
@@ -1212,7 +1213,9 @@ public final class MainActivity extends Activity {
                 ArchiveEngine.checkCode(entered);
                 videoCode = entered;
             } catch (IOException error) { packError.setText(error.getMessage()); return; }
-            config.edit().putBoolean("verifyPack",autoVerify.isChecked()).apply();
+            SharedPreferences.Editor packPrefs = config.edit().putBoolean("verifyPack",autoVerify.isChecked());
+            if (config.contains("resume") || packResume.isChecked()) packPrefs.putBoolean("resume",packResume.isChecked());
+            packPrefs.apply();
             if (separate.isChecked() || splitLimit() > 0) {
                 Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
                 picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);

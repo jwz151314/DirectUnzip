@@ -60,6 +60,13 @@ try {
     [IO.File]::WriteAllText((Join-Path $folder '同名.txt'), 'Root file')
     [IO.File]::WriteAllText((Join-Path $nested '同名.txt'), 'Nested file')
     [IO.File]::WriteAllBytes((Join-Path $nested '零字节.bin'), [byte[]]::new(0))
+    # More than two full batches, mixed lengths and non-ASCII filenames.
+    foreach ($index in 0..32) {
+        $count = @(0,1,15,16,17,8193,65535,65536,65537,131073)[$index % 10]
+        $small = [byte[]]::new($count)
+        [Random]::new(101+$index).NextBytes($small)
+        [IO.File]::WriteAllBytes((Join-Path $nested "条目-$index.dat"),$small)
+    }
     $windowsFolderVideo = Join-Path $folder 'windows-folder.mp4'
     Invoke-VideoMethod $create @($folder, $cover, $windowsFolderVideo, $code, $progress, $cancel)
     Move-Item -LiteralPath $windowsFolderVideo -Destination (Join-Path $testDir 'windows-folder.mp4')
@@ -70,6 +77,24 @@ try {
         Invoke-VideoMethod $create @($source, $cover, $output, $code, $progress, $cancel)
     }
 
+    # Compare the Windows provider against the original .NET format for each ZIP strength.
+    $provider=$windows.GetType('DirectUnzip.ZipEntryKeys',$true)
+    $private=[Reflection.BindingFlags]'Instance,NonPublic'
+    foreach ($width in 16,24,32) {
+        $salt=[byte[]]::new($width/2)
+        [Random]::new(57).NextBytes($salt)
+        $text='兼容性テスト🌙'
+        $reference=[Security.Cryptography.Rfc2898DeriveBytes]::new($text,$salt,1000)
+        $actual=$provider.GetConstructors($private)[0].Invoke(@($text,$salt,[int]$width))
+        try {
+            foreach ($n in $width,$width,2) {
+                $expected=$reference.GetBytes($n)
+                $part=$provider.GetMethod('GetBytes',$private).Invoke($actual,@([int]$n))
+                if ([Convert]::ToHexString($expected) -cne [Convert]::ToHexString($part)) {throw 'ZIP provider mismatch'}
+            }
+        } finally {$reference.Dispose();$actual.Dispose()}
+    }
+    Invoke-VideoMethod $create @((Join-Path $testDir $names[0]),$cover,(Join-Path $testDir 'unicode.mp4'),$text,$progress,$cancel)
     $encrypted = Join-Path $testDir 'windows-0.mp4'
     $verified = Invoke-VideoMethod $verify @($encrypted, $code, $cancel)
     $fields = [Reflection.BindingFlags]'Instance,NonPublic'
