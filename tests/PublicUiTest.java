@@ -509,6 +509,72 @@ public class PublicUiTest {
         assertTrue(after.results.get(0).scope().contains("变化 1 个"));
     }
 
+    @Test public void gameLibraryBatchAndChildScopes() throws Exception {
+        fixture("library/game/start.exe");
+        fixture("library/game/cover.png");
+        fixture("library/game/save/one.sav");
+        fixture("library/other/install.apk");
+        fixture("library/other/save/two.sav");
+        fixture("library/redist/setup.exe");
+        fixture("library/补丁＆附件/temp/BGI.chs.exe");
+        fixture("library/tools/Bandizip X64.exe");
+        fixture("library/game/patches/game.exe");
+        fixture("library/WinRAR/tool.exe");
+        file("out").mkdirs();
+        pick(47,tree("library"));idle();
+        assertEquals(2,dialog().getListView().getAdapter().getCount());
+        dialog().getButton(-1).performClick();idle();
+        Set<String> games=prefs.getStringSet("games",Collections.emptySet());
+        assertEquals(2,games.size());
+        Uri game=DocumentsContract.buildDocumentUriUsingTree(tree("library"),"library/game");
+        assertTrue(games.contains(game.toString()));
+        assertTrue(prefs.contains("art:"+game));
+        assertEquals("library/game",DocumentsContract.getDocumentId(AndroidFiles.root(game)));
+        assertEquals(GameLibrary.identity(tree("library/game")),GameLibrary.identity(game));
+        SaveSearch scan=SaveSearch.find(app,game,()->{});
+        assertEquals(1,scan.results.size());
+        assertEquals("library/game/save",scan.results.get(0).id);
+        for(VideoEngine.SourceEntry entry:AndroidFiles.folderSources(app,game,Uri.EMPTY,()->{}))
+            assertFalse(new String(entry.name,"UTF-8").contains("other"));
+        pick(40,tree("library/game"));idle();
+        assertEquals(2,prefs.getStringSet("games",Collections.emptySet()).size());
+        String memory=SaveHints.remember(scan.results.get(0));
+        prefs.edit().putString(SaveHints.key(game),memory).apply();
+        gameAction(7);idle();
+        dialog().getButton(-1).performClick();idle();
+        pick(48,tree("out"));idle();
+        assertEquals(tree("out").toString(),prefs.getString("auto:"+game,""));
+        prefs.edit().putString("playing",game.toString()).putLong("started",System.currentTimeMillis()-65000).apply();
+        dialog().dismiss();find("游戏资源库").performClick();
+        search(dialog().getWindow().getDecorView(),"结束游玩 · game").performClick();
+        dialog().getButton(-1).performClick();idle();
+        assertFalse(prefs.contains("playing"));
+        assertTrue(prefs.getLong("played:"+game,0)>=65000);
+        assertEquals(1,file("out").list().length);
+        assertArrayEquals(new String[]{"one.sav"},file("out").listFiles()[0].list());
+    }
+
+    @Test public void gameSessionLaunchFinishAndDiscard() throws Exception {
+        file("game").mkdirs();
+        Uri game=tree("game");
+        ComponentName component=new ComponentName("example.offline","example.offline.Play");
+        prefs.edit().putString("app:"+game,component.flattenToString()).apply();
+        pick(40,game);idle();
+        search(dialog().getWindow().getDecorView(),"启动").performClick();
+        Intent launch=Shadows.shadowOf(app).getNextStartedActivity();
+        assertEquals(Intent.ACTION_MAIN,launch.getAction());
+        assertEquals(component,launch.getComponent());
+        assertEquals(game.toString(),prefs.getString("playing",""));
+        long started=prefs.getLong("started",-1);
+        assertEquals(0,GameLibrary.finish(prefs,tree("other"),started+55,true));
+        assertEquals(65000,GameLibrary.finish(prefs,game,started+65000,true));
+        assertEquals(0,GameLibrary.finish(prefs,game,started+78000,true));
+        prefs.edit().putString("playing",game.toString()).putLong("started",started).apply();
+        GameLibrary.finish(prefs,game,started+85000,false);
+        assertEquals(65000,prefs.getLong("played:"+game,0));
+        assertEquals("0 小时 1 分 5 秒",GameLibrary.duration(65000));
+    }
+
     private void gameAction(int index) {
         search(dialog().getWindow().getDecorView(),"game").performClick();
         Shadows.shadowOf(dialog()).clickOnItem(index);

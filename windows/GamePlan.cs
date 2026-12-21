@@ -14,7 +14,7 @@ namespace DirectUnzip
             return path.Length > 160 || Regex.IsMatch(path, @"[^A-Za-z0-9._:\\/\-]");
         }
 
-        private static int Rank(string path)
+        internal static int Rank(string path)
         {
             string name = path.Substring(path.LastIndexOf('/') + 1).ToLowerInvariant();
             if (!name.EndsWith(".exe") && !name.EndsWith(".apk")) return -1;

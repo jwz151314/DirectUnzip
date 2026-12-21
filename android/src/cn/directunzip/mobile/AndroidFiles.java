@@ -264,8 +264,14 @@ final class AndroidFiles {
         }
     }
 
+    // A batch import may point to a child document under the original tree grant.
+    static String rootId(Uri tree) {
+        return tree.getPathSegments().size()==4 && "document".equals(tree.getPathSegments().get(2))
+                ? DocumentsContract.getDocumentId(tree) : DocumentsContract.getTreeDocumentId(tree);
+    }
+
     static Uri root(Uri tree) {
-        return DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
+        return DocumentsContract.buildDocumentUriUsingTree(tree, rootId(tree));
     }
 
     static List<VideoEngine.SourceEntry> folderSources(Context context, Uri tree, Uri output,
@@ -283,7 +289,7 @@ final class AndroidFiles {
     private static List<VideoEngine.SourceEntry> folderSources(Context context, Uri tree, Uri output,
             ArchiveEngine.Cancellation cancel, String excludedFolder, SaveSearch.Folder match) throws IOException {
         ContentResolver resolver = context.getContentResolver();
-        String treeId = match==null ? DocumentsContract.getTreeDocumentId(tree) : match.id;
+        String treeId = match==null ? rootId(tree) : match.id;
         String rootName = match==null ? name(resolver,root(tree),"文件夹") : match.name;
         checkComponent(rootName);
         String outputId = null;

@@ -8,18 +8,18 @@ using System.Threading.Tasks;
 
 namespace DirectUnzip
 {
-    internal sealed class GameShelf : Form
+    internal sealed partial class GameShelf : Form
     {
         readonly ListView shelf = new ListView { Dock=DockStyle.Fill, MultiSelect=false, HideSelection=false };
         readonly ImageList images = new ImageList { ImageSize=new Size(100,100), ColorDepth=ColorDepth.Depth32Bit };
         readonly List<string> paths = new List<string>(), covers = new List<string>();
         readonly Label info = AppTheme.Label("选中游戏后点「自动识别存档」，也可以手动备份到新目录。");
-        bool busy;
+        bool busy,playing;
         internal GameShelf(string current)
         {
             Text = "游戏资源库";
-            ClientSize = new Size(735,510);
-            MinimumSize = new Size(650,480);
+            ClientSize = new Size(820,610);
+            MinimumSize = new Size(670,535);
             StartPosition = FormStartPosition.CenterParent;
             Font = new Font("Microsoft YaHei UI",9);
             BackColor = AppTheme.Canvas;
@@ -27,36 +27,42 @@ namespace DirectUnzip
             var body = AppTheme.Grid(1,3);
             body.Padding = new Padding(14);
             body.RowStyles.Add(new RowStyle(SizeType.Percent,100));
-            body.RowStyles.Add(new RowStyle(SizeType.Absolute,46));
-            body.RowStyles.Add(new RowStyle(SizeType.Absolute,135));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute,53));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute,184));
             shelf.LargeImageList = images;
             shelf.ShowItemToolTips = true;
             shelf.BackColor = AppTheme.Field;
             shelf.ForeColor = AppTheme.Ink;
-            shelf.SelectedIndexChanged += delegate { if (Index >= 0 && Index < paths.Count) info.Text = paths[Index]; };
+            shelf.SelectedIndexChanged += delegate { if (Index >= 0 && Index < paths.Count) info.Text = Summary(paths[Index]); };
             body.Controls.Add(shelf,0,0);
             body.Controls.Add(info,0,1);
-            var tools = AppTheme.Grid(4,3);
+            var tools = AppTheme.Grid(4,4);
+            for (int i=0;i<4;i++) tools.RowStyles.Add(new RowStyle(SizeType.Percent,25));
             for (int i=0;i<4;i++) tools.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,25));
-            string[] actions={"添加游戏","选择封面","打开目录","移出库","备份存档","恢复到新目录","运行环境","闪退诊断","保存文件清单","核对文件","自动识别存档"};
+            string[] actions={"添加游戏","选择封面","打开目录","移出库","备份存档","恢复到新目录","运行环境","闪退诊断","保存文件清单","核对文件","自动识别存档","启动游戏","批量添加","设置启动程序","退出备份"};
             for (int i=0;i<actions.Length;i++)
             {
                 int index=i;
                 var b=new Button { Text=actions[i], Dock=DockStyle.Fill };
-                AppTheme.StyleButton(b,i==0 || i==10,i==4 || i==5);
+                AppTheme.StyleButton(b,i==11,i==0 || i==10 || i==12 || i==14);
+                if (index==11) shelf.ItemActivate+=delegate { if (!busy) b.PerformClick(); };
                 b.Click += async delegate {
                     if (busy) return;
                     busy=true;
                     tools.Enabled=false;
                     try { await Act(index); }
                     catch (Exception e) { MessageBox.Show(this,e.Message,Text); }
-                    finally { busy=false; tools.Enabled=true; }
+                    finally { busy=false; if (!IsDisposed) tools.Enabled=true; }
                 };
-                tools.Controls.Add(b,i%4,i/4);
+                int cell=new[]{1,5,4,7,9,10,14,15,12,13,8,0,2,6,11}[i];
+                tools.Controls.Add(b,cell%4,cell/4);
+                if (i==12) tools.SetColumnSpan(b,2);
             }
             body.Controls.Add(tools,0,2);
             Controls.Add(body);
-            FormClosing += (s,e) => e.Cancel=busy;
+            FormClosing += (s,e) => {
+                if (busy) e.Cancel=!playing || MessageBox.Show(this,"关闭资源库会停止本次计时并跳过退出备份，游戏仍将继续。确定关闭？",Text,MessageBoxButtons.YesNo)!=DialogResult.Yes;
+            };
             foreach (string row in GameTools.Get("Library").Split('\n'))
             {
                 var pair=row.Split('|');
@@ -76,6 +82,13 @@ namespace DirectUnzip
             for (int i=0;i<paths.Count;i++)
             {
                 var cover=GameTools.Picture(covers[i],256);
+                if (cover==null) {
+                    string exe=GameTools.Get(GameLibrary.Key(paths[i],"Program"));
+                    if (exe!="") try {
+                        GameLibrary.Validate(paths[i],exe);
+                        using (var icon=Icon.ExtractAssociatedIcon(exe)) if (icon!=null) cover=icon.ToBitmap();
+                    } catch (Exception) { }
+                }
                 images.Images.Add(cover ?? SystemIcons.Application.ToBitmap());
                 shelf.Items.Add(new ListViewItem(new DirectoryInfo(paths[i]).Name,i) { ToolTipText=paths[i] });
             }
@@ -152,7 +165,7 @@ namespace DirectUnzip
                 body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,60));
                 body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,40));
                 body.RowStyles.Add(new RowStyle(SizeType.Percent,100));
-                body.RowStyles.Add(new RowStyle(SizeType.Absolute,46));
+                body.RowStyles.Add(new RowStyle(SizeType.Absolute,53));
                 var note=AppTheme.Label("已记录文件大小和修改时间。请保持此窗口打开，进入游戏保存一次，退出游戏后点「完成检测」。"+
                     (partial?"部分目录未扫描，建议选择更具体的游戏文件夹。":""));
                 body.Controls.Add(note,0,0);
@@ -178,10 +191,11 @@ namespace DirectUnzip
                 string dir=Pick("选择游戏所在文件夹",root);
                 if (dir==null || paths.Contains(dir,StringComparer.OrdinalIgnoreCase)) return;
                 paths.Add(dir);
-                covers.Add(new[]{"cover.jpg","cover.png","folder.jpg"}.Select(n=>Path.Combine(dir,n)).FirstOrDefault(File.Exists)??"");
+                covers.Add(GameLibrary.Cover(dir));
                 RefreshShelf(true);
                 shelf.Items[paths.Count-1].Selected=true;
             }
+            else if (action==12) await Discover();
             else if (action==6) MessageBox.Show(this,GameTools.Components(),"运行环境");
             else if (action==4 || action==5 || action==10)
             {
@@ -215,6 +229,7 @@ namespace DirectUnzip
                             if (response==DialogResult.No || response==DialogResult.Ignore) {
                                 bool clear=response==DialogResult.Ignore;
                                 GameTools.Set(SaveHints.Key(root),clear ? "" : SaveHints.Remember(hit));
+                                GameTools.Set(GameLibrary.Key(root,"AutoTarget"),"");
                                 info.Text=clear ? "已清除本游戏的识别记忆。" : "已记住本游戏的位置，下次识别时优先显示。";
                                 before=null;
                                 continue;
@@ -237,6 +252,11 @@ namespace DirectUnzip
                 MessageBox.Show(this,output+(restore?"\n请确认后将文件移到游戏要求的位置。":""),"存档已复制");
             }
             else if (i<0) info.Text="请先选择库中的游戏。";
+            else if (action==11) await Play(root);
+            else if (action==13) {
+                if (ChooseProgram(root,false)!=null) { RefreshShelf(false); shelf.Items[i].Selected=true; }
+            }
+            else if (action==14) await AutoBackup(root);
             else if (action==8 || action==9)
             {
                 bool create=action==8;
@@ -265,7 +285,9 @@ namespace DirectUnzip
                 if (!Directory.Exists(root)) throw new IOException("目录不存在。");
                 System.Diagnostics.Process.Start(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe"),"\""+root+"\"");
             }
-            else if (action==3) { GameTools.Set(SaveHints.Key(root),""); paths.RemoveAt(i); covers.RemoveAt(i); RefreshShelf(true); info.Text="已移出资源库，保留游戏文件。"; }
+            else if (action==3) { GameTools.Set(SaveHints.Key(root),"");
+                foreach (string name in new[]{"AutoTarget","AutoScope","Program","Played"}) GameTools.Set(GameLibrary.Key(root,name),"");
+                paths.RemoveAt(i); covers.RemoveAt(i); RefreshShelf(true); info.Text="已移出资源库，保留游戏文件。"; }
             else if (action==7) MessageBox.Show(this,await Task.Run(()=>GameTools.Crashes(root)),"闪退诊断 · 本机应用日志");
         }
     }

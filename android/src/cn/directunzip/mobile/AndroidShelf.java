@@ -10,7 +10,8 @@ import java.io.*;
 import java.util.*;
 
 final class AndroidShelf {
-    private static final int GAME=40, COVER=41, WALL=42, BACKUP=43, RESTORE=44, TARGET=45, SEARCH=46;
+    private static final int GAME=40, COVER=41, WALL=42, BACKUP=43, RESTORE=44, TARGET=45, SEARCH=46, SCAN=47, AUTO=48;
+    private String pendingScope;
     private final MainActivity app;
     private final SharedPreferences prefs;
     private Uri selected, source;
@@ -26,7 +27,7 @@ final class AndroidShelf {
         Intent intent=new Intent(image ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT_TREE);
         if (image) intent.addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
         intent.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        if (request==TARGET) intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        if (request==TARGET || request==AUTO) intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
         app.startActivityForResult(intent,request);
     }
 
@@ -68,6 +69,11 @@ final class AndroidShelf {
         ScrollView scroll=new ScrollView(app);
         scroll.addView(body);
         AlertDialog dialog=new AlertDialog.Builder(app).setTitle("游戏资源库").setView(scroll).setNegativeButton("关闭",null).create();
+        if(prefs.contains("playing")) {
+            Button end=app.button("结束游玩 · "+prefs.getString("game:"+prefs.getString("playing",""),"游戏"),true);
+            end.setOnClickListener(v->{dialog.dismiss();play(Uri.parse(prefs.getString("playing","")));});
+            body.addView(end,MainActivity.wide());
+        }
         for (String key:games()) {
             Uri game=Uri.parse(key);
             LinearLayout row=new LinearLayout(app);
@@ -76,7 +82,11 @@ final class AndroidShelf {
             ImageView art=new ImageView(app);
             art.setScaleType(ImageView.ScaleType.CENTER_CROP);
             art.setImageResource(app.getApplicationInfo().icon);
-            image(art,"art:"+key,256);
+            if(prefs.contains("art:"+key)) image(art,"art:"+key,256);
+            else if(prefs.contains("app:"+key)) {
+                try {art.setImageDrawable(app.getPackageManager().getActivityIcon(ComponentName.unflattenFromString(prefs.getString("app:"+key,""))));}
+                catch (Exception ignored) { }
+            }
             LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(app.dp(68),app.dp(68));
             params.rightMargin=app.dp(12);
             row.addView(art,params);
@@ -84,8 +94,8 @@ final class AndroidShelf {
             title.setOnClickListener(v -> {
                 dialog.dismiss();
                 selected=game;
-                new AlertDialog.Builder(app).setTitle(title.getText()).setItems(
-                        new String[]{"打开游戏目录","选择封面","移出资源库（保留文件）","保存文件清单","核对文件","自动识别存档"},(d,i)->{
+                new AlertDialog.Builder(app).setTitle(summary(game)).setItems(
+                        new String[]{"打开游戏目录","选择封面","移出资源库（保留文件）","保存文件清单","核对文件","自动识别存档","关联已安装游戏","结束游玩时备份"},(d,i)->{
                     if (i==0) {
                         try { app.startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(AndroidFiles.root(game),
                                 "vnd.android.document/directory").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)); }
@@ -95,20 +105,139 @@ final class AndroidShelf {
                             .setPositiveButton("保存",(a,b)->integrity(game,true)).setNegativeButton("取消",null).show();
                     else if (i==4) integrity(game,false);
                     else if (i==5) findSaves(game);
+                    else if (i==6) bind(game,false);
+                    else if (i==7) autoBackup(game);
                     else {
+                        if(key.equals(prefs.getString("playing",""))) {app.setStatus("请先结束游玩。",true);return;}
                         Set<String> list=games(); list.remove(key);
-                        prefs.edit().putStringSet("games",list).remove("art:"+key).remove("game:"+key).remove(SaveHints.key(game)).apply();
+                        prefs.edit().putStringSet("games",list).remove("art:"+key).remove("game:"+key).remove("played:"+key)
+                                .remove("auto:"+key).remove("scope:"+key).remove("app:"+key).remove(SaveHints.key(game)).apply();
                         show();
                     }
                 }).show();
             });
             row.addView(title,MainActivity.weighted());
+            if(!prefs.contains("playing")) {
+                Button start=app.button("启动",true);
+                start.setOnClickListener(v->{dialog.dismiss();play(game);});
+                row.addView(start);
+            }
             body.addView(row,MainActivity.wide());
         }
         Button add=app.button("添加游戏文件夹",true);
         add.setOnClickListener(v -> {dialog.dismiss();pick(GAME,false);});
         body.addView(add,MainActivity.wide());
+        Button scan=app.button("批量扫描添加",false);
+        scan.setOnClickListener(v->{dialog.dismiss();pick(SCAN,false);});
+        body.addView(scan,MainActivity.wide());
         dialog.show();
+    }
+
+    private String summary(Uri game) {
+        return prefs.getString("game:"+game,"游戏")+"\n累计 "+GameLibrary.duration(prefs.getLong("played:"+game,0))+
+                (prefs.contains("auto:"+game)?" · 结束备份已开启":"");
+    }
+
+    private void discover(Uri folder) {
+        app.begin("扫描游戏目录…",task->{
+            GameLibrary.Inventory found=GameLibrary.scan(app,folder,true,task);
+            Set<String> seen=new HashSet<>();
+            for(String game:games()) seen.add(GameLibrary.identity(Uri.parse(game)));
+            found.games.removeIf(g->!seen.add(GameLibrary.identity(g.uri)));
+            return ()->{
+                String note=found.partial?"（部分目录未扫描）":"";
+                if(found.games.isEmpty()) {app.setStatus("没有找到新的游戏目录。"+note,false);return;}
+                String[] names=new String[found.games.size()];
+                boolean[] checked=new boolean[names.length];
+                Arrays.fill(checked,true);
+                for(int i=0;i<names.length;i++) names[i]=found.games.get(i).path;
+                new AlertDialog.Builder(app).setTitle("选择游戏目录"+note)
+                    .setMultiChoiceItems(names,checked,(d,i,on)->checked[i]=on)
+                    .setPositiveButton("添加勾选项",(d,i)->{
+                        Set<String> library=games();
+                        SharedPreferences.Editor edit=prefs.edit();
+                        for(int j=0;j<names.length;j++) if(checked[j]) {
+                            GameLibrary.Game g=found.games.get(j);
+                            library.add(g.uri.toString());
+                            edit.putString("game:"+g.uri,g.name);
+                            if(g.cover!=null) edit.putString("art:"+g.uri,g.cover.toString());
+                        }
+                        edit.putStringSet("games",library).apply();
+                        show();
+                    }).setNegativeButton("取消",null).show();
+            };
+        });
+    }
+
+    private void bind(Uri game,boolean start) {
+        app.begin("查找有启动图标的应用…",task->{
+            List<android.content.pm.ResolveInfo> apps=GameLibrary.launchers(app);
+            String[] names=new String[apps.size()];
+            for(int i=0;i<apps.size();i++) {
+                android.content.pm.ResolveInfo item=apps.get(i);
+                names[i]=item.loadLabel(app.getPackageManager())+"\n"+item.activityInfo.packageName;
+            }
+            return ()->{
+                if(names.length==0) {app.setStatus("未找到可启动的应用，请先安装游戏。",true);return;}
+                new AlertDialog.Builder(app).setTitle(start?"选择并启动已安装的游戏":"选择关联的游戏应用")
+                    .setItems(names,(d,i)->{
+                        android.content.pm.ActivityInfo item=apps.get(i).activityInfo;
+                        ComponentName component=new ComponentName(item.packageName,item.name);
+                        prefs.edit().putString("app:"+game,component.flattenToString()).apply();
+                        if(start) play(game); else show();
+                    }).setNegativeButton("取消",null).show();
+            };
+        });
+    }
+
+    private void play(Uri game) {
+        String running=prefs.getString("playing","");
+        if(!running.isEmpty()) {
+            Uri active=Uri.parse(running);
+            long elapsed=Math.max(0,System.currentTimeMillis()-prefs.getLong("started",0));
+            new AlertDialog.Builder(app).setTitle("结束游玩 · "+prefs.getString("game:"+active,"游戏"))
+                .setMessage("本次计时 "+GameLibrary.duration(elapsed)+"。请先保存并退出游戏。"+
+                        (prefs.contains("auto:"+active)?"确认后将备份已记住的存档。":"")+
+                        "\n切到后台也会计时。时间不准时可以放弃本次记录。")
+                .setPositiveButton("结束游玩",(d,i)->{
+                    GameLibrary.finish(prefs,active,System.currentTimeMillis(),true);
+                    if(prefs.contains("auto:"+active))
+                        snapshot(active,Uri.parse(prefs.getString("auto:"+active,"")),false,null,true);
+                    else {app.setStatus(summary(active),false);show();}
+                }).setNeutralButton("放弃本次",(d,i)->{GameLibrary.finish(prefs,active,0,false);show();})
+                .setNegativeButton("继续计时",null).show();
+            return;
+        }
+        ComponentName component=ComponentName.unflattenFromString(prefs.getString("app:"+game,""));
+        if(component==null) {bind(game,true);return;}
+        try {
+            app.startActivity(GameLibrary.launch(component));
+            prefs.edit().putString("playing",game.toString()).putLong("started",System.currentTimeMillis()).apply();
+            app.setStatus("计时中，退出游戏后请回到资源库点「结束游玩」。",false);
+        } catch (RuntimeException e) {
+            prefs.edit().remove("app:"+game).apply();
+            app.setStatus("应用无法启动，请重新关联已安装的游戏。",true);
+        }
+    }
+
+    private void autoBackup(Uri game) {
+        if(prefs.contains("auto:"+game)) {
+            new AlertDialog.Builder(app).setMessage("关闭结束游玩时的备份？已有文件会保留。")
+                .setPositiveButton("关闭备份",(d,i)->{prefs.edit().remove("auto:"+game).remove("scope:"+game).apply();show();})
+                .setNegativeButton("取消",null).show();
+            return;
+        }
+        app.begin("核对已记住的存档…",task->{
+            String memory=prefs.getString(SaveHints.key(game),"");
+            SaveSearch.Folder hit=GameLibrary.remembered(SaveSearch.detect(app,game,task,null,memory),memory);
+            return ()->new AlertDialog.Builder(app).setTitle("结束游玩时备份")
+                .setMessage(hit.path+"\n"+hit.scope()+"\n点「结束游玩」后将新建一份未加密备份，不自动清理。请选择存档目录之外的目标。")
+                .setPositiveButton("选择备份位置",(d,i)->{
+                    selected=game;
+                    pendingScope=GameLibrary.scope(hit)+":"+memory;
+                    pick(AUTO,false);
+                }).setNegativeButton("取消",null).show();
+        });
     }
 
     private void findSaves(Uri game) { findSaves(game,null); }
@@ -144,7 +273,7 @@ final class AndroidShelf {
                         .setNeutralButton("手动选择存档",(d,i)->pick(BACKUP,false));
                 if (memory.isEmpty()) dialog.setNegativeButton("取消",null);
                 else dialog.setNegativeButton("清除记忆",(d,i)->{
-                    prefs.edit().remove(key).apply();
+                    prefs.edit().remove(key).remove("auto:"+game).remove("scope:"+game).apply();
                     findSaves(game);
                 });
                 if (before==null) dialog.setPositiveButton("开始对比",(d,i)->startComparison(game));
@@ -182,7 +311,7 @@ final class AndroidShelf {
                     "\n\n请先退出游戏。备份将写入新目录，不覆盖原文件。")
             .setNeutralButton("记住位置",(a,b)->{
                 try {
-                    prefs.edit().putString(SaveHints.key(game),SaveHints.remember(hit)).apply();
+                    prefs.edit().putString(SaveHints.key(game),SaveHints.remember(hit)).remove("auto:"+game).remove("scope:"+game).apply();
                     findSaves(game);
                 } catch (IllegalArgumentException e) {app.setStatus(e.getMessage(),true);}
             })
@@ -255,11 +384,32 @@ final class AndroidShelf {
 
     void result(int request,Uri uri) {
         switch(request) {
+            case SCAN: discover(uri); break;
+            case AUTO:
+                if(selected==null || pendingScope==null) {app.setStatus("请重新设置结束备份。",true);return;}
+                if(GameLibrary.identity(selected).equals(GameLibrary.identity(uri))) {
+                    app.setStatus("请选择游戏文件夹之外的目标。",true);return;
+                }
+                prefs.edit().putString("auto:"+selected,uri.toString()).putString("scope:"+selected,pendingScope).apply();
+                pendingScope=null;
+                app.setStatus("已开启结束游玩时备份。",false);show();break;
             case GAME:
                 Set<String> list=games();
+                for(String item:list) if(GameLibrary.identity(Uri.parse(item)).equals(GameLibrary.identity(uri))) {
+                    show();return;
+                }
                 list.add(uri.toString());
                 prefs.edit().putStringSet("games",list).putString("game:"+uri,
                         AndroidFiles.name(app.getContentResolver(),AndroidFiles.root(uri),"游戏")).apply();
+                app.background(()->{
+                    try {
+                        GameLibrary.Inventory found=GameLibrary.scan(app,uri,false,()->{});
+                        if(!found.games.isEmpty() && found.games.get(0).cover!=null) app.runOnUiThread(()->{
+                            if(games().contains(uri.toString()) && !prefs.contains("art:"+uri))
+                                prefs.edit().putString("art:"+uri,found.games.get(0).cover.toString()).apply();
+                        });
+                    } catch(IOException | RuntimeException ignored) { }
+                });
                 show(); break;
             case COVER: if (selected!=null) prefs.edit().putString("art:"+selected,uri.toString()).apply(); show(); break;
             case WALL: prefs.edit().putString("wall",uri.toString()).apply(); app.redraw(); break;
@@ -268,14 +418,21 @@ final class AndroidShelf {
                 detected=null; source=uri; restore=request==RESTORE; pick(TARGET,false); break;
             case TARGET:
                 if (source==null || source.equals(uri)) { app.setStatus("请重新选择不同的来源和目标。",true);return; }
-                snapshot(source,uri,restore,detected);
+                snapshot(source,uri,restore,detected,false);
                 source=null; detected=null;
         }
     }
 
-    private void snapshot(Uri from, Uri to,boolean restore,SaveSearch.Folder match) {
+    private void snapshot(Uri from, Uri to,boolean restore,SaveSearch.Folder selection,boolean automatic) {
         app.beginTransfer("正在整理存档…",task -> {
             task.startItem(restore ? "恢复存档" : "备份存档",0,1);
+            SaveSearch.Folder match=selection;
+            if(automatic) {
+                String memory=prefs.getString(SaveHints.key(from),"");
+                match=GameLibrary.remembered(SaveSearch.detect(app,from,task,null,memory),memory);
+                if(!prefs.getString("scope:"+from,"").equals(GameLibrary.scope(match)+":"+memory))
+                    throw new IOException("备份范围已变化，请重新设置结束备份。");
+            }
             List<VideoEngine.SourceEntry> entries=AndroidFiles.saveSources(app,from,to,task,match);
             long total=0,done=0;
             int count=0;

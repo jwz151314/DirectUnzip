@@ -144,6 +144,69 @@ function Assert-WorkspaceTools($App, $Form, $Archive, $WindowFlags) {
     try {
         $cache.SetValue($null,$work)
         if ($cache.GetValue($null) -ne $work) {throw 'Temp isolation failed'}
+        # A local fixture writes one save relative to its working directory.
+        $lib=$app.GetType('DirectUnzip.GameLibrary',$true)
+        $fixture=[IO.Directory]::CreateDirectory("$work\fixture game").FullName
+        $dest=[IO.Directory]::CreateDirectory("$work\backups").FullName
+        $slot=[IO.Directory]::CreateDirectory("$fixture\save").FullName
+        $program="$fixture\game_cn.exe"
+        [IO.File]::WriteAllText("$slot\one.sav",'before')
+        [IO.File]::WriteAllText("$work\game.cs",'using System.IO; class Game {static void Main(){System.Threading.Thread.Sleep(1100);File.WriteAllText(@"save\one.sav","after");}}')
+        & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe "/out:$program" "$work\game.cs"
+        if($LASTEXITCODE) {throw 'Fixture compile failed'}
+        foreach($fake in 'game.exe','cover.png','poster.jpg') {[IO.File]::WriteAllText("$fixture\$fake",'fixture')}
+        [IO.File]::WriteAllText("$work\setup.exe",'fixture')
+        foreach($fake in '补丁＆附件/test/BGI.exe','tools/Bandizip X64.exe','游戏/patches/start.exe','WinRAR/tool.exe') {
+            $null=[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName("$work/$fake"))
+            [IO.File]::WriteAllText("$work/$fake",'fixture')
+        }
+        if($lib.GetMethod('Suggest',$static).Invoke($null,@($fixture)) -ne 'game_cn.exe') {throw 'Launcher suggestion'}
+        $found=$lib.GetMethod('Scan',$static).Invoke($null,@($work))
+        $candidates=$found.GetType().GetField('Games',$windowFlags).GetValue($found)
+        if($candidates.Count -ne 1 -or $candidates[$fixture] -ne $program) {throw 'Candidate scan or launcher selection'}
+        if($lib.GetMethod('Cover',$static).Invoke($null,@($fixture)) -ne "$fixture\cover.png") {throw 'Cover priority'}
+        foreach($bad in "$work\setup.exe","$fixture\cover.png","$fixture\missing.exe"){
+            try { $lib.GetMethod('Validate',$static).Invoke($null,@($fixture,$bad)); throw 'Unsafe game path accepted' }
+            catch [Reflection.TargetInvocationException] { }
+            catch [Management.Automation.MethodInvocationException] { }
+        }
+        $getKey=$lib.GetMethod('Key',$static)
+        $memoryKey=$app.GetType('DirectUnzip.SaveHints',$true).GetMethod('Key',$static).Invoke($null,@($fixture))
+        $scan=$app.GetType('DirectUnzip.SaveSearch',$true).GetMethod('Scan',$static).Invoke($null,@($fixture,[string[]]@()))
+        $hit=$scan.GetType().GetField('Results',$windowFlags).GetValue($scan)[0]
+        $memory=$app.GetType('DirectUnzip.SaveHints',$true).GetMethod('Remember',$static).Invoke($null,@($hit))
+        $profile=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\DirectUnzip')
+        $keys=@{}
+        foreach($name in 'Program','Played','AutoTarget','AutoScope') { $keys[$name]=$getKey.Invoke($null,@($fixture,$name)) }
+        $shelf=$app.GetType('DirectUnzip.GameShelf',$true).GetConstructors($windowFlags)[0].Invoke([object[]]::new(1))
+        try {
+            $profile.SetValue($keys['Program'],$program)
+            $profile.SetValue($memoryKey,$memory)
+            $profile.SetValue($keys['AutoScope'],'folder:'+$memory)
+            $profile.SetValue($keys['AutoTarget'],$dest)
+            $shelf.Show($form)
+            $playing=$shelf.GetType().GetMethod('Play',$windowFlags).Invoke($shelf,@($fixture))
+            $deadline=[datetime]::UtcNow.AddSeconds(25)
+            while(!$playing.IsCompleted -and [datetime]::UtcNow -lt $deadline) {
+                [Windows.Forms.Application]::DoEvents()
+                Start-Sleep -Milliseconds 20
+            }
+            if(!$playing.IsCompleted) {throw 'Game fixture did not exit'}
+            if($playing.IsFaulted) {throw $playing.Exception}
+            if([long]$profile.GetValue($keys['Played']) -lt 1) {throw 'Duration missing'}
+            $copies=@(Get-ChildItem -LiteralPath $dest -Recurse -File)
+            if($copies.Count -ne 1 -or [IO.File]::ReadAllText($copies[0].FullName) -ne 'after') {throw 'Exit backup scope or contents'}
+            $profile.SetValue($keys['AutoScope'],'changed')
+            try { $lib.GetMethod('Backup',$static).Invoke($null,@($fixture));throw 'Changed scope accepted' }
+            catch [Management.Automation.MethodInvocationException] { }
+            if(@(Get-ChildItem -LiteralPath $dest -Directory).Count -ne 1) {throw 'Unexpected second backup'}
+        } finally {
+            $shelf.Dispose()
+            foreach($name in $keys.Values) {$profile.DeleteValue($name,$false)}
+            $profile.DeleteValue($memoryKey,$false)
+            $profile.Dispose()
+        }
+        'Game library verified discovery, cover priority, launch boundary, working directory, time and scoped backup.'
         $testPart=Join-Path $work (('a'*64)+'.du2')
         [IO.File]::WriteAllText($testPart,'test')
         [IO.File]::WriteAllText("$work/user.du2",'test')
@@ -311,7 +374,7 @@ try {
                     }
                 }
                 $shelf.Size=$shelf.MinimumSize
-                Assert-ControlsFit $shelf @('添加游戏','选择封面','备份存档','恢复到新目录','运行环境','闪退诊断','保存文件清单','核对文件','自动识别存档')
+                Assert-ControlsFit $shelf @('启动游戏','设置启动程序','退出备份','批量添加','添加游戏','选择封面','备份存档','恢复到新目录','运行环境','闪退诊断','保存文件清单','核对文件','自动识别存档')
                 $searchType=$app.GetType('DirectUnzip.SaveSearch',$true)
                 $method=$shelf.GetType().GetMethod('SaveChoices',[Reflection.BindingFlags]'Static,NonPublic')
                 $choices=$method.Invoke($null,@([Activator]::CreateInstance($searchType,$true)))

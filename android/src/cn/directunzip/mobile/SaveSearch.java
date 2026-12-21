@@ -144,7 +144,7 @@ final class SaveSearch {
         ContentResolver resolver=app.getContentResolver();
         List<Format> rules=formats(app);
         SaveSearch scan=new SaveSearch();
-        String root=DocumentsContract.getTreeDocumentId(tree);
+        String root=AndroidFiles.rootId(tree);
         String title=AndroidFiles.name(resolver,AndroidFiles.root(tree),"游戏");
         Deque<Folder> queue=new ArrayDeque<>();
         queue.add(new Folder(root,title,title,0));
