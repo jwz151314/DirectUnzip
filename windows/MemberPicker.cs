@@ -8,7 +8,7 @@ namespace DirectUnzip
     internal sealed class MemberPicker : Form
     {
         private readonly TreeView tree = new TreeView { CheckBoxes = true, Dock = DockStyle.Fill };
-        private readonly Button confirm = new Button { Text = "确认选择", Width = 108 };
+        private readonly Button confirm = new ActionButton { Text = "确认选择", Width = 108 };
         internal Action<string> Preview;
         private bool changing;
         internal readonly HashSet<string> Selected = new HashSet<string>(StringComparer.Ordinal);
@@ -34,9 +34,9 @@ namespace DirectUnzip
             tree.AccessibleName = "包内目录树";
             layout.Controls.Add(tree, 0, 1);
             var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
-            var all = new Button { Text = "全选" };
-            var clear = new Button { Text = "清空" };
-            var preview = new Button { Text = "预览" };
+            var all = new ActionButton { Text = "全选" };
+            var clear = new ActionButton { Text = "清空" };
+            var preview = new ActionButton { Text = "预览" };
             preview.Click += delegate {
                 var node = tree.SelectedNode;
                 if (node == null || node.Tag == null || node.Nodes.Count != 0)

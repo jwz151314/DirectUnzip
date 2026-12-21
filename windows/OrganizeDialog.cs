@@ -37,8 +37,8 @@ namespace DirectUnzip
             if (history.TextLength == 0) history.Text = "暂无解压记录";
             layout.Controls.Add(history, 0, 6);
             var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft };
-            var save = new Button { Text = "保存", Width = 94, Height = 34 };
-            var clear = new Button { Text = "清空历史", Width = 105, Height = 34 };
+            var save = new ActionButton { Text = "保存", Width = 94, Height = 34 };
+            var clear = new ActionButton { Text = "清空历史", Width = 105, Height = 34 };
             AppTheme.StyleButton(save, primary: true);
             AppTheme.StyleButton(clear);
             save.Click += delegate {

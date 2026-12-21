@@ -10,7 +10,7 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("解读")]
 [assembly: System.Reflection.AssemblyDescription("在 Windows 上解压 ZIP、RAR、7z 和 MP4 内嵌 ZIP")]
-[assembly: System.Reflection.AssemblyVersion("1.25.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.26.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2")]
 
 namespace DirectUnzip
@@ -35,12 +35,12 @@ namespace DirectUnzip
         private readonly TextBox destination = new TextBox { ReadOnly = true };
         private readonly TextBox password = new TextBox { UseSystemPasswordChar = true };
         private readonly CheckBox showPassword = new CheckBox { Text = "显示密码", AutoSize = true };
-        private readonly Button browse = new Button { Text = "选择文件…" };
-        private readonly Button chooseDestination = new Button { Text = "选择目录…" };
-        private readonly Button extract = new Button { Text = "解压", Width = 106 };
-        private readonly Button cancel = new Button { Text = "取消", Width = 86 };
-        private readonly Button openResult = new Button { Text = "打开结果", Width = 106 };
-        private readonly Button packageVideo = new Button { Text = "封装成视频…", Width = 132 };
+        private readonly Button browse = new ActionButton { Text = "选择文件…" };
+        private readonly Button chooseDestination = new ActionButton { Text = "选择目录…" };
+        private readonly Button extract = new ActionButton { Text = "解压", Width = 106 };
+        private readonly Button cancel = new ActionButton { Text = "取消", Width = 86 };
+        private readonly Button openResult = new ActionButton { Text = "打开结果", Width = 106 };
+        private readonly Button packageVideo = new ActionButton { Text = "封装成视频…", Width = 132 };
         private readonly Label summary = new Label();
         private readonly Label emptyPreview = new Label();
         private readonly Label status = new Label();
@@ -51,13 +51,13 @@ namespace DirectUnzip
         };
         private ZipPackage archive;
         private HashSet<string> selection;
-        private readonly Button pickMembers = new Button { Text = "目录树与选择…" };
-        private readonly Button organize = new Button { Text = "整理与历史", Dock = DockStyle.Fill };
-        private readonly Button advanced = new Button { Text = "高级设置", Dock = DockStyle.Fill };
+        private readonly Button pickMembers = new ActionButton { Text = "目录树与选择…" };
+        private readonly Button organize = new ActionButton { Text = "整理与历史", Dock = DockStyle.Fill };
+        private readonly Button advanced = new ActionButton { Text = "高级设置", Dock = DockStyle.Fill };
         private readonly CheckBox nested = new CheckBox { Text = "自动解压内层包（视频沿用本次解压码）", AutoSize = true };
-        private readonly Button verify = new Button { Text = "完整性检测", Dock = DockStyle.Fill };
-        private readonly Button vault = new Button { Text = "本地密码本", Dock = DockStyle.Fill };
-        private readonly Button queue = new Button { Text = "任务队列", Dock = DockStyle.Fill };
+        private readonly Button verify = new ActionButton { Text = "完整性检测", Dock = DockStyle.Fill };
+        private readonly Button vault = new ActionButton { Text = "本地密码本", Dock = DockStyle.Fill };
+        private readonly Button queue = new ActionButton { Text = "任务队列", Dock = DockStyle.Fill };
         private readonly ShellProgress shell = new ShellProgress();
         private BatchDialog batch;
         private PauseGate gate;
@@ -224,12 +224,18 @@ namespace DirectUnzip
             emptyPreview.Cursor = Cursors.Hand;
             emptyPreview.AccessibleName = "点击选择或拖入压缩包";
             emptyPreview.Click += delegate { if (archive == null) browse.PerformClick(); };
+            emptyPreview.MouseEnter += delegate { emptyPreview.BackColor=AppTheme.Tint; };
+            emptyPreview.MouseLeave += delegate { emptyPreview.BackColor=AppTheme.Field; };
+            emptyPreview.MouseDown += delegate { emptyPreview.BackColor=AppTheme.Border; };
+            emptyPreview.MouseUp += delegate { emptyPreview.BackColor=AppTheme.Field; };
             emptyPreview.Paint += delegate(object sender, PaintEventArgs e) {
                 var r = Rectangle.Inflate(emptyPreview.ClientRectangle,-6,-6);
                 if (r.Width < 8 || r.Height < 8) return;
-                using (var pen = new Pen(AppTheme.Border,2)) {
+                e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                using (var shape=AppTheme.RoundRectangle(r,Math.Min(13,Math.Min(r.Width,r.Height)/2)))
+                using (var pen = new Pen(emptyPreview.BackColor==AppTheme.Tint?AppTheme.Accent:AppTheme.Border,2)) {
                     pen.DashStyle=System.Drawing.Drawing2D.DashStyle.Dash;
-                    e.Graphics.DrawRectangle(pen,r);
+                    e.Graphics.DrawPath(pen,shape);
                 }
             };
             entries.Columns.Add("文件名", 220);

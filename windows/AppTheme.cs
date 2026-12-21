@@ -7,7 +7,7 @@ namespace DirectUnzip
 {
     internal static class AppTheme
     {
-        private static readonly Color[] LightPalette = { Color.FromArgb(234, 241, 247),
+        private static readonly Color[] LightPalette = { Color.FromArgb(241, 245, 249),
             Color.White,
             Color.FromArgb(246, 249, 252),
             Color.FromArgb(215, 227, 236),
@@ -189,8 +189,10 @@ namespace DirectUnzip
 
         internal static void StyleButton(Button button, bool primary = false, bool tinted = false)
         {
-            button.Paint -= PaintDisabled;
-            button.Paint += PaintDisabled;
+            if (!(button is ActionButton)) {
+                button.Paint -= PaintDisabled;
+                button.Paint += PaintDisabled;
+            }
             button.FlatStyle = FlatStyle.Flat;
             button.FlatAppearance.BorderSize = primary || tinted ? 0 : 1;
             button.FlatAppearance.BorderColor = Border;
@@ -215,7 +217,12 @@ namespace DirectUnzip
             field.BorderStyle = BorderStyle.FixedSingle;
         }
 
-        private static GraphicsPath RoundRectangle(RectangleF bounds, float radius)
+        internal static Color Blend(Color a,Color b,float ratio)
+        {
+            return Color.FromArgb((int)(a.R+(b.R-a.R)*ratio),(int)(a.G+(b.G-a.G)*ratio),(int)(a.B+(b.B-a.B)*ratio));
+        }
+
+        internal static GraphicsPath RoundRectangle(RectangleF bounds, float radius)
         {
             var path = new GraphicsPath();
             float size = radius * 2;
@@ -246,7 +253,7 @@ namespace DirectUnzip
                 float radius = Math.Min(14 * DeviceDpi / 96f, Math.Min(Width - 1, Height - 1) / 2f);
                 using (var shape = RoundRectangle(new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), radius))
                 using (Brush fill = gradient
-                    ? (Brush)new LinearGradientBrush(ClientRectangle, Navy, TealNavy, 12f)
+                    ? (Brush)new LinearGradientBrush(ClientRectangle, Navy, Blend(TealNavy,Accent,0.78f), 14f)
                     : new SolidBrush(Surface))
                 {
                     e.Graphics.FillPath(fill, shape);

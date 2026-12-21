@@ -11,7 +11,7 @@ namespace DirectUnzip
     {
         const string DropHint = "拖入文件或点击这里选择\r\n\r\nZIP   ·   RAR   ·   7z   ·   MP4";
         internal bool Direct;
-        readonly Button library = new Button { Text="游戏资源库" }, tools = new Button { Text="工具与外观" };
+        readonly Button library = new ActionButton { Text="游戏资源库" }, tools = new ActionButton { Text="工具与外观" };
         Form floating;
         Label miniText;
         ProgressBar miniBar;
@@ -40,7 +40,7 @@ namespace DirectUnzip
             row.Anchor=AnchorStyles.Left|AnchorStyles.Right;
             row.Dock=DockStyle.None;
             row.Height=44;
-            var theme=new Button {Text=AppTheme.Dark ? "浅色模式" : "深色模式"};
+            var theme=new ActionButton {Text=AppTheme.Dark ? "浅色模式" : "深色模式"};
             foreach (Button b in new[]{library,tools,theme})
             {
                 row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,33.33f));

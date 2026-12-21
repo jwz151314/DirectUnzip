@@ -156,8 +156,8 @@ namespace DirectUnzip
             explain(null, EventArgs.Empty);
             var resume = new CheckBox { Text = "视频封装断点续传（8 MiB 起，关闭更快）", Checked = current.Resume,
                 AutoSize = true, Left = 22, Top = 254 };
-            var save = new Button { Text = "保存", Left = 310, Top = 380, Size = new Size(98, 36) };
-            var clear = new Button { Text = "清除断点", Left = 22, Top = 380, Size = new Size(118, 36) };
+            var save = new ActionButton { Text = "保存", Left = 310, Top = 380, Size = new Size(98, 36) };
+            var clear = new ActionButton { Text = "清除断点", Left = 22, Top = 380, Size = new Size(118, 36) };
             AppTheme.StyleButton(save, primary: true);
             AppTheme.StyleButton(clear);
             Controls.AddRange(new Control[] {
@@ -170,10 +170,10 @@ namespace DirectUnzip
                 clear, save });
             var usage = new Label { Text = "断点占用 " + MainForm.FormatSize(PublicTransfers.Prune()), Left = 151, Top = 388, AutoSize = true };
             Controls.Add(usage);
-            var about = new Button { Text = "关于与开源许可", Left = 22, Top = 340, Size = new Size(160, 32) };
+            var about = new ActionButton { Text = "关于与开源许可", Left = 22, Top = 340, Size = new Size(160, 32) };
             AppTheme.StyleButton(about);
             about.Click += delegate {
-                MessageBox.Show(this, "解读 1.25.0\r\n\r\n本项目原创代码采用 GPL-3.0-only。\r\n"
+                MessageBox.Show(this, "解读 1.26.0\r\n\r\n本项目原创代码采用 GPL-3.0-only。\r\n"
                     + "独立解压组件 7-Zip 26.06 © Igor Pavlov，含 LGPL、BSD 和 unRAR 相关条款。\r\n"
                     + "组件源码与许可见程序内嵌的 SourceAndLicenses.zip 和源码仓库 licenses 目录。\r\n"
                     + "文件和解压码在本机处理。请只打开可信来源的文件。", "关于与开源许可");

@@ -40,6 +40,7 @@ namespace DirectUnzip
 
         internal sealed class Inventory {
             internal readonly SortedDictionary<string,string> Games=new SortedDictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+            internal readonly SortedDictionary<string,List<string>> Matches=new SortedDictionary<string,List<string>>(StringComparer.OrdinalIgnoreCase);
             internal bool Partial;
         }
         static bool SkipFolder(string name)
@@ -47,29 +48,39 @@ namespace DirectUnzip
             return name.StartsWith(".") || name.EndsWith("_data") || name.StartsWith("backup-") ||
                 name.StartsWith("restored-") || name.Contains("补丁") || name.EndsWith("备份") ||
                 new[]{"redist","_commonredist","plugins","savedata","userdata","cache","saves","patch","patches",
-                    "backup","backups","winrar","bandizip","7-zip"}.Contains(name);
+                    "backup","backups","winrar","bandizip","7-zip","redist64","_redist","prerequisites","directx","vc_redist","tools","support","utilities","uninstall","crashreporter"}.Contains(name);
         }
         static int Rank(string name)
         {
             return System.Text.RegularExpressions.Regex.IsMatch(name,
-                @"^(?:bandizip|winrar|unrar|rar[.]|7z(?:g|fm)?[.]|unitycrashhandler)|(?:patch[0-9_.-]|_crack[.])",
+                @"^(?:bandizip|winrar|unrar|rar[.]|7z(?:g|fm)?[.]|unitycrashhandler|unitybugreporter|crashpad|ue4prereq|dotnet|dxwebsetup|uninstall|unwise|readme|repair|register|regsvr|helper|vc[_-]?redist|卸载|修复工具)|(?:patch[0-9_.-]|_crack[.]|[_. -](?:config|setup|update|uninstall|updater|crashreporter|editor|helper)[.])",
                 System.Text.RegularExpressions.RegexOptions.IgnoreCase) ? -1 : GamePlan.Rank(name);
+        }
+        // Stop at the first directory level containing launchers for one game.
+        // Batch discovery still visits every eligible directory.
+        internal static string[] Detect(string root)
+        {
+            var found=Search(root,true);
+            return found.Matches.Values.SelectMany(list=>list).OrderBy(s=>s,StringComparer.OrdinalIgnoreCase).ToArray();
         }
         internal static string Suggest(string root)
         {
-            return Directory.EnumerateFiles(root,"*.exe").Select(Path.GetFileName)
-                .Where(name=>Rank(name)>=0).OrderByDescending(Rank).FirstOrDefault()??"";
+            string[] matches=Detect(root);
+            return matches.Length==1 ? matches[0].Substring(Path.GetFullPath(root).TrimEnd('\\').Length+1) : "";
         }
-        internal static Inventory Scan(string root)
+        internal static Inventory Scan(string root) { return Search(root,false); }
+        static Inventory Search(string root,bool single)
         {
             if (!Local(root)) throw new IOException("请选择本机游戏文件夹。");
             var found=new Inventory();
+            int level=Int32.MaxValue;
             var queue=new Queue<KeyValuePair<string,int>>();
             queue.Enqueue(new KeyValuePair<string,int>(root,0));
             int remaining=25000,folders=1;
             while (queue.Count>0 && remaining>=0)
             {
                 var next=queue.Dequeue();
+                if (single && next.Value>level) break;
                 try {
                     var dir=new DirectoryInfo(next.Key);
                     if ((dir.Attributes&FileAttributes.ReparsePoint)!=0) continue;
@@ -85,10 +96,15 @@ namespace DirectUnzip
                             folders++;
                         } else if (entry.Extension.Equals(".exe",StringComparison.OrdinalIgnoreCase)) {
                             int score=Rank(entry.Name);
+                            if (score<0) continue;
+                            if (string.Equals(Path.GetFileNameWithoutExtension(entry.Name),dir.Name,StringComparison.OrdinalIgnoreCase)) score+=20;
                             if (score>best) {
                                 best=score;
+                                level=next.Value;
+                                found.Matches[dir.FullName]=new List<string>();
                                 found.Games[dir.FullName]=entry.FullName;
                             }
+                            if (score==best) found.Matches[dir.FullName].Add(entry.FullName);
                         }
                     }
                 } catch (Exception e) {
@@ -98,6 +114,25 @@ namespace DirectUnzip
             }
             return found;
         }
+        internal static string ProgramFor(string root)
+        {
+            foreach (string name in new[]{"Program","Detected"}) {
+                string file=GameTools.Get(Key(root,name));
+                if (file=="") continue;
+                try { Validate(root,file); return file; }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+            return "";
+        }
+
+        internal static void RecordDetection(string root,IList<string> matches)
+        {
+            string file=matches.Count==1 ? matches[0] : "";
+            if (file!="") Validate(root,file);
+            GameTools.Set(Key(root,"Detected"),file);
+        }
+
         internal static string Duration(long seconds)
         {
             return seconds/3600+" 小时 "+seconds/60%60+" 分 "+seconds%60+" 秒";
@@ -135,7 +170,12 @@ namespace DirectUnzip
     {
         string Summary(string root)
         {
-            return "累计 "+GameLibrary.Duration(GameLibrary.Played(root))+"    ·    退出备份"+
+            string file=GameLibrary.ProgramFor(root);
+            string name=new DirectoryInfo(root).Name;
+            string entry=file=="" ? "未确定入口 · 点启动游戏重新查找" :
+                (GameTools.Get(GameLibrary.Key(root,"Program"))==file ? "启动程序  " : "已识别  ")+
+                file.Substring(Path.GetFullPath(root).TrimEnd('\\').Length+1);
+            return name+"\r\n"+entry+"\r\n累计 "+GameLibrary.Duration(GameLibrary.Played(root))+"    ·    退出备份"+
                 (GameTools.Get(GameLibrary.Key(root,"AutoTarget"))==""?"未开启":"已开启")+"\r\n"+root;
         }
         async Task Discover()
@@ -152,27 +192,91 @@ namespace DirectUnzip
                 StartPosition=FormStartPosition.CenterParent,Font=Font,BackColor=AppTheme.Canvas,MinimumSize=new Size(400,260)}) {
                 var list=new CheckedListBox {Dock=DockStyle.Fill,CheckOnClick=true,HorizontalScrollbar=true,
                     BackColor=AppTheme.Field,ForeColor=AppTheme.Ink,IntegralHeight=false};
-                foreach (var row in rows) list.Items.Add(new DirectoryInfo(row.Key).Name+"    "+row.Value,true);
-                var ok=new Button {Text="添加勾选项",DialogResult=DialogResult.OK,Dock=DockStyle.Bottom,Height=46};
+                foreach (var row in rows) list.Items.Add(new DirectoryInfo(row.Key).Name+"    "+
+                    (found.Matches[row.Key].Count==1 ? row.Value : "多个启动程序 · "+row.Key),true);
+                var ok=new ActionButton {Text="添加勾选项",DialogResult=DialogResult.OK,Dock=DockStyle.Bottom,Height=46};
                 AppTheme.StyleButton(ok,true);
                 dialog.Controls.Add(list); dialog.Controls.Add(ok);
                 if (dialog.ShowDialog(this)!=DialogResult.OK) return;
                 foreach (int index in list.CheckedIndices) {
+                    GameLibrary.RecordDetection(rows[index].Key,found.Matches[rows[index].Key]);
                     paths.Add(rows[index].Key);
                     covers.Add(GameLibrary.Cover(rows[index].Key));
                 }
                 RefreshShelf(true);
-                info.Text="已添加 "+list.CheckedIndices.Count+" 个游戏。首次启动请确认程序。";
+                if (list.CheckedIndices.Count>0) SelectGame(paths.Count-list.CheckedIndices.Count);
             }
         }
-        string ChooseProgram(string root,bool launch)
+        void SelectGame(int index)
+        {
+            if(index<0 || index>=paths.Count) return;
+            shelf.Items[index].Selected=true;
+            shelf.Items[index].Focused=true;
+            shelf.Items[index].EnsureVisible();
+            info.Text=Summary(paths[index]);
+        }
+
+        async Task AddFolder(string root,bool start)
+        {
+            int index=paths.FindIndex(p=>String.Equals(root,p,StringComparison.OrdinalIgnoreCase));
+            int found=-1;
+            if (index<0) {
+                info.Text="正在识别游戏启动程序…";
+                string[] matches=await Task.Run(()=>GameLibrary.Detect(root));
+                found=matches.Length;
+                GameLibrary.RecordDetection(root,matches);
+                paths.Add(root);
+                covers.Add(GameLibrary.Cover(root));
+                RefreshShelf(true);
+                index=paths.Count-1;
+            }
+            SelectGame(index);
+            if (found>1) info.Text="发现 "+found+" 个启动程序，点「启动游戏」确认。\r\n"+root;
+            if (found==0) info.Text="未找到启动程序，可点「设置启动程序」手动指定。\r\n"+root;
+            if (start && found!=0) await Play(paths[index]);
+        }
+
+        async Task<string> Identify(string root)
+        {
+            info.Text="正在查找启动程序…";
+            var matches=await Task.Run(()=>GameLibrary.Detect(root));
+            if(matches.Length==0) {
+                info.Text="没找到合适的 EXE。请检查游戏是否已解压完整，或点「设置启动程序」手动指定。\r\n"+root;
+                return null;
+            }
+            string file=matches[0];
+            if(matches.Length>1) {
+                using(var dialog=new Form { Text="选择匹配的启动程序",StartPosition=FormStartPosition.CenterParent,
+                    ClientSize=new Size(560,285),MinimumSize=new Size(400,225),Font=Font,BackColor=AppTheme.Canvas,Padding=new Padding(12) }) {
+                    var list=new ListBox { Dock=DockStyle.Fill,IntegralHeight=false,HorizontalScrollbar=true,
+                        BackColor=AppTheme.Field,ForeColor=AppTheme.Ink };
+                    int prefix=Path.GetFullPath(root).TrimEnd('\\').Length+1;
+                    foreach (string path in matches) list.Items.Add(path.Substring(prefix));
+                    var ok=new ActionButton { Text="使用所选程序",Dock=DockStyle.Bottom,DialogResult=DialogResult.OK,Height=44,Enabled=false };
+                    list.SelectedIndexChanged+=delegate { ok.Enabled=list.SelectedIndex>=0; };
+                    AppTheme.StyleButton(ok,true);
+                    dialog.Controls.Add(list);
+                    dialog.Controls.Add(ok);
+                    dialog.AcceptButton=ok;
+                    if(dialog.ShowDialog(this)!=DialogResult.OK || list.SelectedIndex<0) {info.Text=Summary(root);return null;}
+                    file=matches[list.SelectedIndex];
+                }
+            }
+            GameLibrary.RecordDetection(root,new[]{file});
+            GameTools.Set(GameLibrary.Key(root,"Program"),"");
+            RefreshShelf(false);
+            SelectGame(paths.IndexOf(root));
+            return file;
+        }
+
+        string ChooseProgram(string root)
         {
             using (var d=new OpenFileDialog {InitialDirectory=root,Title="选择可信的游戏启动程序",Filter="游戏程序|*.exe"}) {
-                if (Directory.Exists(root)) d.FileName=GameLibrary.Suggest(root);
+                d.FileName=GameLibrary.ProgramFor(root);
                 if (d.ShowDialog(this)!=DialogResult.OK) return null;
                 GameLibrary.Validate(root,d.FileName);
-                if (launch && MessageBox.Show(this,"确认信任并启动此程序？下次可直接启动。\r\n"+d.FileName,"启动游戏",MessageBoxButtons.OKCancel)!=DialogResult.OK) return null;
                 GameTools.Set(GameLibrary.Key(root,"Program"),d.FileName);
+                GameTools.Set(GameLibrary.Key(root,"Detected"),"");
                 info.Text="已设置 "+d.FileName;
                 return d.FileName;
             }
@@ -198,14 +302,17 @@ namespace DirectUnzip
         }
         async Task Play(string root)
         {
-            string file=GameTools.Get(GameLibrary.Key(root,"Program"));
-            if (file=="") {
-                file=ChooseProgram(root,true);
-                if (file==null) return;
-            }
+            string file=GameLibrary.ProgramFor(root);
+            if (file=="") file=await Identify(root);
+            if (file==null) return;
+            bool first=GameTools.Get(GameLibrary.Key(root,"Program"))!=file;
+            if(first && MessageBox.Show(this,"确认信任并启动此程序？\r\n\r\n"+file+
+                "\r\n\r\n确认后下次可直接启动。可通过「设置启动程序」更改。","启动游戏",
+                MessageBoxButtons.OKCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.OK) return;
             GameLibrary.Validate(root,file);
             using (var process=Process.Start(new ProcessStartInfo(file) { WorkingDirectory=Path.GetDirectoryName(file), UseShellExecute=false }))
             using (var timer=new Timer {Interval=1000}) {
+                if (first) GameTools.Set(GameLibrary.Key(root,"Program"),file);
                 var watch=Stopwatch.StartNew();
                 timer.Tick+=delegate { info.Text="游玩中 · "+Path.GetFileName(file)+"    "+GameLibrary.Duration(watch.ElapsedMilliseconds/1000)+"\r\n请保持解读打开，程序结束后自动结算。"; };
                 timer.Start();

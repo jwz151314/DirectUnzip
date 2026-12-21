@@ -164,6 +164,21 @@ function Assert-WorkspaceTools($App, $Form, $Archive, $WindowFlags) {
         $found=$lib.GetMethod('Scan',$static).Invoke($null,@($work))
         $candidates=$found.GetType().GetField('Games',$windowFlags).GetValue($found)
         if($candidates.Count -ne 1 -or $candidates[$fixture] -ne $program) {throw 'Candidate scan or launcher selection'}
+        $detect=$lib.GetMethod('Detect',$static)
+        $nested=[IO.Directory]::CreateDirectory("$work\library\visual novel\bin").FullName
+        foreach($aux in 'install.exe','unins000.exe','UnityCrashHandler64.exe','tools\helper.exe','vc_redist.x86.exe','setup_cn.exe') {
+            $null=[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName("$work\library\$aux"))
+            [IO.File]::WriteAllText("$work\library\$aux",'fixture')
+        }
+        if($detect.Invoke($null,@("$work\library")).Length -ne 0){throw 'Utility mistaken for a game'}
+        foreach($exe in 'saclet.exe','saclet_cn.exe') {[IO.File]::WriteAllText("$nested\$exe",'fixture')}
+        $selected=$detect.Invoke($null,@("$work\library"))
+        if($selected.Length -ne 1 -or $selected[0] -ne "$nested\saclet_cn.exe"){throw 'Nested Chinese launcher not preferred'}
+        [IO.File]::WriteAllText("$nested\another_zh.exe",'fixture')
+        if($detect.Invoke($null,@("$work\library")).Length -ne 2 -or
+           $lib.GetMethod('Suggest',$static).Invoke($null,@("$work\library")) -ne ''){throw 'Ambiguous launcher silently selected'}
+        [IO.File]::WriteAllText("$work\library\start.exe",'fixture')
+        if($detect.Invoke($null,@("$work\library"))[0] -ne "$work\library\start.exe"){throw 'Root launcher not preferred'}
         if($lib.GetMethod('Cover',$static).Invoke($null,@($fixture)) -ne "$fixture\cover.png") {throw 'Cover priority'}
         foreach($bad in "$work\setup.exe","$fixture\cover.png","$fixture\missing.exe"){
             try { $lib.GetMethod('Validate',$static).Invoke($null,@($fixture,$bad)); throw 'Unsafe game path accepted' }
@@ -177,15 +192,30 @@ function Assert-WorkspaceTools($App, $Form, $Archive, $WindowFlags) {
         $memory=$app.GetType('DirectUnzip.SaveHints',$true).GetMethod('Remember',$static).Invoke($null,@($hit))
         $profile=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\DirectUnzip')
         $keys=@{}
-        foreach($name in 'Program','Played','AutoTarget','AutoScope') { $keys[$name]=$getKey.Invoke($null,@($fixture,$name)) }
+        foreach($name in 'Program','Detected','Played','AutoTarget','AutoScope') { $keys[$name]=$getKey.Invoke($null,@($fixture,$name)) }
         $shelf=$app.GetType('DirectUnzip.GameShelf',$true).GetConstructors($windowFlags)[0].Invoke([object[]]::new(1))
         try {
+            $previousLibrary=$profile.GetValue('Library')
+            $shelf.Show($form)
+            $add=$shelf.GetType().GetMethod('AddFolder',$windowFlags)
+            Wait-ClientTask ($add.Invoke($shelf,@($fixture,$false)))
+            Wait-ClientTask ($add.Invoke($shelf,@($fixture,$false)))
+            $folders=$shelf.GetType().GetField('paths',$windowFlags).GetValue($shelf)
+            if(@($folders | Where-Object {$_ -eq $fixture}).Count -ne 1){throw 'Repeated addition duplicated library entry'}
+            $details=$shelf.GetType().GetField('info',$windowFlags).GetValue($shelf)
+            if($profile.GetValue($keys['Detected']) -ne $program -or !$details.Text.Contains('game_cn.exe')){throw 'Adding a folder did not bind and display its program'}
+            if($profile.GetValue($keys['Program']) -or [IO.File]::ReadAllText("$slot\one.sav") -ne 'before'){throw 'Detected game launched or trusted without confirmation'}
+            $profile.SetValue($keys['Program'],"$fixture\missing.exe")
+            if($lib.GetMethod('ProgramFor',$static).Invoke($null,@($fixture)) -ne $program){throw 'Stale launcher did not fall back to detected program'}
+            $profile.SetValue($keys['Program'],"$fixture\game.exe")
+            if($lib.GetMethod('ProgramFor',$static).Invoke($null,@($fixture)) -ne "$fixture\game.exe"){throw 'Manual override lost'}
+            Wait-ClientTask ($shelf.GetType().GetMethod('Identify',$windowFlags).Invoke($shelf,@($fixture)))
+            if($profile.GetValue($keys['Program']) -or $profile.GetValue($keys['Detected']) -ne $program){throw 'Explicit re-detection failed'}
             $profile.SetValue($keys['Program'],$program)
             $profile.SetValue($memoryKey,$memory)
             $profile.SetValue($keys['AutoScope'],'folder:'+$memory)
             $profile.SetValue($keys['AutoTarget'],$dest)
-            $shelf.Show($form)
-            $playing=$shelf.GetType().GetMethod('Play',$windowFlags).Invoke($shelf,@($fixture))
+            $playing=$add.Invoke($shelf,@($fixture,$true))
             $deadline=[datetime]::UtcNow.AddSeconds(25)
             while(!$playing.IsCompleted -and [datetime]::UtcNow -lt $deadline) {
                 [Windows.Forms.Application]::DoEvents()
@@ -202,6 +232,7 @@ function Assert-WorkspaceTools($App, $Form, $Archive, $WindowFlags) {
             if(@(Get-ChildItem -LiteralPath $dest -Directory).Count -ne 1) {throw 'Unexpected second backup'}
         } finally {
             $shelf.Dispose()
+            if($null -eq $previousLibrary){$profile.DeleteValue('Library',$false)}else{$profile.SetValue('Library',$previousLibrary)}
             foreach($name in $keys.Values) {$profile.DeleteValue($name,$false)}
             $profile.DeleteValue($memoryKey,$false)
             $profile.Dispose()
@@ -374,7 +405,34 @@ try {
                     }
                 }
                 $shelf.Size=$shelf.MinimumSize
-                Assert-ControlsFit $shelf @('启动游戏','设置启动程序','退出备份','批量添加','添加游戏','选择封面','备份存档','恢复到新目录','运行环境','闪退诊断','保存文件清单','核对文件','自动识别存档')
+                Assert-ControlsFit $shelf @('启动游戏','添加后立即启动','重新识别','设置启动程序','退出备份','批量添加','添加游戏','选择封面','备份存档','恢复到新目录','运行环境','闪退诊断','保存文件清单','核对文件','自动识别存档')
+                Save-Preview $shelf 'windows-games.png'
+                $button=Get-Controls $shelf | Where-Object Text -CEQ '启动游戏' | Select-Object -First 1
+                $type=$button.GetType()
+                if($type.Name -ne 'ActionButton'){throw 'Game launch button lacks press feedback'}
+                $press=$type.GetField('press',$windowFlags)
+                $bitmap=[Drawing.Bitmap]::new($button.Width,$button.Height)
+                try {
+                    $button.DrawToBitmap($bitmap,$button.ClientRectangle)
+                    $originalPixel=$bitmap.GetPixel(12,12)
+                    $mouse=[Windows.Forms.MouseEventArgs]::new([Windows.Forms.MouseButtons]::Left,1,12,12,0)
+                    $type.GetMethod('OnMouseDown',$windowFlags).Invoke($button,@($mouse))
+                    if($press.GetValue($button) -le 0){throw 'Pointer feedback missing'}
+                    $type.GetMethod('OnMouseLeave',$windowFlags).Invoke($button,@([EventArgs]::Empty))
+                    $button.Enabled=$false
+                    $button.Enabled=$true
+                    if($press.GetValue($button) -ne 0){throw 'Disabled button stayed pressed'}
+                    $argsDown=[Windows.Forms.KeyEventArgs]::new([Windows.Forms.Keys]::Space)
+                    $type.GetMethod('OnKeyDown',$windowFlags).Invoke($button,@($argsDown))
+                    $button.DrawToBitmap($bitmap,$button.ClientRectangle)
+                    if($press.GetValue($button) -le 0 -or $originalPixel -eq $bitmap.GetPixel(12,12)){throw 'Button press is invisible'}
+                    $type.GetMethod('OnLostFocus',$windowFlags).Invoke($button,@([EventArgs]::Empty))
+                    for($tick=0;$tick -lt 30 -and $press.GetValue($button) -gt 0;$tick++){
+                        Start-Sleep -Milliseconds 24
+                        [Windows.Forms.Application]::DoEvents()
+                    }
+                    if($press.GetValue($button) -ne 0){throw 'Button did not return to idle'}
+                }finally{$bitmap.Dispose()}
                 $searchType=$app.GetType('DirectUnzip.SaveSearch',$true)
                 $method=$shelf.GetType().GetMethod('SaveChoices',[Reflection.BindingFlags]'Static,NonPublic')
                 $choices=$method.Invoke($null,@([Activator]::CreateInstance($searchType,$true)))
