@@ -2,6 +2,7 @@ package cn.directunzip.mobile;
 
 import android.app.*;
 import android.content.*;
+import android.content.pm.ApplicationInfo;
 import android.net.Uri;
 import android.os.*;
 import android.provider.DocumentsContract;
@@ -578,17 +579,147 @@ public class PublicUiTest {
     }
 
     private ComponentName launcher(String pkg,String label) {
+        return launcher(pkg,label,ApplicationInfo.CATEGORY_UNDEFINED,0,".Play",true);
+    }
+    private ComponentName launcher(String pkg,String label,int category,int flags,String activity,boolean exported) {
         android.content.pm.ResolveInfo info=new android.content.pm.ResolveInfo();
         info.nonLocalizedLabel=label;
         info.activityInfo=new android.content.pm.ActivityInfo();
         info.activityInfo.applicationInfo=new android.content.pm.ApplicationInfo();
         info.activityInfo.applicationInfo.packageName=pkg;
         info.activityInfo.packageName=pkg;
-        info.activityInfo.name=pkg+".Play";
-        info.activityInfo.exported=true;
+        info.activityInfo.applicationInfo.category=category;
+        info.activityInfo.applicationInfo.flags=flags;
+        info.activityInfo.name=activity.startsWith(".")?pkg+activity:activity;
+        info.activityInfo.exported=exported;
         Shadows.shadowOf(app.getPackageManager()).addResolveInfoForIntent(
                 new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),info);
         return new ComponentName(pkg,info.activityInfo.name);
+    }
+
+    private Set<String> libraryKeys() {
+        return prefs.getStringSet("games",Collections.emptySet());
+    }
+    @Test public void scanAddsOnlyLaunchableGamesAndKeepsOnePerPackage() throws Exception {
+        launcher("example.cloud","游戏云盘");
+        launcher("com.siglus.sayagatari1","咲夜叙");
+        launcher("example.legacy","旧游戏",ApplicationInfo.CATEGORY_UNDEFINED,ApplicationInfo.FLAG_IS_GAME,".Play",true);
+        launcher("example.moon","月之声",ApplicationInfo.CATEGORY_GAME,0,".Play",true);
+        launcher("example.moon","月之声 HD",ApplicationInfo.CATEGORY_GAME,0,".Other",true);
+        launcher("example.social","游戏圈",ApplicationInfo.CATEGORY_SOCIAL,0,"com.unity3d.player.UnityPlayerActivity",true);
+        launcher("example.off","停用",ApplicationInfo.CATEGORY_GAME,ApplicationInfo.FLAG_SUSPENDED,".Play",true);
+        launcher("example.private","隐藏",ApplicationInfo.CATEGORY_GAME,0,".Play",false);
+        launcher(app.getPackageName(),"解读",ApplicationInfo.CATEGORY_GAME,0,".Test",true);
+        find("游戏资源库").performClick();
+        assertFalse(((CheckBox)find("进入游戏库时自动扫描")).isChecked());
+        assertTrue(libraryKeys().isEmpty());
+        find("扫描已安装游戏").performClick();idle();
+        assertEquals(new HashSet<>(Arrays.asList("package:example.moon","package:example.legacy",
+                "package:com.siglus.sayagatari1")),libraryKeys());
+        assertNull(Shadows.shadowOf(app).getNextStartedActivity());
+        find("扫描已安装游戏").performClick();idle();
+        assertEquals(3,libraryKeys().size());
+        find("已安装 · com.siglus.sayagatari1");
+    }
+
+    @Test public void installedGameCanRenameLaunchAndFinishWithoutTree() throws Exception {
+        ComponentName component=launcher("com.siglus.sayagatari1","咲夜叙");
+        String key=InstalledGames.key(component.getPackageName());
+        find("游戏资源库").performClick();
+        find("进入游戏库时自动扫描").performClick();idle();
+        assertEquals(Collections.singleton(key),libraryKeys());
+        find("管理").performClick();
+        assertEquals(3,dialog().getListView().getCount());
+        Shadows.shadowOf(dialog()).clickOnItem(0);
+        ((EditText)search(dialog().getWindow().getDecorView(),"咲夜叙")).setText("妖刀");
+        dialog().getButton(-1).performClick();idle();
+        find("返回解压").performClick();
+        find("游戏资源库").performClick();idle();
+        find("妖刀");
+        find("启动").performClick();
+        Intent opened=Shadows.shadowOf(app).getNextStartedActivity();
+        assertEquals(component,opened.getComponent());
+        assertEquals(Intent.ACTION_MAIN,opened.getAction());
+        assertNull(opened.getData());
+        assertEquals(key,prefs.getString("playing",""));
+        prefs.edit().putLong("started",System.currentTimeMillis()-60000).apply();
+        find("游戏资源库").performClick();idle();
+        find("结束游玩 · 妖刀").performClick();
+        dialog().getButton(-1).performClick();idle();
+        assertTrue(prefs.getLong("played:"+key,0)>=60000);
+    }
+
+    @Test public void scanOnOpenHonorsRemovalAndManualRestore() throws Exception {
+        launcher("com.siglus.first","第一章");
+        find("游戏资源库").performClick();
+        find("进入游戏库时自动扫描").performClick();idle();
+        find("管理").performClick();
+        Shadows.shadowOf(dialog()).clickOnItem(2);
+        assertTrue(libraryKeys().isEmpty());
+        launcher("com.siglus.second","第二章");
+        find("返回解压").performClick();
+        find("游戏资源库").performClick();idle();
+        assertEquals(Collections.singleton("package:com.siglus.second"),libraryKeys());
+        find("从应用补充").performClick();idle();
+        ListView options=dialog().getListView();
+        int index=-1;
+        for(int i=0;i<options.getCount();i++)
+            if(options.getItemAtPosition(i).toString().contains("com.siglus.first")) index=i;
+        assertTrue(index>=0);
+        options.performItemClick(null,index,options.getItemIdAtPosition(index));
+        dialog().getButton(-1).performClick();idle();
+        assertEquals(2,libraryKeys().size());
+        assertFalse(prefs.contains("skipGame:com.siglus.first"));
+        find("进入游戏库时自动扫描").performClick();
+        launcher("com.siglus.third","第三章");
+        find("返回解压").performClick();
+        find("游戏资源库").performClick();idle();
+        assertEquals(2,libraryKeys().size());
+    }
+
+    @Test public void folderAndInstalledGameMergeInBothDirections() throws Exception {
+        launcher("com.siglus.first","第一章");
+        file("第一章").mkdirs();
+        find("游戏资源库").performClick();
+        find("扫描已安装游戏").performClick();idle();
+        android.graphics.Bitmap pic=android.graphics.Bitmap.createBitmap(24,18,android.graphics.Bitmap.Config.ARGB_8888);
+        try(FileOutputStream image=new FileOutputStream(file("image.png"))) {
+            assertTrue(pic.compress(android.graphics.Bitmap.CompressFormat.PNG,100,image));
+        }
+        String old="package:com.siglus.first";
+        prefs.edit().putString("alias:"+old,"别名").putLong("played:"+old,120000)
+                .putString("art:"+old,doc("image.png").toString()).apply();
+        Uri game=tree("第一章");
+        find("添加游戏文件夹").performClick();
+        pick(40,game);idle();
+        assertEquals(Collections.singleton(game.toString()),libraryKeys());
+        assertEquals(120000,prefs.getLong("played:"+game,0));
+        assertEquals("别名",prefs.getString("alias:"+game,""));
+        assertEquals(doc("image.png").toString(),prefs.getString("art:"+game,""));
+        assertFalse(prefs.contains("app:"+old));
+        idle();
+        ViewGroup row=(ViewGroup)find("别名").getParent();
+        assertEquals(24,((ImageView)row.getChildAt(0)).getDrawable().getIntrinsicWidth());
+        find("扫描已安装游戏").performClick();idle();
+        assertEquals(Collections.singleton(game.toString()),libraryKeys());
+        assertEquals(120000,prefs.getLong("played:"+game,0));
+    }
+
+    @Test public void missingInstalledGameNeverUsesFolderResolver() throws Exception {
+        String key="package:example.missing";
+        prefs.edit().putStringSet("games",Collections.singleton(key))
+             .putString("game:"+key,"旧游戏").putString("app:"+key,"example.missing/.Old")
+             .putLong("played:"+key,65000).apply();
+        find("游戏资源库").performClick();
+        find("扫描已安装游戏").performClick();idle();
+        assertFalse(prefs.contains("app:"+key));
+        find("启动").performClick();idle();
+        assertNull(Shadows.shadowOf(app).getNextStartedActivity());
+        assertEquals(65000,prefs.getLong("played:"+key,0));
+        ComponentName updated=launcher("example.missing","重装游戏");
+        find("扫描已安装游戏").performClick();idle();
+        assertEquals(updated.flattenToString(),prefs.getString("app:"+key,""));
+        assertEquals(65000,prefs.getLong("played:"+key,0));
     }
 
     @Test public void folderMatchesInstalledGameAndStartsDirectly() throws Exception {
@@ -784,7 +915,7 @@ public class PublicUiTest {
         TextView name=search(root,title);
         assertTrue(name.getWidth()>app.dp(155));
         assertEquals(0,name.getLayout().getEllipsisCount(name.getLineCount()-1));
-        for(String text:new String[]{"管理","启动","批量扫描添加","添加游戏文件夹","返回解压"}) {
+        for(String text:new String[]{"管理","启动","扫描已安装游戏","从应用补充","批量扫描添加","添加游戏文件夹","返回解压"}) {
             TextView button=search(root,text);
             assertTrue(text,button.getHeight()>=app.dp(48));
             assertTrue(text,button.getBackground() instanceof android.graphics.drawable.RippleDrawable);

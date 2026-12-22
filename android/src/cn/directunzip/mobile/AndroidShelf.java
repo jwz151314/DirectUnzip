@@ -80,7 +80,59 @@ final class AndroidShelf {
         return true;
     }
 
-    void show() {
+    // Only an explicit entry from the home page triggers the opt-in scan.
+    // Redrawing the library after an edit must not start another import.
+    void open() {
+        render("",prefs.getBoolean("scanOnOpen",false));
+    }
+
+    void show() {render("",false);}
+
+    private void scanInstalled(boolean manual,Button scan,Button more,CheckBox automatic,TextView note) {
+        ScrollView current=page;
+        scan.setEnabled(false);
+        more.setEnabled(false);
+        automatic.setEnabled(false);
+        note.setVisibility(View.VISIBLE);
+        note.setText(manual?"正在读取应用…":"正在扫描已安装游戏…");
+        app.background(()->{
+            InstalledGames found;
+            try {found=InstalledGames.scan(app);}
+            catch(RuntimeException unavailable) {found=null;}
+            InstalledGames result=found;
+            app.runOnUiThread(()->{
+                if(app.isDestroyed() || app.isFinishing() || page!=current) return;
+                if(result==null) {render("无法读取应用列表，请检查系统的应用可见性设置。",false);return;}
+                if(!manual) {
+                    int added=result.merge(prefs,games(),null);
+                    render(added==0?"没有发现新游戏。漏掉的游戏可点「从应用补充」。":"已添加 "+added+" 款游戏。",false);
+                    return;
+                }
+                scan.setEnabled(true);
+                more.setEnabled(true);
+                automatic.setEnabled(true);
+                note.setVisibility(View.GONE);
+                Set<String> existing=InstalledGames.linked(prefs,games());
+                List<GameResolver.Entry> options=new ArrayList<>();
+                for(GameResolver.Entry entry:result.launchers.values())
+                    if(!existing.contains(entry.component.getPackageName())) options.add(entry);
+                if(options.isEmpty()) {render("没有其他可添加的应用。",false);return;}
+                options.sort((a,b)->a.label.compareToIgnoreCase(b.label));
+                String[] names=new String[options.size()];
+                for(int i=0;i<names.length;i++) names[i]=options.get(i).description();
+                Set<String> chosen=new HashSet<>();
+                new AlertDialog.Builder(app).setTitle("补充未识别的游戏")
+                    .setMultiChoiceItems(names,null,(d,i,on)->{
+                        String pkg=options.get(i).component.getPackageName();
+                        if(on) chosen.add(pkg); else chosen.remove(pkg);
+                    }).setNegativeButton("取消",null).setPositiveButton("添加勾选项",(d,i)->{
+                        if(!chosen.isEmpty()) render("已添加 "+result.merge(prefs,games(),chosen)+" 款游戏。",false);
+                    }).show();
+            });
+        });
+    }
+
+    private void render(String message,boolean scanNow) {
         hide();
         Set<String> library=games();
         LinearLayout body=app.column();
@@ -97,17 +149,40 @@ final class AndroidShelf {
         header.addView(close);
         body.addView(header,MainActivity.wide());
 
-        Button add=app.button("添加游戏文件夹",true),scan=app.button("批量扫描添加",false);
+        Button installed=app.button("扫描已安装游戏",true),more=app.button("从应用补充",false);
+        app.icon(installed,ActionIcon.Kind.SCAN);
+        app.icon(more,ActionIcon.Kind.ADD);
+        app.pair(body,installed,more,14);
+        CheckBox automatic=new CheckBox(app);
+        automatic.setText("进入游戏库时自动扫描");
+        automatic.setTextColor(app.INK);
+        automatic.setTextSize(14);
+        automatic.setMinHeight(app.dp(48));
+        automatic.setChecked(prefs.getBoolean("scanOnOpen",false));
+        body.addView(automatic,MainActivity.wide());
+        TextView note=app.text(message,13,app.MUTED);
+        note.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        if(message.isEmpty()) note.setVisibility(View.GONE);
+        body.addView(note,MainActivity.wide());
+        installed.setOnClickListener(v->scanInstalled(false,installed,more,automatic,note));
+        more.setOnClickListener(v->scanInstalled(true,installed,more,automatic,note));
+        automatic.setOnCheckedChangeListener((button,on)->{
+            prefs.edit().putBoolean("scanOnOpen",on).apply();
+            if(on) scanInstalled(false,installed,more,automatic,note);
+        });
+
+        Button add=app.button("添加游戏文件夹",false),scan=app.button("批量扫描添加",false);
         app.icon(add,ActionIcon.Kind.ADD);
         app.icon(scan,ActionIcon.Kind.SCAN);
         CheckBox immediate=new CheckBox(app);
         immediate.setText("添加后立即启动");
+        immediate.setContentDescription("添加游戏文件夹后立即启动");
         immediate.setTextColor(app.INK);
         immediate.setTextSize(14);
         immediate.setMinHeight(app.dp(48));
         add.setOnClickListener(v->{hide();pick(immediate.isChecked()?PLAY_FOLDER:GAME,false);});
         scan.setOnClickListener(v->{hide();pick(SCAN,false);});
-        app.pair(body,add,scan,14);
+        app.pair(body,add,scan,8);
         if(!prefs.contains("playing")) body.addView(immediate,MainActivity.wide());
         if(prefs.contains("playing")) {
             Button end=app.button("结束游玩 · "+GameLibrary.title(prefs,prefs.getString("playing","")),true);
@@ -127,8 +202,8 @@ final class AndroidShelf {
             }
         }
         if(library.isEmpty()) {
-            LinearLayout empty=app.section(body,"从文件夹添加游戏");
-            empty.addView(app.text("选择解压后的游戏文件夹。解读会检查 APK 和目录名，匹配已安装的安卓版。",14,app.MUTED),app.spaced(6));
+            LinearLayout empty=app.section(body,"添加第一款游戏");
+            empty.addView(app.text("点「扫描已安装游戏」直接收录可识别的游戏。需要管理存档和文件时，可另外添加游戏文件夹。",14,app.MUTED),app.spaced(6));
         }
         for (String key:library) {
             LinearLayout card=app.section(body,null);
@@ -157,6 +232,7 @@ final class AndroidShelf {
                     android.content.res.ColorStateList.valueOf(0x5091b3bd),null,app.shape(Color.WHITE,10,0)));
             title.setOnClickListener(v -> {
                 selected=game;
+                if(InstalledGames.isApp(game)) {manageInstalled(game);return;}
                 new AlertDialog.Builder(app).setTitle("游戏管理").setItems(
                         new String[]{"打开游戏目录","选择封面","移出资源库（保留文件）","保存文件清单","核对文件","自动识别存档","关联已安装游戏","结束游玩时备份","重新识别启动程序","自定义名称"},(d,i)->{
                     if(i==9) {rename(game);return;}
@@ -173,13 +249,7 @@ final class AndroidShelf {
                     else if (i==6) bind(game,false);
                     else if (i==7) autoBackup(game);
                     else if (i==8) identify(game,false,false);
-                    else {
-                        if(key.equals(prefs.getString("playing",""))) {app.setStatus("请先结束游玩。",true);return;}
-                        Set<String> list=games(); list.remove(key);
-                        prefs.edit().putStringSet("games",list).remove("art:"+key).remove("game:"+key).remove("alias:"+key).remove("played:"+key)
-                                .remove("auto:"+key).remove("scope:"+key).remove("app:"+key).remove("entry:"+key).remove(SaveHints.key(game)).apply();
-                        show();
-                    }
+                    else removeGame(game);
                 }).show();
             });
             row.addView(title,MainActivity.weighted());
@@ -204,6 +274,33 @@ final class AndroidShelf {
         }
         if(prefs.contains("playToken")) prefs.registerOnSharedPreferenceChangeListener(onClockChange);
         app.showLibrary(page);
+        if(scanNow) scanInstalled(false,installed,more,automatic,note);
+    }
+
+    private void removeGame(Uri game) {
+        String key=game.toString();
+        if(key.equals(prefs.getString("playing",""))) {
+            Toast.makeText(app,"请先结束游玩。",Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Set<String> list=games();
+        list.remove(key);
+        SharedPreferences.Editor edit=prefs.edit().putStringSet("games",list);
+        for(String prefix:new String[]{"art:","game:","alias:","played:","auto:","scope:","app:","entry:"})
+            edit.remove(prefix+key);
+        if(InstalledGames.isApp(game)) edit.putBoolean("skipGame:"+game.getSchemeSpecificPart(),true);
+        else edit.remove(SaveHints.key(game));
+        edit.apply();
+        show();
+    }
+
+    private void manageInstalled(Uri game) {
+        new AlertDialog.Builder(app).setTitle("游戏管理")
+            .setItems(new String[]{"自定义名称","选择封面","移出资源库（不会卸载）"},(d,i)->{
+                if(i==0) rename(game);
+                else if(i==1) {hide();pick(COVER,true);}
+                else removeGame(game);
+            }).show();
     }
 
     private void rename(Uri game) {
@@ -264,7 +361,7 @@ final class AndroidShelf {
                                 GameLibrary.Game g=found.games.get(j);
                                 library.add(g.uri.toString());
                                 edit.putString("game:"+g.uri,g.name);
-                                remember(edit,g,GameResolver.resolve(app,g,apps,scan));
+                                remember(edit,library,g,GameResolver.resolve(app,g,apps,scan));
                             }
                             return ()->{
                                 edit.putStringSet("games",library).apply();
@@ -291,7 +388,10 @@ final class AndroidShelf {
         AlertDialog.Builder prompt=new AlertDialog.Builder(app).setTitle(manual?"手动关联已安装游戏":"确认匹配的游戏")
                 .setItems(names,(d,i)->{
                     GameResolver.Entry entry=apps.get(i);
-                    prefs.edit().putString("app:"+game,entry.component.flattenToString())
+                    Set<String> library=games();
+                    SharedPreferences.Editor edit=prefs.edit();
+                    InstalledGames.attach(prefs,edit,library,game.toString(),entry.component);
+                    edit.putStringSet("games",library).putString("app:"+game,entry.component.flattenToString())
                             .putString("entry:"+game,"已关联 · "+entry.label).apply();
                     if(start) play(game); else show();
                 }).setNegativeButton("返回",(d,i)->show());
@@ -299,12 +399,15 @@ final class AndroidShelf {
         prompt.show();
     }
 
-    private void remember(SharedPreferences.Editor edit,GameLibrary.Game game,GameResolver match) {
+    private void remember(SharedPreferences.Editor edit,Set<String> library,GameLibrary.Game game,GameResolver match) {
         if(game.cover!=null && !prefs.contains("art:"+game.uri))
             edit.putString("art:"+game.uri,game.cover.toString());
         if(match==null) return;
         edit.putString("entry:"+game.uri,match.status);
-        if(match.direct!=null) edit.putString("app:"+game.uri,match.direct.component.flattenToString());
+        if(match.direct!=null) {
+            InstalledGames.attach(prefs,edit,library,game.uri.toString(),match.direct.component);
+            edit.putString("app:"+game.uri,match.direct.component.flattenToString());
+        }
         else edit.remove("app:"+game.uri);
     }
 
@@ -319,10 +422,10 @@ final class AndroidShelf {
                 SharedPreferences.Editor edit=prefs.edit();
                 Set<String> library=games();
                 if(add && library.add(game.toString()))
-                    edit.putStringSet("games",library).putString("game:"+game,folder.name);
+                    edit.putString("game:"+game,folder.name);
                 if(!library.contains(game.toString())) return;
-                remember(edit,folder,match);
-                edit.apply();
+                remember(edit,library,folder,match);
+                edit.putStringSet("games",library).apply();
                 app.setStatus(match==null?"已关联游戏":match.status,false);
                 if(!start || prefs.contains("playing")) {show();return;}
                 if(match==null || match.direct!=null) {play(game);return;}
@@ -393,8 +496,7 @@ final class AndroidShelf {
             app.setStatus("自动计时已开启，可从通知栏结束游玩。",false);
         } catch(ActivityNotFoundException missing) {
             prefs.edit().remove("app:"+game).remove("entry:"+game).apply();
-            app.setStatus("原启动入口已失效，请点「启动」重新识别。",true);
-            show();
+            render(InstalledGames.isApp(game)?"原入口已失效，请重新扫描已安装游戏。":"原启动入口已失效，请点「启动」重新识别。",false);
         } catch(RuntimeException e) {app.setStatus("无法启动自动计时，请检查关联应用或改用手动模式。",true);}
     }
 
@@ -407,8 +509,7 @@ final class AndroidShelf {
             app.setStatus("计时中，退出游戏后请回到资源库点「结束游玩」。",false);
         } catch(RuntimeException e) {
             prefs.edit().remove("app:"+game).remove("entry:"+game).apply();
-            app.setStatus("原启动入口已失效，请点「启动」重新识别。",true);
-            show();
+            render(InstalledGames.isApp(game)?"原入口已失效，请重新扫描已安装游戏。":"原启动入口已失效，请点「启动」重新识别。",false);
         }
     }
 
@@ -441,7 +542,11 @@ final class AndroidShelf {
             return;
         }
         ComponentName component=ComponentName.unflattenFromString(prefs.getString("app:"+game,""));
-        if(component==null) {identify(game,false,true);return;}
+        if(component==null) {
+            if(InstalledGames.isApp(game)) render("未找到启动入口。请确认游戏仍已安装，再扫描一次。",false);
+            else identify(game,false,true);
+            return;
+        }
         if(!prefs.getBoolean("autoClock",false)) {manual(game);return;}
         if(!ready(game)) return;
         String target=prefs.getString("auto:"+game,"");

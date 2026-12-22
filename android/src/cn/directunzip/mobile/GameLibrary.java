@@ -102,7 +102,9 @@ final class GameLibrary {
     static String title(SharedPreferences prefs,String key) {
         return prefs.getString("alias:"+key,prefs.getString("game:"+key,"游戏"));
     }
-    static String identity(Uri uri) {return uri.getAuthority()+"\n"+AndroidFiles.rootId(uri);}
+    static String identity(Uri uri) {
+        return InstalledGames.isApp(uri)?uri.toString():uri.getAuthority()+"\n"+AndroidFiles.rootId(uri);
+    }
     static List<ResolveInfo> launchers(Context context) {
         PackageManager pm=context.getPackageManager();
         List<ResolveInfo> apps=new ArrayList<>(pm.queryIntentActivities(
