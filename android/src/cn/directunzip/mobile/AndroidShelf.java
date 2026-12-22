@@ -10,7 +10,9 @@ import java.io.*;
 import java.util.*;
 
 final class AndroidShelf {
-    private static final int GAME=40, COVER=41, WALL=42, BACKUP=43, RESTORE=44, TARGET=45, SEARCH=46, SCAN=47, AUTO=48, PLAY_FOLDER=49;
+    private static final int GAME=40, COVER=41, WALL=42, BACKUP=43, RESTORE=44, TARGET=45, SEARCH=46, SCAN=47, AUTO=48, PLAY_FOLDER=49,
+            SHARED_ROOT=50, SHARED_OUTPUT=51;
+    private Uri pendingRoot;
     private String pendingScope;
     private final MainActivity app;
     private final SharedPreferences prefs;
@@ -27,7 +29,7 @@ final class AndroidShelf {
         Intent intent=new Intent(image ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT_TREE);
         if (image) intent.addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
         intent.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        if (request==TARGET || request==AUTO) intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        if (request==TARGET || request==AUTO || request==SHARED_OUTPUT) intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
         app.startActivityForResult(intent,request);
     }
 
@@ -193,7 +195,9 @@ final class AndroidShelf {
             String mode=prefs.getBoolean("autoClock",false)?"自动 · "+PlayClock.minutes(prefs)+" 分钟":"手动";
             Button timer=app.button("游戏计时 · "+mode,false);
             timer.setOnClickListener(v->{hide();timerSettings();});
-            body.addView(timer,MainActivity.wide());
+            Button shared=app.button(prefs.contains(SharedSaves.ROOT)?"批量存档备份 · 已开启":"批量存档备份",false);
+            shared.setOnClickListener(v->sharedSettings());
+            app.pair(body,timer,shared,8);
             if(prefs.contains("playResult")) {
                 TextView result=app.text("",14,app.MUTED);
                 result.setText(prefs.getString("playResult",""));
@@ -203,7 +207,7 @@ final class AndroidShelf {
         }
         if(library.isEmpty()) {
             LinearLayout empty=app.section(body,"添加第一款游戏");
-            empty.addView(app.text("点「扫描已安装游戏」直接收录可识别的游戏。需要管理存档和文件时，可另外添加游戏文件夹。",14,app.MUTED),app.spaced(6));
+            empty.addView(app.text("点「扫描已安装游戏」直接收录可识别的游戏。存档放在共享目录时，可用「批量存档备份」。",14,app.MUTED),app.spaced(6));
         }
         for (String key:library) {
             LinearLayout card=app.section(body,null);
@@ -459,7 +463,7 @@ final class AndroidShelf {
                     if(i==0) {prefs.edit().putBoolean("autoClock",false).apply();show();return;}
                     new AlertDialog.Builder(app).setTitle(options[i])
                         .setMessage("仅检测从资源库启动的游戏。需允许使用情况访问和计时通知。切应用或锁屏会暂停，超时后按离开时间结算，即使游戏仍在后台。"+
-                                "\n\n仅在本机处理，不记录其他应用的使用历史。需要备份时，请在游戏菜单单独开启「结束游玩时备份」。")
+                                "\n\n仅在本机处理，不记录其他应用的使用历史。从应用添加的游戏可用「批量存档备份」。文件夹游戏请单独开启「结束游玩时备份」。")
                         .setPositiveButton("启用",(a,b)->{
                             prefs.edit().putBoolean("autoClock",true).putInt("awayMinutes",PlayClock.MINUTES[i-1]).apply();
                             if(ready(null)) show();
@@ -484,7 +488,7 @@ final class AndroidShelf {
                                 .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,app.getPackageName()));
                     } catch(RuntimeException unavailable) {app.setStatus("请在系统设置中手动授权，或改用手动计时。",true);}
                 }).setNegativeButton("取消",null);
-        if(game!=null) prompt.setNeutralButton("本次手动计时",(d,i)->manual(game));
+        if(game!=null) prompt.setNeutralButton("本次手动计时",(d,i)->launchSession(game,ComponentName.unflattenFromString(prefs.getString("app:"+game,"")),false));
         prompt.show();
         return false;
     }
@@ -500,17 +504,105 @@ final class AndroidShelf {
         } catch(RuntimeException e) {app.setStatus("无法启动自动计时，请检查关联应用或改用手动模式。",true);}
     }
 
-    private void manual(Uri game) {
-        ComponentName component=ComponentName.unflattenFromString(prefs.getString("app:"+game,""));
-        if(component==null || prefs.contains("playing")) return;
+    private void sharedSettings() {
+        boolean enabled=prefs.contains(SharedSaves.ROOT);
+        AlertDialog.Builder dialog=new AlertDialog.Builder(app).setTitle("已安装游戏 · 批量存档备份")
+                .setMessage("选一次存档总目录和独立的备份目录，适用于从应用添加的游戏。按包名或唯一的应用原名匹配子目录，只复制已识别的存档。\n\n"+
+                        "例如 游戏存档 / com.example.game / saves。安卓私有目录无法读取。备份不加密，不会自动清理。\n\n"+
+                        "开启自动计时后，离开游戏超时会自动备份。手动计时请点「结束游玩」。")
+                .setPositiveButton(enabled?"重新设置":"选存档总目录",(d,i)->pick(SHARED_ROOT,false))
+                .setNegativeButton("返回",null);
+        if(enabled) dialog.setNeutralButton("查看匹配与关闭",(d,i)->{
+            Uri root=Uri.parse(prefs.getString(SharedSaves.ROOT,""));
+            Uri output=Uri.parse(prefs.getString(SharedSaves.OUTPUT,""));
+            previewShared(root,output,false);
+        });
+        dialog.show();
+    }
+
+    private void previewShared(Uri root,Uri output,boolean setup) {
+        hide();
+        app.begin("正在匹配已安装游戏的存档…",task->{
+            String report;
+            try {
+                report=new SharedSaves(app,prefs,root,output,task).report(prefs);
+            } catch(IOException | RuntimeException error) {
+                task.check();
+                String why=error instanceof IOException?error.getMessage():"无法读取存档总目录，请重新授权。";
+                if(setup) return ()->render(why,false);
+                report=why;
+            }
+            String message=report+"\n\n来源 · "+AndroidFiles.name(app.getContentResolver(),AndroidFiles.root(root),"存档总目录")+
+                    "\n备份到 · "+AndroidFiles.name(app.getContentResolver(),AndroidFiles.root(output),"备份目录");
+            return ()->{
+                show();
+                AlertDialog.Builder dialog=new AlertDialog.Builder(app).setTitle("存档匹配结果").setMessage(message)
+                        .setNegativeButton("返回",null);
+                if(setup) dialog.setPositiveButton("启用批量备份",(d,i)->{
+                    prefs.edit().putString(SharedSaves.ROOT,root.toString())
+                            .putString(SharedSaves.OUTPUT,output.toString()).apply();
+                    if(prefs.getBoolean("autoClock",false)) render("已启用批量存档备份。",false);
+                    else {hide();timerSettings();}
+                });
+                else dialog.setNeutralButton("关闭批量备份",(d,i)->{
+                    prefs.edit().remove(SharedSaves.ROOT).remove(SharedSaves.OUTPUT).apply();
+                    render("已关闭批量备份，已有备份会保留。",false);
+                });
+                dialog.show();
+            };
+        });
+    }
+
+    private void launchSession(Uri game,ComponentName component,boolean automatic) {
+        String target=SharedSaves.target(prefs,game);
+        if(target.isEmpty() || (!automatic && !InstalledGames.isApp(game))) {
+            launchSession(game,component,automatic,"");
+            return;
+        }
+        app.begin("正在识别并记录启动前的存档…",task->{
+            try {
+                String baseline=SaveBackup.fingerprint(app,prefs,game,Uri.parse(target),task);
+                return ()->launchSession(game,component,automatic,baseline);
+            } catch(Exception error) {
+                task.check();
+                if(!InstalledGames.isApp(game)) throw error;
+                String why=error instanceof IOException?error.getMessage():"请检查目录授权和存档设置。";
+                return ()->new AlertDialog.Builder(app).setTitle("本次无法备份存档").setMessage(why)
+                        .setPositiveButton("继续启动，本次不备份",(d,i)->launchSession(game,component,automatic,""))
+                        .setNegativeButton("返回游戏库",(d,i)->show()).show();
+            }
+        });
+    }
+
+    private void launchSession(Uri game,ComponentName component,boolean automatic,String baseline) {
+        if(automatic) {startAuto(game,component,baseline);return;}
+        if(prefs.contains("playing")) return;
         try {
             app.startActivity(GameLibrary.launch(component));
-            prefs.edit().putString("playing",game.toString()).putLong("started",System.currentTimeMillis()).apply();
+            prefs.edit().putString("playing",game.toString()).putLong("started",System.currentTimeMillis())
+                    .putString("manualBase",baseline).putString("manualScope",SharedSaves.scope(prefs,game))
+                    .putString("manualOutput",SharedSaves.target(prefs,game)).apply();
             app.setStatus("计时中，退出游戏后请回到资源库点「结束游玩」。",false);
         } catch(RuntimeException e) {
             prefs.edit().remove("app:"+game).remove("entry:"+game).apply();
             render(InstalledGames.isApp(game)?"原入口已失效，请重新扫描已安装游戏。":"原启动入口已失效，请点「启动」重新识别。",false);
         }
+    }
+
+    private void endManual(Uri active,boolean keep) {
+        String base=prefs.getString("manualBase","");
+        String scope=prefs.getString("manualScope","");
+        Uri output=Uri.parse(prefs.getString("manualOutput",""));
+        GameLibrary.finish(prefs,active,System.currentTimeMillis(),keep);
+        if(!keep) {show();return;}
+        if(InstalledGames.isApp(active) && !base.isEmpty()) {
+            app.beginTransfer("正在核对存档变化…",task->{
+                String result=SaveBackup.changed(app,prefs,active,output,scope,base,task,2500);
+                return ()->render(result,false);
+            });
+        } else if(prefs.contains("auto:"+active))
+            snapshot(active,Uri.parse(prefs.getString("auto:"+active,"")),false,null,true);
+        else {app.setStatus(summary(active),false);show();}
     }
 
     private void play(Uri game) {
@@ -530,14 +622,11 @@ final class AndroidShelf {
             long elapsed=Math.max(0,System.currentTimeMillis()-prefs.getLong("started",0));
             new AlertDialog.Builder(app).setTitle("结束游玩 · "+GameLibrary.title(prefs,active.toString()))
                 .setMessage("本次计时 "+GameLibrary.duration(elapsed)+"。请先保存并退出游戏。"+
-                        (prefs.contains("auto:"+active)?"确认后将备份已记住的存档。":"")+
+                        (!prefs.getString("manualBase","").isEmpty()?"确认后将检查并备份变化的存档。":
+                        prefs.contains("auto:"+active)?"确认后将备份已记住的存档。":"")+
                         "\n切到后台也会计时。时间不准时可以放弃本次记录。")
-                .setPositiveButton("结束游玩",(d,i)->{
-                    GameLibrary.finish(prefs,active,System.currentTimeMillis(),true);
-                    if(prefs.contains("auto:"+active))
-                        snapshot(active,Uri.parse(prefs.getString("auto:"+active,"")),false,null,true);
-                    else {app.setStatus(summary(active),false);show();}
-                }).setNeutralButton("放弃本次",(d,i)->{GameLibrary.finish(prefs,active,0,false);show();})
+                .setPositiveButton("结束游玩",(d,i)->endManual(active,true))
+                .setNeutralButton("放弃本次",(d,i)->endManual(active,false))
                 .setNegativeButton("继续计时",null).show();
             return;
         }
@@ -547,14 +636,8 @@ final class AndroidShelf {
             else identify(game,false,true);
             return;
         }
-        if(!prefs.getBoolean("autoClock",false)) {manual(game);return;}
-        if(!ready(game)) return;
-        String target=prefs.getString("auto:"+game,"");
-        if(target.isEmpty()) startAuto(game,component,"");
-        else app.begin("正在记录启动前的存档…",task->{
-            String baseline=SaveBackup.fingerprint(app,prefs,game,Uri.parse(target),task);
-            return ()->startAuto(game,component,baseline);
-        });
+        boolean automatic=prefs.getBoolean("autoClock",false);
+        if(!automatic || ready(game)) launchSession(game,component,automatic);
     }
 
     private void autoBackup(Uri game) {
@@ -721,6 +804,18 @@ final class AndroidShelf {
 
     void result(int request,Uri uri) {
         switch(request) {
+            case SHARED_ROOT:
+                pendingRoot=uri;
+                new AlertDialog.Builder(app).setTitle("选择备份位置")
+                        .setMessage("请选择存档总目录以外的文件夹。所有匹配的游戏共用此位置，已有文件会保留。")
+                        .setPositiveButton("选备份目录",(d,i)->pick(SHARED_OUTPUT,false))
+                        .setNegativeButton("取消",null).show();
+                break;
+            case SHARED_OUTPUT:
+                if(pendingRoot!=null) previewShared(pendingRoot,uri,true);
+                else render("请重新选择存档总目录。",false);
+                pendingRoot=null;
+                break;
             case SCAN: discover(uri); break;
             case AUTO:
                 if(selected==null || pendingScope==null) {app.setStatus("请重新设置结束备份。",true);return;}

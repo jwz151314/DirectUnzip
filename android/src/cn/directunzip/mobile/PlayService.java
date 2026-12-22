@@ -42,8 +42,8 @@ public final class PlayService extends Service {
         String id=UUID.randomUUID().toString();
         prefs.edit().putString("playing",game.toString()).putLong("started",System.currentTimeMillis())
                 .putString("playToken",id).putString("playPackage",component.getPackageName())
-                .putString("playBase",baseline).putString("playTarget",prefs.getString("auto:"+game,""))
-                .putString("playScope",prefs.getString("scope:"+game,"")).remove("playResult")
+                .putString("playBase",baseline).putString("playTarget",InstalledGames.isApp(game) && baseline.isEmpty()?"":SharedSaves.target(prefs,game))
+                .putString("playScope",SharedSaves.scope(prefs,game)).remove("playResult")
                 .putLong("playElapsed",0).apply();
         try {
             app.startForegroundService(new Intent(app,PlayService.class).putExtra("session",id));

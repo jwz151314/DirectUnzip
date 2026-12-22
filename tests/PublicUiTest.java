@@ -1046,6 +1046,127 @@ public class PublicUiTest {
         } finally {service.onDestroy();}
     }
 
+    private Uri sharedGame() throws Exception {
+        file("shared").mkdirs();
+        file("out").mkdirs();
+        String key=InstalledGames.key("example.play");
+        prefs.edit().putStringSet("games",Collections.singleton(key))
+                .putString("game:"+key,"第一章").putString("alias:"+key,"我的别名")
+                .putString(SharedSaves.ROOT,tree("shared").toString())
+                .putString(SharedSaves.OUTPUT,tree("out").toString()).apply();
+        return Uri.parse(key);
+    }
+
+    @Test public void onePairOfGrantsForAllAppsAndManualEnd() throws Exception {
+        launcher("com.siglus.first","第一章");
+        launcher("com.siglus.second","第二章");
+        fixture("shared/com.siglus.first/files/saves/one.sav");
+        fixture("shared/第二章/save/two.sav");
+        fixture("shared/com.siglus.first/files/saves/private.txt");
+        file("out").mkdirs();
+        find("游戏资源库").performClick();
+        find("扫描已安装游戏").performClick();idle();
+        find("批量存档备份").performClick();
+        dialog().getButton(-1).performClick();idle();
+        pick(50,tree("shared"));
+        dialog().getButton(-1).performClick();idle();
+        pick(51,tree("out"));idle();
+        assertFalse(prefs.contains(SharedSaves.ROOT));
+        assertTrue(dialog().findViewById(android.R.id.message) instanceof TextView);
+        assertTrue(((TextView)dialog().findViewById(android.R.id.message)).getText().toString().contains("2 / 2"));
+        dialog().getButton(-1).performClick();idle();
+        assertEquals(5,dialog().getListView().getCount());
+        Shadows.shadowOf(dialog()).clickOnItem(0);
+        assertEquals(tree("shared").toString(),prefs.getString(SharedSaves.ROOT,""));
+        assertEquals(tree("out").toString(),prefs.getString(SharedSaves.OUTPUT,""));
+        assertFalse(prefs.getBoolean("autoClock",false));
+        find("启动").performClick();idle();
+        String key=prefs.getString("playing","");
+        assertTrue(key.startsWith("package:com.siglus."));
+        String pkg=Uri.parse(key).getSchemeSpecificPart();
+        boolean first=pkg.endsWith("first");
+        String name=first?"one.sav":"two.sav";
+        java.nio.file.Files.write(file(first?"shared/com.siglus.first/files/saves/one.sav":
+                "shared/第二章/save/two.sav").toPath(),new byte[]{7});
+        find("游戏资源库").performClick();
+        find("结束游玩 · "+GameLibrary.title(prefs,key)).performClick();
+        dialog().getButton(-1).performClick();idle();
+        assertFalse(prefs.contains("manualBase"));
+        assertEquals(status().getText().toString(),1,file("out").list().length);
+        File backup=file("out").listFiles()[0];
+        assertTrue(backup.getName().startsWith("Backup-"+pkg+"-"));
+        assertArrayEquals(new String[]{name},backup.list());
+        assertArrayEquals(new byte[]{7},java.nio.file.Files.readAllBytes(new File(backup,name).toPath()));
+        find("批量存档备份 · 已开启").performClick();
+        dialog().getButton(-3).performClick();idle();
+        dialog().getButton(-3).performClick();idle();
+        assertFalse(prefs.contains(SharedSaves.ROOT));
+        assertFalse(prefs.contains(SharedSaves.OUTPUT));
+        assertTrue(backup.exists());
+    }
+
+    @Test public void autoServiceDetectsFirstSaveAfterLaunch() throws Exception {
+        Uri game=sharedGame();
+        String before=SaveBackup.fingerprint(app,prefs,game,tree("out"),()->{});
+        Shadows.shadowOf(app.getSystemService(AppOpsManager.class)).setMode(AppOpsManager.OPSTR_GET_USAGE_STATS,
+                android.os.Process.myUid(),app.getPackageName(),AppOpsManager.MODE_ALLOWED);
+        long now=System.currentTimeMillis();
+        PlayService.begin(app,prefs,game,new ComponentName("example.play","example.play.Game"),before);
+        prefs.edit().putLong("started",now-100000).putInt("awayMinutes",1).apply();
+        ShadowUsageStatsManager events=Shadows.shadowOf(app.getSystemService(android.app.usage.UsageStatsManager.class));
+        events.addEvent("example.play",now-90000,1);
+        events.addEvent("example.play",now-70000,2);
+        fixture("shared/example.play/saves/new.sav");
+        fixture("shared/example.play/saves/extra.txt");
+        fixture("shared/other/saves/other.sav");
+        PlayService service=Robolectric.buildService(PlayService.class).create().get();
+        try {
+            service.onStartCommand(new Intent().putExtra("session",prefs.getString("playToken","")),0,1);
+            waitSession(true);
+            assertEquals(prefs.getString("playResult",""),1,file("out").list().length);
+            assertArrayEquals(new String[]{"new.sav"},file("out").listFiles()[0].list());
+            assertEquals(20000,prefs.getLong("played:"+game,0));
+            assertFalse(prefs.contains("playBase"));
+        } finally {service.onDestroy();}
+    }
+
+    @Test public void sharedBackupRejectsGuessesDuplicatesAndNestedDestination() throws Exception {
+        Uri game=sharedGame(),root=tree("shared"),out=tree("out");
+        fixture("shared/我的别名/saves/one.sav");
+        fixture("shared/example.play.extra/saves/one.sav");
+        fixture("shared/example.play/Backup-old/one.sav");
+        fixture("shared/第一章/saves/settings.json");
+        assertNull(new SharedSaves(app,prefs,root,out,()->{}).find(game));
+        fixture("shared/第一章/saves/one.sav");
+        String base=SaveBackup.fingerprint(app,prefs,game,out,()->{});
+        assertTrue(SaveBackup.changed(app,prefs,game,out,root.toString(),base,()->{},1).contains("跳过"));
+        try {new SharedSaves(app,prefs,root,tree("shared/第一章/saves"),()->{});fail();}
+        catch(IOException expected) {assertTrue(expected.getMessage().contains("之外"));}
+        fixture("shared/example.play/second/two.sav");
+        try {SaveBackup.changed(app,prefs,game,out,root.toString(),base,()->{},1);fail();}
+        catch(IOException expected) {assertTrue(expected.getMessage().contains("多个"));}
+        assertEquals(0,file("out").list().length);
+    }
+
+    @Test public void sharedBackupRejectsSameTitleLocationChangeAndRevocation() throws Exception {
+        Uri game=sharedGame(),root=tree("shared"),out=tree("out");
+        fixture("shared/第一章/saves/one.sav");
+        String base=SaveBackup.fingerprint(app,prefs,game,out,()->{});
+        String second=InstalledGames.key("example.twin");
+        prefs.edit().putStringSet("games",new HashSet<>(Arrays.asList(game.toString(),second)))
+                .putString("game:"+second,"第一章").apply();
+        SharedSaves scan=new SharedSaves(app,prefs,root,out,()->{});
+        assertNull(scan.find(game));
+        assertNull(scan.find(Uri.parse(second)));
+        fixture("shared/example.play/saves/two.sav");
+        try {SaveBackup.changed(app,prefs,game,out,root.toString(),base,()->{},1);fail();}
+        catch(IOException expected) {assertTrue(expected.getMessage().contains("位置已变化"));}
+        prefs.edit().remove(SharedSaves.ROOT).apply();
+        try {SaveBackup.changed(app,prefs,game,out,root.toString(),base,()->{},1);fail();}
+        catch(IOException expected) {assertTrue(expected.getMessage().contains("设置已变化"));}
+        assertEquals(0,file("out").list().length);
+    }
+
     @Test public void serviceBacksUpOnlyAfterAwayDeadline() throws Exception {
         fixture("game/save/one.sav");
         file("out").mkdirs();

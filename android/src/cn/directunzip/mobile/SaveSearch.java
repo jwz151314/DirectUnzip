@@ -78,6 +78,7 @@ final class SaveSearch {
         }
         dir.numberedPage="吉里吉里 / KAG".equals(dir.label) && files.stream().anyMatch(n->KAG_PAGE.matcher(n).matches());
         dir.slots=files.size();
+        dir.matched=files;
         if (dir.filesOnly) dir.selected=files;
     }
 
@@ -88,7 +89,7 @@ final class SaveSearch {
         Folder parent;
         final Set<String> databases=new TreeSet<>(), bgiSlots=new HashSet<>();
         boolean engine, numberedPage;
-        Set<String> selected;
+        Set<String> selected,matched;
         String label;
         boolean bgi;
         int slots, data, bonus;
@@ -131,6 +132,7 @@ final class SaveSearch {
         }
     }
 
+    final Set<String> directories=new HashSet<>();
     final List<Folder> results=new ArrayList<>();
     boolean partial;
     final SaveHints hints=new SaveHints();
@@ -148,7 +150,7 @@ final class SaveSearch {
         String title=AndroidFiles.name(resolver,AndroidFiles.root(tree),"游戏");
         Deque<Folder> queue=new ArrayDeque<>();
         queue.add(new Folder(root,title,title,0));
-        Set<String> visited=new HashSet<>();
+        Set<String> visited=scan.directories;
         visited.add(root);
         String[] columns={Document.COLUMN_DOCUMENT_ID,Document.COLUMN_DISPLAY_NAME,Document.COLUMN_MIME_TYPE,Document.COLUMN_SIZE,Document.COLUMN_LAST_MODIFIED};
         List<Folder> databaseRoots=new ArrayList<>();

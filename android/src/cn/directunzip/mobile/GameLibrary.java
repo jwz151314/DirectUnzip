@@ -124,7 +124,8 @@ final class GameLibrary {
     static long finish(SharedPreferences prefs,Uri game,long now,boolean keep) {
         if(prefs.contains("playToken") || !game.toString().equals(prefs.getString("playing",""))) return 0;
         long elapsed=Math.max(0,now-prefs.getLong("started",now));
-        SharedPreferences.Editor edit=prefs.edit().remove("playing").remove("started");
+        SharedPreferences.Editor edit=prefs.edit().remove("playing").remove("started")
+                .remove("manualBase").remove("manualScope").remove("manualOutput");
         if(keep) edit.putLong("played:"+game,prefs.getLong("played:"+game,0)+elapsed);
         edit.apply();
         return elapsed;

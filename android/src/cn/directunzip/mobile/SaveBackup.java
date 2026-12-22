@@ -20,14 +20,40 @@ final class SaveBackup {
         return match;
     }
 
-    private static List<VideoEngine.SourceEntry> entries(Context app,SharedPreferences prefs,
-            Uri game,Uri target,ArchiveEngine.Cancellation task) throws IOException {
-        return AndroidFiles.saveSources(app,game,target,task,remembered(app,prefs,game,task));
+    private static final String EMPTY="no-shared-save";
+
+    private static final class Snapshot {
+        final String location;
+        final List<VideoEngine.SourceEntry> files;
+        Snapshot(Context app,SharedPreferences prefs,Uri game,Uri target,
+                ArchiveEngine.Cancellation task) throws IOException {
+            Uri source=game;
+            SaveSearch.Folder match;
+            if(InstalledGames.isApp(game)) {
+                source=Uri.parse(SharedSaves.scope(prefs,game));
+                match=new SharedSaves(app,prefs,source,target,task).find(game);
+                location=match==null?EMPTY:SaveHints.remember(match)+":";
+            } else {
+                match=remembered(app,prefs,game,task);
+                location="";
+            }
+            files=match==null?Collections.emptyList():AndroidFiles.saveSources(app,source,target,task,match);
+        }
+        String digest(AndroidFiles.Tree tree,ArchiveEngine.Cancellation task) throws Exception {
+            return location.equals(EMPTY)?EMPTY:location+stream(files,tree,task,n->{},true);
+        }
     }
 
     static String fingerprint(Context app,SharedPreferences prefs,Uri game,Uri target,
             ArchiveEngine.Cancellation task) throws Exception {
-        return stream(entries(app,prefs,game,target,task),null,task,n->{},true);
+        return new Snapshot(app,prefs,game,target,task).digest(null,task);
+    }
+
+    private static void checkSettings(SharedPreferences prefs,Uri game,Uri target,String scope)
+            throws IOException {
+        if(scope.isEmpty() || !scope.equals(SharedSaves.scope(prefs,game)) ||
+                !target.toString().equals(SharedSaves.target(prefs,game)))
+            throw new IOException("备份设置已变化，请手动备份。");
     }
 
     // Compare contents as well as names. Providers may omit timestamps or round them to seconds.
@@ -85,26 +111,27 @@ final class SaveBackup {
     static String changed(Context app,SharedPreferences prefs,Uri game,Uri target,String scope,
             String baseline,ArchiveEngine.Cancellation task,long interval) throws Exception {
         if(baseline.isEmpty()) throw new IOException("缺少启动前的存档记录，请手动备份。");
+        checkSettings(prefs,game,target,scope);
         String previous=fingerprint(app,prefs,game,target,task);
         for(int pass=0;pass<4;pass++) {
             task.check();
             Thread.sleep(interval);
             task.check();
-            if(!scope.equals(prefs.getString("scope:"+game,"")) ||
-                    !target.toString().equals(prefs.getString("auto:"+game,"")))
-                throw new IOException("备份设置已变化，请手动备份。");
-            List<VideoEngine.SourceEntry> files=entries(app,prefs,game,target,task);
-            String current=stream(files,null,task,n->{},true);
+            checkSettings(prefs,game,target,scope);
+            Snapshot snapshot=new Snapshot(app,prefs,game,target,task);
+            String current=snapshot.digest(null,task);
             if(!previous.equals(current)) {previous=current;continue;}
+            if(current.equals(EMPTY)) return "未找到可访问的匹配存档，未备份。";
+            if(!baseline.equals(EMPTY) && !baseline.startsWith(snapshot.location))
+                throw new IOException("存档位置已变化，请核对后再备份。");
             if(current.equals(baseline)) return "存档没有变化，已跳过备份。";
             try(AndroidFiles.Tree tree=new AndroidFiles.Tree(app.getContentResolver(),target)) {
-                String copied=stream(files,tree,task,n->{},true);
+                String copied=snapshot.digest(tree,task);
                 if(current.equals(copied) && current.equals(fingerprint(app,prefs,game,target,task))) {
                     task.check();
-                    if(!scope.equals(prefs.getString("scope:"+game,"")) ||
-                            !target.toString().equals(prefs.getString("auto:"+game,"")))
-                        throw new IOException("备份设置已变化，请手动备份。");
-                    return "存档已备份到 "+tree.publish("Backup-"+System.currentTimeMillis());
+                    checkSettings(prefs,game,target,scope);
+                    String prefix=InstalledGames.isApp(game)?"Backup-"+game.getSchemeSpecificPart()+"-":"Backup-";
+                    return "存档已备份到 "+tree.publish(prefix+System.currentTimeMillis());
                 }
                 previous=copied;
             }

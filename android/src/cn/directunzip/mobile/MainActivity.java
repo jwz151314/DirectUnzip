@@ -767,7 +767,7 @@ public final class MainActivity extends Activity {
                     data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION)); }
             catch (SecurityException ignored) { }
         }
-        if (request >= 40 && request <= 49) { shelf.result(request,uri); return; }
+        if (request >= 40 && request <= 51) { shelf.result(request,uri); return; }
         switch (request) {
             case OPEN: load(uri); break;
             case FOLDER:
@@ -1094,7 +1094,7 @@ public final class MainActivity extends Activity {
         form.addView(clear, spaced(8));
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("高级设置").setView(scroll)
                 .setNeutralButton("关于", (dialogView, whichButton) -> new AlertDialog.Builder(this)
-                        .setTitle("解读 1.27.0")
+                        .setTitle("解读 1.28.0")
                         .setMessage("原创代码采用 GPL-3.0-only。文件和解压码在本机处理。\n\n"
                             + "7-Zip 26.06 © Igor Pavlov，含 LGPL、BSD 和 unRAR 相关条款。"
                             + "Android 组件来自 Termux，使用 LLVM libc++。\n"
