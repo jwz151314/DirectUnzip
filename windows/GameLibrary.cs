@@ -12,6 +12,11 @@ namespace DirectUnzip
     internal static class GameLibrary
     {
         internal static string Key(string root,string name) { return name+"."+SaveHints.Key(root); }
+        internal static string Title(string root)
+        {
+            string alias=GameTools.Get(Key(root,"Alias"));
+            return string.IsNullOrWhiteSpace(alias) ? new DirectoryInfo(root).Name : alias;
+        }
         internal static string Cover(string root)
         {
             foreach (string stem in new[]{"cover","folder","poster","title","icon"})
@@ -171,7 +176,7 @@ namespace DirectUnzip
         string Summary(string root)
         {
             string file=GameLibrary.ProgramFor(root);
-            string name=new DirectoryInfo(root).Name;
+            string name=GameLibrary.Title(root);
             string entry=file=="" ? "未确定入口 · 点启动游戏重新查找" :
                 (GameTools.Get(GameLibrary.Key(root,"Program"))==file ? "启动程序  " : "已识别  ")+
                 file.Substring(Path.GetFullPath(root).TrimEnd('\\').Length+1);

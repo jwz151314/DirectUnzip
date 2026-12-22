@@ -34,6 +34,34 @@ namespace DirectUnzip
             BackgroundImageLayout = ImageLayout.Stretch;
             if (old != null) old.Dispose();
         }
+        Control extractionPage;
+        GameShelf gamePage;
+
+        void SwitchPage(bool games)
+        {
+            if(games && (gamePage==null || gamePage.IsDisposed)) {
+                gamePage=new GameShelf(result);
+                gamePage.ReturnRequested+=delegate {SwitchPage(false);};
+                Controls.Add(gamePage);
+            }
+            if(games) gamePage.Tag=result;
+            AllowDrop=!games;
+            AcceptButton=games ? null : extract;
+            extractionPage.Visible=!games;
+            gamePage.Visible=games;
+            if(games) {gamePage.BringToFront();gamePage.Focus();}
+            else {extractionPage.BringToFront();library.Focus();}
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg,Keys keyData)
+        {
+            if(keyData==Keys.Escape && gamePage!=null && gamePage.Visible) {
+                if(!gamePage.CancelNameEdit()) gamePage.ReturnHome();
+                return true;
+            }
+            return base.ProcessCmdKey(ref msg,keyData);
+        }
+
         Control Toolbar()
         {
             var row=AppTheme.Grid(3,1);
@@ -53,7 +81,7 @@ namespace DirectUnzip
                 theme.Text=AppTheme.Dark ? "浅色模式" : "深色模式";
                 UpdateControls();
             };
-            library.Click += delegate { using (var shelf = new GameShelf(result)) shelf.ShowDialog(this); };
+            library.Click += delegate { SwitchPage(true); };
             tools.Click += delegate { ToolsMenu(); };
             FormClosed += delegate { if (BackgroundImage!=null) BackgroundImage.Dispose(); };
             return row;

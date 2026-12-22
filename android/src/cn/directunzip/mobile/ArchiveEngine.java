@@ -107,7 +107,7 @@ final class ArchiveEngine {
         byte[] tail=at(file,size-length,length);
         for(int i=length-22;i>=0;i--) {
             if(i32(tail,i)==END && i+22+u16(tail,i+20)==length)
-                return candidate(file,size-length+i,size,false,cancel);
+                return candidate(file,size-length+i,size,false,true,cancel);
         }
         throw new ZipException("未找到 APK 目录。");
     }
@@ -125,7 +125,7 @@ final class ArchiveEngine {
             for (int i = length - 4; i >= 0; i--) {
                 if (block[i] != 0x50 || i32(block, i) != END) continue;
                 cancel.check();
-                try { return candidate(file, start + i, size, mp4, cancel); }
+                try { return candidate(file, start + i, size, mp4, false, cancel); }
                 catch (ZipException | EOFException | CharacterCodingException | ArithmeticException ignored) { }
             }
             end = start == 0 ? 0 : start + 3;
@@ -133,7 +133,7 @@ final class ArchiveEngine {
         throw new ZipException(mp4 ? "这段 MP4 中没有找到完整的 ZIP 压缩包。" : "没有找到完整的 ZIP 或 ZIP64 压缩包。");
     }
 
-    private static Package candidate(FileChannel file, long endOffset, long size, boolean mp4,
+    private static Package candidate(FileChannel file, long endOffset, long size, boolean mp4, boolean apk,
             Cancellation cancel) throws IOException {
         byte[] end = at(file, endOffset, 22);
         long archiveEnd = Math.addExact(endOffset, 22L + u16(end, 20));
@@ -169,7 +169,7 @@ final class ArchiveEngine {
             long next = Math.addExact(cursor, 46L + n + x + u16(header, 32));
             require(n > 0 && next <= dirEnd);
             byte[] name = directory.read(cursor+46,n);
-            Entry entry = entry(header, name, directory.read(cursor+46+n,x));
+            Entry entry = entry(header, name, directory.read(cursor+46+n,x),apk);
             entry.local = Math.addExact(base, entry.local);
             require(entry.local >= 0 && dirStart - entry.local >= 30 + n);
             byte[] local = at(file, entry.local, 30 + n);
@@ -230,7 +230,7 @@ final class ArchiveEngine {
         return i32(h, 0) == END64 && l64(h, 4) == end - offset - 12;
     }
 
-    private static Entry entry(byte[] h, byte[] name, byte[] extra) throws IOException {
+    private static Entry entry(byte[] h, byte[] name, byte[] extra,boolean apk) throws IOException {
         Entry e = new Entry();
         e.flags = u16(h, 8); e.headerMethod = e.method = u16(h, 10);
         e.crc = u32(h, 16); e.packed = u32(h, 20); e.size = u32(h, 24); e.local = u32(h, 42);
@@ -240,6 +240,11 @@ final class ArchiveEngine {
         boolean got64 = false;
         String unicodeName = null;
         for (int p = 0; p < extra.length; ) {
+            // Some APK writers leave up to three zero alignment bytes after the last extra field.
+            if (apk && extra.length-p<4) {
+                while (p<extra.length) require(extra[p++]==0);
+                break;
+            }
             require(extra.length - p >= 4);
             int type = u16(extra, p), k = p + 4, end = k + u16(extra, p + 2);
             require(end <= extra.length);

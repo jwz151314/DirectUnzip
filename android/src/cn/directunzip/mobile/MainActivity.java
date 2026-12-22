@@ -213,6 +213,34 @@ public final class MainActivity extends Activity {
         if (initial != null && "content".equals(initial.getScheme())) load(initial);
     }
 
+    private ScrollView home;
+    private FrameLayout stage;
+
+    ScrollView page() {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setClipToPadding(false);
+        scroll.setBackgroundColor(CANVAS);
+        scroll.setOnApplyWindowInsetsListener((view, insets) -> {
+            view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                    insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            return insets;
+        });
+        return scroll;
+    }
+
+    void showLibrary(ScrollView library) {
+        home.setVisibility(View.GONE);
+        stage.addView(library,stage.indexOfChild(overlay),new FrameLayout.LayoutParams(-1,-1));
+        library.requestApplyInsets();
+    }
+
+    void showHome(ScrollView library) {
+        stage.removeView(library);
+        home.setVisibility(View.VISIBLE);
+        home.requestApplyInsets();
+    }
+
     private void createScreen() {
         ACCENT = config.getInt("accent",0xff0c6c5e);
         INK = dark ? 0xffe8f0f8 : 0xff16273a;
@@ -226,19 +254,11 @@ public final class MainActivity extends Activity {
         getWindow().setNavigationBarColor(CANVAS);
         getWindow().getDecorView().setSystemUiVisibility(dark ? 0 :
                 View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.setClipToPadding(false);
-        scroll.setBackgroundColor(CANVAS);
-        scroll.setOnApplyWindowInsetsListener((view, insets) -> {
-            view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
-                    insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
-            return insets;
-        });
+        ScrollView scroll = home = page();
         LinearLayout body = column();
         body.setPadding(dp(16), dp(12), dp(16), dp(16));
         scroll.addView(body);
-        FrameLayout stage=new FrameLayout(this);
+        stage=new FrameLayout(this);
         stage.setBackgroundColor(CANVAS);
         if (config.contains("wall")) {
             ImageView wallpaper=new ImageView(this);
@@ -1074,7 +1094,7 @@ public final class MainActivity extends Activity {
         form.addView(clear, spaced(8));
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("高级设置").setView(scroll)
                 .setNeutralButton("关于", (dialogView, whichButton) -> new AlertDialog.Builder(this)
-                        .setTitle("解读 1.26.0")
+                        .setTitle("解读 1.26.1")
                         .setMessage("原创代码采用 GPL-3.0-only。文件和解压码在本机处理。\n\n"
                             + "7-Zip 26.06 © Igor Pavlov，含 LGPL、BSD 和 unRAR 相关条款。"
                             + "Android 组件来自 Termux，使用 LLVM libc++。\n"
@@ -1461,11 +1481,13 @@ public final class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
+        if(shelf.hide()) return;
         if (active != null && active.foreground) moveTaskToBack(true);
         else super.onBackPressed();
     }
 
     @Override protected void onDestroy() {
+        if(shelf!=null) shelf.hide();
         if (active != null) {
             active.cancel();
             TransferService.finish(active);

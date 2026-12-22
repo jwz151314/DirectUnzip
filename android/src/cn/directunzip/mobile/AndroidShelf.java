@@ -63,22 +63,37 @@ final class AndroidShelf {
 
     private Set<String> games() { return new LinkedHashSet<>(prefs.getStringSet("games",Collections.emptySet())); }
 
+    private ScrollView page;
+    private final SharedPreferences.OnSharedPreferenceChangeListener onClockChange=(settings,key)->{
+        if("playToken".equals(key) && page!=null) page.post(this::refreshClock);
+    };
+
+    private void refreshClock() {
+        if(page!=null && !app.isDestroyed()) show();
+    }
+
+    boolean hide() {
+        if(page==null) return false;
+        prefs.unregisterOnSharedPreferenceChangeListener(onClockChange);
+        app.showHome(page);
+        page=null;
+        return true;
+    }
+
     void show() {
+        hide();
         Set<String> library=games();
         LinearLayout body=app.column();
         int edge=app.dp(14);
         body.setPadding(edge,edge,edge,edge);
-        ScrollView scroll=new ScrollView(app);
-        scroll.setBackground(app.shape(app.CANVAS,24,0));
-        scroll.setClipToOutline(true);
-        scroll.addView(body);
-        AlertDialog dialog=new AlertDialog.Builder(app).setView(scroll).create();
+        page=app.page();
+        page.addView(body);
         LinearLayout header=app.hero(),labels=app.column();
         labels.addView(app.heading("游戏资源库",20,Color.WHITE),MainActivity.wide());
         labels.addView(app.text(library.size()+" 款游戏  ·  本机收藏",12,0xffdaebf1),app.spaced(3));
         header.addView(labels,MainActivity.weighted());
-        Button close=app.button("关闭",false);
-        close.setOnClickListener(v->dialog.dismiss());
+        Button close=app.button("返回解压",false);
+        close.setOnClickListener(v->hide());
         header.addView(close);
         body.addView(header,MainActivity.wide());
 
@@ -90,19 +105,19 @@ final class AndroidShelf {
         immediate.setTextColor(app.INK);
         immediate.setTextSize(14);
         immediate.setMinHeight(app.dp(48));
-        add.setOnClickListener(v->{dialog.dismiss();pick(immediate.isChecked()?PLAY_FOLDER:GAME,false);});
-        scan.setOnClickListener(v->{dialog.dismiss();pick(SCAN,false);});
+        add.setOnClickListener(v->{hide();pick(immediate.isChecked()?PLAY_FOLDER:GAME,false);});
+        scan.setOnClickListener(v->{hide();pick(SCAN,false);});
         app.pair(body,add,scan,14);
         if(!prefs.contains("playing")) body.addView(immediate,MainActivity.wide());
         if(prefs.contains("playing")) {
-            Button end=app.button("结束游玩 · "+prefs.getString("game:"+prefs.getString("playing",""),"游戏"),true);
-            end.setOnClickListener(v->{dialog.dismiss();play(Uri.parse(prefs.getString("playing","")));});
+            Button end=app.button("结束游玩 · "+GameLibrary.title(prefs,prefs.getString("playing","")),true);
+            end.setOnClickListener(v->{hide();play(Uri.parse(prefs.getString("playing","")));});
             body.addView(end,app.spaced(10));
         }
         if(!prefs.contains("playing")) {
             String mode=prefs.getBoolean("autoClock",false)?"自动 · "+PlayClock.minutes(prefs)+" 分钟":"手动";
             Button timer=app.button("游戏计时 · "+mode,false);
-            timer.setOnClickListener(v->{dialog.dismiss();timerSettings();});
+            timer.setOnClickListener(v->{hide();timerSettings();});
             body.addView(timer,MainActivity.wide());
             if(prefs.contains("playResult")) {
                 TextView result=app.text("",14,app.MUTED);
@@ -134,17 +149,18 @@ final class AndroidShelf {
             art.setBackground(app.shape(app.FIELD,12,0));
             art.setClipToOutline(true);
             row.addView(art,params);
-            TextView title=app.heading(prefs.getString("game:"+key,"游戏"),16,app.INK);
+            TextView title=app.heading(GameLibrary.title(prefs,key),16,app.INK);
             title.setLineSpacing(app.dp(2),1f);
             title.setMinHeight(app.dp(48));
             title.setGravity(Gravity.CENTER_VERTICAL);
             title.setBackground(new android.graphics.drawable.RippleDrawable(
                     android.content.res.ColorStateList.valueOf(0x5091b3bd),null,app.shape(Color.WHITE,10,0)));
             title.setOnClickListener(v -> {
-                dialog.dismiss();
                 selected=game;
                 new AlertDialog.Builder(app).setTitle("游戏管理").setItems(
-                        new String[]{"打开游戏目录","选择封面","移出资源库（保留文件）","保存文件清单","核对文件","自动识别存档","关联已安装游戏","结束游玩时备份","重新识别启动程序"},(d,i)->{
+                        new String[]{"打开游戏目录","选择封面","移出资源库（保留文件）","保存文件清单","核对文件","自动识别存档","关联已安装游戏","结束游玩时备份","重新识别启动程序","自定义名称"},(d,i)->{
+                    if(i==9) {rename(game);return;}
+                    hide();
                     if (i==0) {
                         openFolder(game);
                     } else if (i==1) pick(COVER,true);
@@ -160,7 +176,7 @@ final class AndroidShelf {
                     else {
                         if(key.equals(prefs.getString("playing",""))) {app.setStatus("请先结束游玩。",true);return;}
                         Set<String> list=games(); list.remove(key);
-                        prefs.edit().putStringSet("games",list).remove("art:"+key).remove("game:"+key).remove("played:"+key)
+                        prefs.edit().putStringSet("games",list).remove("art:"+key).remove("game:"+key).remove("alias:"+key).remove("played:"+key)
                                 .remove("auto:"+key).remove("scope:"+key).remove("app:"+key).remove("entry:"+key).remove(SaveHints.key(game)).apply();
                         show();
                     }
@@ -182,30 +198,44 @@ final class AndroidShelf {
                 Button start=app.button("启动",true);
                 app.icon(start,ActionIcon.Kind.PLAY);
                 start.setContentDescription("启动 "+title.getText());
-                start.setOnClickListener(v->{dialog.dismiss();play(game);});
+                start.setOnClickListener(v->{hide();play(game);});
                 app.pair(card,manage,start,12);
             } else card.addView(manage,app.spaced(12));
         }
-        if(prefs.contains("playToken")) {
-            SharedPreferences.OnSharedPreferenceChangeListener listener=(s,key)->{
-                if("playToken".equals(key) && dialog.isShowing() && !app.isDestroyed()) {
-                    dialog.dismiss();
-                    show();
-                }
-            };
-            prefs.registerOnSharedPreferenceChangeListener(listener);
-            dialog.setOnDismissListener(d->prefs.unregisterOnSharedPreferenceChangeListener(listener));
-        }
-        dialog.show();
-        Window window=dialog.getWindow();
-        window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
-        window.setDimAmount(0.42f);
-        int width=app.dp(app.getResources().getConfiguration().screenWidthDp);
-        window.setLayout(Math.min(app.dp(580),width-app.dp(20)),WindowManager.LayoutParams.WRAP_CONTENT);
+        if(prefs.contains("playToken")) prefs.registerOnSharedPreferenceChangeListener(onClockChange);
+        app.showLibrary(page);
+    }
+
+    private void rename(Uri game) {
+        EditText name=new EditText(app);
+        name.setSingleLine(true);
+        name.setHint("留空恢复文件夹名");
+        name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(80)});
+        name.setText(GameLibrary.title(prefs,game.toString()));
+        name.selectAll();
+        LinearLayout fields=app.column();
+        fields.setPadding(app.dp(20),app.dp(8),app.dp(20),0);
+        fields.addView(name,MainActivity.wide());
+        new AlertDialog.Builder(app).setTitle("自定义名称").setView(fields)
+                .setPositiveButton("保存",(d,i)->saveName(game,name.getText().toString().trim()))
+                .setNeutralButton("恢复默认",(d,i)->saveName(game,""))
+                .setNegativeButton("取消",null).show();
+    }
+
+    private void saveName(Uri game,String name) {
+        if(!games().contains(game.toString())) return;
+        SharedPreferences.Editor edit=prefs.edit();
+        if(name.isEmpty()) edit.remove("alias:"+game);
+        else edit.putString("alias:"+game,name);
+        edit.apply();
+        int y=page==null?0:page.getScrollY();
+        show();
+        ScrollView updated=page;
+        updated.post(()->updated.scrollTo(0,y));
     }
 
     private String summary(Uri game) {
-        return prefs.getString("game:"+game,"游戏")+"\n累计 "+GameLibrary.duration(prefs.getLong("played:"+game,0))+
+        return GameLibrary.title(prefs,game.toString())+"\n累计 "+GameLibrary.duration(prefs.getLong("played:"+game,0))+
                 (prefs.contains("auto:"+game)?" · 结束备份已开启":"");
     }
 
@@ -388,7 +418,7 @@ final class AndroidShelf {
             Uri active=Uri.parse(running);
             String id=prefs.getString("playToken",null);
             if(id!=null) {
-                new AlertDialog.Builder(app).setTitle("自动计时 · "+prefs.getString("game:"+active,"游戏"))
+                new AlertDialog.Builder(app).setTitle("自动计时 · "+GameLibrary.title(prefs,active.toString()))
                         .setMessage("已记录 "+GameLibrary.duration(prefs.getLong("playElapsed",0))+
                                 "\n离开游戏 "+PlayClock.minutes(prefs)+" 分钟后自动结束。手动结束前请先在游戏中保存。")
                         .setPositiveButton("结束游玩",(d,i)->PlayService.command(app,id,false))
@@ -397,7 +427,7 @@ final class AndroidShelf {
                 return;
             }
             long elapsed=Math.max(0,System.currentTimeMillis()-prefs.getLong("started",0));
-            new AlertDialog.Builder(app).setTitle("结束游玩 · "+prefs.getString("game:"+active,"游戏"))
+            new AlertDialog.Builder(app).setTitle("结束游玩 · "+GameLibrary.title(prefs,active.toString()))
                 .setMessage("本次计时 "+GameLibrary.duration(elapsed)+"。请先保存并退出游戏。"+
                         (prefs.contains("auto:"+active)?"确认后将备份已记住的存档。":"")+
                         "\n切到后台也会计时。时间不准时可以放弃本次记录。")

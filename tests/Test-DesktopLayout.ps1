@@ -192,11 +192,12 @@ function Assert-WorkspaceTools($App, $Form, $Archive, $WindowFlags) {
         $memory=$app.GetType('DirectUnzip.SaveHints',$true).GetMethod('Remember',$static).Invoke($null,@($hit))
         $profile=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\DirectUnzip')
         $keys=@{}
-        foreach($name in 'Program','Detected','Played','AutoTarget','AutoScope') { $keys[$name]=$getKey.Invoke($null,@($fixture,$name)) }
+        foreach($name in 'Program','Detected','Played','AutoTarget','AutoScope','Alias') { $keys[$name]=$getKey.Invoke($null,@($fixture,$name)) }
         $shelf=$app.GetType('DirectUnzip.GameShelf',$true).GetConstructors($windowFlags)[0].Invoke([object[]]::new(1))
         try {
             $previousLibrary=$profile.GetValue('Library')
-            $shelf.Show($form)
+            $form.Controls.Add($shelf)
+            $shelf.BringToFront()
             $add=$shelf.GetType().GetMethod('AddFolder',$windowFlags)
             Wait-ClientTask ($add.Invoke($shelf,@($fixture,$false)))
             Wait-ClientTask ($add.Invoke($shelf,@($fixture,$false)))
@@ -205,6 +206,24 @@ function Assert-WorkspaceTools($App, $Form, $Archive, $WindowFlags) {
             $details=$shelf.GetType().GetField('info',$windowFlags).GetValue($shelf)
             if($profile.GetValue($keys['Detected']) -ne $program -or !$details.Text.Contains('game_cn.exe')){throw 'Adding a folder did not bind and display its program'}
             if($profile.GetValue($keys['Program']) -or [IO.File]::ReadAllText("$slot\one.sav") -ne 'before'){throw 'Detected game launched or trusted without confirmation'}
+            $aliasBox=$shelf.GetType().GetField('nickname',$windowFlags).GetValue($shelf)
+            (Get-Controls $shelf | Where-Object Text -CEQ '自定义名称').PerformClick()
+            Assert-ControlsFit $shelf @('保存名称','恢复默认','取消')
+            $aliasBox.Text='cancelled'
+            (Get-Controls $shelf | Where-Object Text -CEQ '取消').PerformClick()
+            if($profile.GetValue($keys['Alias'])){throw 'Cancellation changed the display name'}
+            (Get-Controls $shelf | Where-Object Text -CEQ '自定义名称').PerformClick()
+            $aliasBox.Text='  爱丽丝 | 秋  '
+            (Get-Controls $shelf | Where-Object Text -CEQ '保存名称').PerformClick()
+            if($profile.GetValue($keys['Alias']) -ne '爱丽丝 | 秋' -or !$details.Text.Contains('爱丽丝 | 秋') -or
+                $profile.GetValue($keys['Detected']) -ne $program -or ![IO.File]::Exists($program)) {throw 'Alias changed the folder or launcher'}
+            $shelf.GetType().GetMethod('RefreshShelf',$windowFlags).Invoke($shelf,@($false))
+            $shelf.GetType().GetMethod('SelectGame',$windowFlags).Invoke($shelf,@([int]($folders.Count-1)))
+            $items=$shelf.GetType().GetField('shelf',$windowFlags).GetValue($shelf)
+            if($items.SelectedItems[0].Text -ne '爱丽丝 | 秋'){throw 'Alias not restored'}
+            (Get-Controls $shelf | Where-Object Text -CEQ '自定义名称').PerformClick()
+            (Get-Controls $shelf | Where-Object Text -CEQ '恢复默认').PerformClick()
+            if($items.SelectedItems[0].Text -ne 'fixture game'){throw 'Original folder title not restored'}
             $profile.SetValue($keys['Program'],"$fixture\missing.exe")
             if($lib.GetMethod('ProgramFor',$static).Invoke($null,@($fixture)) -ne $program){throw 'Stale launcher did not fall back to detected program'}
             $profile.SetValue($keys['Program'],"$fixture\game.exe")
@@ -391,9 +410,15 @@ try {
             if ($sample.Percent -ne 75 -or $sample.Detail -ne '解压 75%') { throw 'Did not resume extraction after writing.' }
             Assert-ExtractionPhases $app $meter $phaseLog
             Assert-ControlsFit $form ($mainControls + "拖入文件或点击这里选择`r`n`r`nZIP   ·   RAR   ·   7z   ·   MP4")
-            $shelf = $app.GetType('DirectUnzip.GameShelf',$true).GetConstructors($windowFlags)[0].Invoke([object[]]::new(1))
+            $openCount=[Windows.Forms.Application]::OpenForms.Count
+            $libraryButton=$formType.GetField('library',$windowFlags).GetValue($form)
+            $libraryButton.PerformClick()
+            $shelf=$formType.GetField('gamePage',$windowFlags).GetValue($form)
+            $passwordField=$formType.GetField('password',$windowFlags).GetValue($form)
+            $passwordField.Text='retained'
+            $oldSize=$form.Size
             try {
-                $shelf.Show($form)
+                if($shelf.FindForm() -ne $form -or $libraryButton.Visible -or [Windows.Forms.Application]::OpenForms.Count -ne $openCount){throw 'Library must use the main window'}
                 $art = [IO.Path]::GetFullPath((Join-Path $ReleaseRoot '../android/res/drawable-nodpi/jiedu.png'))
                 if ([IO.File]::Exists($art)) {
                     $shelf.GetType().GetField('paths',$windowFlags).GetValue($shelf).Add([IO.Path]::GetDirectoryName($art))
@@ -404,8 +429,8 @@ try {
                         throw 'Game shelf artwork or title missing'
                     }
                 }
-                $shelf.Size=$shelf.MinimumSize
-                Assert-ControlsFit $shelf @('启动游戏','添加后立即启动','重新识别','设置启动程序','退出备份','批量添加','添加游戏','选择封面','备份存档','恢复到新目录','运行环境','闪退诊断','保存文件清单','核对文件','自动识别存档')
+                $form.Size=$form.MinimumSize
+                Assert-ControlsFit $shelf @('返回解压','自定义名称','启动游戏','添加后立即启动','重新识别','设置启动程序','退出备份','批量添加','添加游戏','选择封面','备份存档','恢复到新目录','运行环境','闪退诊断','保存文件清单','核对文件','自动识别存档')
                 Save-Preview $shelf 'windows-games.png'
                 $button=Get-Controls $shelf | Where-Object Text -CEQ '启动游戏' | Select-Object -First 1
                 $type=$button.GetType()
@@ -461,7 +486,15 @@ try {
                         throw 'Selected backup source did not change'
                     }
                 } finally { $choices.Dispose() }
-            } finally { $shelf.Dispose() }
+                (Get-Controls $shelf | Where-Object Text -CEQ '返回解压').PerformClick()
+                if($shelf.Visible -or !$libraryButton.Visible -or $passwordField.Text -ne 'retained'){throw 'Return to extraction failed'}
+                $passwordField.Clear()
+                $libraryButton.PerformClick()
+                if(!$shelf.Visible -or $shelf.FindForm() -ne $form){throw 'Library not reused'}
+            } finally {
+                $form.Size=$oldSize
+                if($shelf.Visible){(Get-Controls $shelf | Where-Object Text -CEQ '返回解压').PerformClick()}
+            }
             $organize = $app.GetType('DirectUnzip.OrganizeDialog',$true).GetConstructors($windowFlags)[0].Invoke(@('D:\测试\game.zip'))
             try {
                 $organize.Show($form)
@@ -515,7 +548,7 @@ try {
             }
             if (!$load.IsCompleted) { throw 'Could not finish loading the test archive.' }
             $load.GetAwaiter().GetResult() > $null
-            $all = @(Get-Controls $form)
+            $all = @(Get-Controls $form | Where-Object Visible)
             $list = $all | Where-Object { $_ -is [Windows.Forms.ListView] }
             $extract = $all | Where-Object Text -CEQ '解压'
             if (!$list.Visible -or $list.Items.Count -ne 1 -or

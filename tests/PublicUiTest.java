@@ -78,10 +78,13 @@ public class PublicUiTest {
     }
     @Test public void home() {
         assertEquals("cn.directunzip.publicapp",app.getPackageName());
+        app.code.setText("kept");
         assertTrue(find("游戏资源库").performClick());
-        AlertDialog shelf=ShadowAlertDialog.getLatestAlertDialog();
-        assertNotNull(search(shelf.getWindow().getDecorView(),"添加游戏文件夹"));
-        shelf.dismiss();
+        find("添加游戏文件夹");
+        assertFalse(find("打开压缩包").isShown());
+        find("返回解压").performClick();
+        assertTrue(find("打开压缩包").isShown());
+        assertEquals("kept",app.code.getText().toString());
         assertTrue(find("工具与外观").performClick());
         AlertDialog tools=ShadowAlertDialog.getLatestAlertDialog();
         assertEquals(9,tools.getListView().getAdapter().getCount());
@@ -175,9 +178,9 @@ public class PublicUiTest {
     @Test public void libraryTheme() throws Exception {
         file("game").mkdir();
         pick(40,tree("game"));idle();
-        assertNotNull(search(ShadowAlertDialog.getLatestAlertDialog().getWindow().getDecorView(),"game"));
+        find("game");
         assertTrue(prefs.getStringSet("games",Collections.emptySet()).contains(tree("game").toString()));
-        ShadowAlertDialog.getLatestAlertDialog().dismiss();
+        app.onBackPressed();
         app.code.setText("test");
         find("深色模式").performClick();
         assertEquals("test",app.code.getText().toString());
@@ -546,8 +549,8 @@ public class PublicUiTest {
         pick(48,tree("out"));idle();
         assertEquals(tree("out").toString(),prefs.getString("auto:"+game,""));
         prefs.edit().putString("playing",game.toString()).putLong("started",System.currentTimeMillis()-65000).apply();
-        dialog().dismiss();find("游戏资源库").performClick();
-        search(dialog().getWindow().getDecorView(),"结束游玩 · game").performClick();
+        find("返回解压").performClick();find("游戏资源库").performClick();
+        search(app.getWindow().getDecorView(),"结束游玩 · game").performClick();
         dialog().getButton(-1).performClick();idle();
         assertFalse(prefs.contains("playing"));
         assertTrue(prefs.getLong("played:"+game,0)>=65000);
@@ -594,7 +597,7 @@ public class PublicUiTest {
         String name="【安卓直装】咲夜叙-妖刀的约定";
         file(name).mkdirs();
         find("游戏资源库").performClick();
-        View panel=dialog().getWindow().getDecorView();
+        View panel=app.getWindow().getDecorView();
         search(panel,"添加后立即启动").performClick();
         search(panel,"添加游戏文件夹").performClick();
         ShadowActivity.IntentForResult pick=Shadows.shadowOf(app).getNextStartedActivityForResult();
@@ -607,6 +610,33 @@ public class PublicUiTest {
         assertEquals(tree(name).toString(),prefs.getString("playing",""));
     }
 
+    @Test public void apkOnlyAllowsShortZeroAlignmentPadding() throws Exception {
+        ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+        try(java.util.zip.ZipOutputStream zip=new java.util.zip.ZipOutputStream(bytes)) {
+            zip.putNextEntry(new java.util.zip.ZipEntry("AndroidManifest.xml"));
+            zip.write(new byte[]{1,2,3});
+        }
+        byte[] original=bytes.toByteArray();
+        int end=original.length-22,dir=ArchiveEngine.i32(original,end+16);
+        for(int pad=1;pad<=3;pad++) {
+            byte[] raw=new byte[original.length+pad];
+            System.arraycopy(original,0,raw,0,end);
+            System.arraycopy(original,end,raw,end+pad,22);
+            java.nio.ByteBuffer data=java.nio.ByteBuffer.wrap(raw).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            data.putShort(dir+30,(short)pad);
+            data.putInt(end+pad+12,end-dir+pad);
+            try(RandomAccessFile apk=new RandomAccessFile(file("alignment.apk"),"rw")) {
+                apk.setLength(0);
+                apk.write(raw);
+                assertEquals("AndroidManifest.xml",ArchiveEngine.inspectApk(apk.getChannel(),()->{}).items.get(0).name);
+                assertThrows(IOException.class,()->ArchiveEngine.inspect(apk.getChannel(),()->{}));
+                apk.seek(end+pad-1);
+                apk.write(1);
+                assertThrows(IOException.class,()->ArchiveEngine.inspectApk(apk.getChannel(),()->{}));
+            }
+        }
+    }
+
     @Test public void apkIdentityBeatsLabelsAndRejectsUninstalledGames() throws Exception {
         fixture("云盘/android/real.apk");
         fixture("云盘/backup-old/ignore.apk");
@@ -616,9 +646,10 @@ public class PublicUiTest {
         launcher("example.cloud","云盘");
         List<GameResolver.Entry> apps=GameResolver.installed(app);
         Set<String> ids=Collections.singleton("example.rpg");
-        assertEquals(expected,GameResolver.match(game,ids,false,apps).direct.component);
-        assertNull(GameResolver.match(game,ids,true,apps).direct);
-        assertTrue(GameResolver.match(game,Collections.singleton("example.missing"),false,apps).matches.isEmpty());
+        assertEquals(expected,GameResolver.match(game,ids,apps).direct.component);
+        game.overflow=true;
+        assertEquals(expected,GameResolver.match(game,ids,apps).direct.component);
+        assertTrue(GameResolver.match(game,Collections.singleton("example.missing"),apps).matches.isEmpty());
         java.nio.file.Files.copy(new File("app.apk").toPath(),file("云盘/android/real.apk").toPath(),
                 java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         assertEquals("cn.directunzip.publicapp",GameResolver.packageId(app,game.apks.keySet().iterator().next(),()->{}));
@@ -631,6 +662,46 @@ public class PublicUiTest {
         }
     }
 
+    @Test public void bilingualFolderBindsWithoutPickerAndRenameDoesNotChangeIdentity() throws Exception {
+        String folder="【安卓直装】咲夜叙-妖刀的约定- サヤガタリ-妖刀の約束-";
+        Uri game=tree(folder);
+        file(folder).mkdirs();
+        ComponentName expected=launcher("com.siglus.sayagatari1","咲夜叙-妖刀的约定");
+        launcher("example.other","云盘");
+        pick(40,game);idle();
+        assertEquals(expected.flattenToString(),prefs.getString("app:"+game,""));
+        prefs.edit().putLong("played:"+game,73000).putString("auto:"+game,"target").apply();
+        find("管理").performClick();
+        Shadows.shadowOf(dialog()).clickOnItem(9);
+        EditText input=(EditText)search(dialog().getWindow().getDecorView(),folder);
+        input.setText("  咲夜 · 收藏  ");
+        dialog().getButton(-1).performClick();idle();
+        find("咲夜 · 收藏");
+        app.onBackPressed();
+        find("游戏资源库").performClick();
+        find("咲夜 · 收藏");
+        find("管理").performClick();
+        Shadows.shadowOf(dialog()).clickOnItem(8);idle();
+        find("咲夜 · 收藏");
+        assertEquals("target",prefs.getString("auto:"+game,""));
+        assertEquals(73000,prefs.getLong("played:"+game,0));
+        find("管理").performClick();
+        Shadows.shadowOf(dialog()).clickOnItem(9);
+        dialog().getButton(-3).performClick();idle();
+        find(folder);
+        assertFalse(prefs.contains("alias:"+game));
+        find("启动").performClick();idle();
+        assertEquals(expected,Shadows.shadowOf(app).getNextStartedActivity().getComponent());
+    }
+
+    @Test public void similarPrefixDoesNotLaunchWrongSequel() throws Exception {
+        launcher("example.first","星光物语");
+        file("星光物语2").mkdirs();
+        pick(49,tree("星光物语2"));idle();
+        assertFalse(prefs.contains("playing"));
+        assertNull(Shadows.shadowOf(app).getNextStartedActivity());
+    }
+
     @Test public void ambiguousNamesOnlyShowMatchingAppsAndRememberChoice() throws Exception {
         launcher("example.a","月之声");
         launcher("example.b","月之声");
@@ -640,7 +711,7 @@ public class PublicUiTest {
         pick(40,game);idle();
         assertFalse(prefs.contains("app:"+game));
         assertNull(Shadows.shadowOf(app).getNextStartedActivity());
-        search(dialog().getWindow().getDecorView(),"启动").performClick();idle();
+        search(app.getWindow().getDecorView(),"启动").performClick();idle();
         ListAdapter list=dialog().getListView().getAdapter();
         assertEquals(2,list.getCount());
         for(int i=0;i<2;i++) assertTrue(list.getItem(i).toString().startsWith("月之声"));
@@ -657,7 +728,7 @@ public class PublicUiTest {
                 .putString("auto:"+game,"target").apply();
         pick(40,game);idle();
         assertEquals("example.old/.Old",prefs.getString("app:"+game,""));
-        search(dialog().getWindow().getDecorView(),"管理").performClick();
+        search(app.getWindow().getDecorView(),"管理").performClick();
         Shadows.shadowOf(dialog()).clickOnItem(8);idle();
         assertEquals(expected.flattenToString(),prefs.getString("app:"+game,""));
         assertEquals(87000,prefs.getLong("played:"+game,0));
@@ -672,7 +743,7 @@ public class PublicUiTest {
         prefs.edit().putStringSet("games",Collections.singleton(game.toString()))
                 .putString("game:"+game,"雨之歌").apply();
         find("游戏资源库").performClick();
-        search(dialog().getWindow().getDecorView(),"启动").performClick();idle();
+        search(app.getWindow().getDecorView(),"启动").performClick();idle();
         assertEquals(expected,Shadows.shadowOf(app).getNextStartedActivity().getComponent());
     }
 
@@ -695,7 +766,7 @@ public class PublicUiTest {
         launcher("example.storage","云盘");
         fixture("云盘/start.exe");
         pick(40,tree("云盘"));idle();
-        search(dialog().getWindow().getDecorView(),"启动").performClick();idle();
+        search(app.getWindow().getDecorView(),"启动").performClick();idle();
         assertTrue(Shadows.shadowOf(dialog()).getMessage().toString().contains("EXE"));
         assertNull(Shadows.shadowOf(app).getNextStartedActivity());
         assertFalse(prefs.contains("playing"));
@@ -706,14 +777,14 @@ public class PublicUiTest {
         String title="【安卓直装】咲夜叙-妖刀的约定- サヤガタリ-妖刀の約束-";
         file(title).mkdirs();
         pick(40,tree(title));idle();
-        View root=dialog().getWindow().getDecorView();
+        View root=app.getWindow().getDecorView();
         root.measure(View.MeasureSpec.makeMeasureSpec(app.dp(300),View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(app.dp(440),View.MeasureSpec.AT_MOST));
         root.layout(0,0,root.getMeasuredWidth(),root.getMeasuredHeight());
         TextView name=search(root,title);
         assertTrue(name.getWidth()>app.dp(155));
         assertEquals(0,name.getLayout().getEllipsisCount(name.getLineCount()-1));
-        for(String text:new String[]{"管理","启动","批量扫描添加","添加游戏文件夹","关闭"}) {
+        for(String text:new String[]{"管理","启动","批量扫描添加","添加游戏文件夹","返回解压"}) {
             TextView button=search(root,text);
             assertTrue(text,button.getHeight()>=app.dp(48));
             assertTrue(text,button.getBackground() instanceof android.graphics.drawable.RippleDrawable);
@@ -722,7 +793,7 @@ public class PublicUiTest {
         }
         assertTrue(search(root,"启动").getTop()>=search(root,"管理").getBottom());
         search(root,"管理").performClick();
-        assertEquals(9,dialog().getListView().getCount());
+        assertEquals(10,dialog().getListView().getCount());
     }
 
     @Test public void gameSessionLaunchFinishAndDiscard() throws Exception {
@@ -731,7 +802,7 @@ public class PublicUiTest {
         ComponentName component=new ComponentName("example.offline","example.offline.Play");
         prefs.edit().putString("app:"+game,component.flattenToString()).apply();
         pick(40,game);idle();
-        search(dialog().getWindow().getDecorView(),"启动").performClick();
+        search(app.getWindow().getDecorView(),"启动").performClick();
         Intent launch=Shadows.shadowOf(app).getNextStartedActivity();
         assertEquals(Intent.ACTION_MAIN,launch.getAction());
         assertEquals(component,launch.getComponent());
@@ -790,7 +861,7 @@ public class PublicUiTest {
         file("game").mkdirs();
         prefs.edit().putString("app:"+game,"example.play/.Game").apply();
         pick(40,game);idle();
-        search(dialog().getWindow().getDecorView(),"游戏计时 · 手动").performClick();
+        search(app.getWindow().getDecorView(),"游戏计时 · 手动").performClick();
         assertEquals(5,dialog().getListView().getCount());
         Shadows.shadowOf(dialog()).clickOnItem(4);
         dialog().getButton(-1).performClick();idle();
@@ -798,14 +869,14 @@ public class PublicUiTest {
         assertEquals(10,PlayClock.minutes(prefs));
         dialog().dismiss();
         find("游戏资源库").performClick();
-        search(dialog().getWindow().getDecorView(),"启动").performClick();
+        search(app.getWindow().getDecorView(),"启动").performClick();
         assertFalse(prefs.contains("playing"));
         dialog().getButton(-3).performClick();idle();
         assertTrue(prefs.contains("playing"));
         assertFalse(prefs.contains("playToken"));
         GameLibrary.finish(prefs,game,System.currentTimeMillis(),false);
         find("游戏资源库").performClick();
-        search(dialog().getWindow().getDecorView(),"游戏计时 · 自动 · 10 分钟").performClick();
+        search(app.getWindow().getDecorView(),"游戏计时 · 自动 · 10 分钟").performClick();
         Shadows.shadowOf(dialog()).clickOnItem(0);
         assertFalse(prefs.getBoolean("autoClock",true));
     }
@@ -919,7 +990,7 @@ public class PublicUiTest {
     }
 
     private void gameAction(int index) {
-        search(dialog().getWindow().getDecorView(),"game").performClick();
+        search(app.getWindow().getDecorView(),"game").performClick();
         Shadows.shadowOf(dialog()).clickOnItem(index);
     }
     @Test public void imagesAndIndex() throws Exception {
@@ -935,7 +1006,7 @@ public class PublicUiTest {
         assertNotNull(((ImageView)container.getChildAt(0)).getDrawable());
         pick(40,tree("game"));idle();
         gameAction(1);pick(41,doc("sample.png"));idle();
-        ViewGroup row=(ViewGroup)search(dialog().getWindow().getDecorView(),"game").getParent();
+        ViewGroup row=(ViewGroup)search(app.getWindow().getDecorView(),"game").getParent();
         assertEquals(24,((ImageView)row.getChildAt(0)).getDrawable().getIntrinsicWidth());
         gameAction(3);
         dialog().getButton(-1).performClick();idle();

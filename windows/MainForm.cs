@@ -10,7 +10,7 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("解读")]
 [assembly: System.Reflection.AssemblyDescription("在 Windows 上解压 ZIP、RAR、7z 和 MP4 内嵌 ZIP")]
-[assembly: System.Reflection.AssemblyVersion("1.26.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.26.1.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2")]
 
 namespace DirectUnzip
@@ -150,6 +150,7 @@ namespace DirectUnzip
                     SetStatus("请先完成或取消任务队列。");
                     return;
                 }
+                if(gamePage!=null && !gamePage.IsDisposed && !gamePage.MayClose()) {e.Cancel=true;return;}
                 if (operation == null) return;
                 e.Cancel = true;
                 closeAfterOperation = true;
@@ -181,6 +182,7 @@ namespace DirectUnzip
             workspace.Controls.Add(BuildSettings(), 2, 0);
             layout.Controls.Add(workspace, 0, 2);
             layout.Controls.Add(BuildFooter(), 0, 4);
+            extractionPage=layout;
             Controls.Add(layout);
             AcceptButton = extract;
         }

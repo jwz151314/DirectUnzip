@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 
 namespace DirectUnzip
 {
-    internal sealed partial class GameShelf : Form
+    internal sealed partial class GameShelf : UserControl
     {
         readonly ListView shelf = new ListView { Dock=DockStyle.Fill, MultiSelect=false, HideSelection=false };
         readonly ImageList images = new ImageList { ImageSize=new Size(100,100), ColorDepth=ColorDepth.Depth32Bit };
@@ -23,6 +23,87 @@ namespace DirectUnzip
             ForeColor=Color.White,BackColor=Color.Transparent,Margin=new Padding(5,0,0,0) };
         readonly Button[] commands=new Button[16];
         bool busy,playing;
+
+        internal event Action ReturnRequested;
+        readonly Button back=new ActionButton {Text="返回解压",Dock=DockStyle.Fill};
+        readonly Button rename=new ActionButton {Text="自定义名称",Dock=DockStyle.Fill};
+        readonly TextBox nickname=new TextBox {MaxLength=80,Dock=DockStyle.Fill,AccessibleName="自定义游戏名称"};
+        readonly TableLayoutPanel editor=AppTheme.Grid(3,2);
+
+        internal bool MayClose()
+        {
+            return !busy || (playing && MessageBox.Show(this,"关闭解读会停止本次计时并跳过退出备份，游戏仍将继续。确定关闭？",
+                "游戏资源库",MessageBoxButtons.YesNo)==DialogResult.Yes);
+        }
+
+        void EditName(bool editing)
+        {
+            if (editing && Index<0) {info.Text="请先选择一个游戏。";return;}
+            editor.Visible=editing;
+            info.Visible=!editing;
+            immediate.Enabled=rename.Enabled=!editing;
+            foreach(var command in commands) command.Enabled=!editing;
+            if(editing) {
+                nickname.Text=GameLibrary.Title(paths[Index]);
+                nickname.SelectAll();
+                nickname.Focus();
+            } else shelf.Focus();
+        }
+
+        void SaveName(string value)
+        {
+            int i=Index;
+            if(i<0) return;
+            try {
+                GameTools.Set(GameLibrary.Key(paths[i],"Alias"),value.Trim());
+                shelf.Items[i].Text=GameLibrary.Title(paths[i]);
+                info.Text=Summary(paths[i]);
+                EditName(false);
+            } catch(Exception e) {MessageBox.Show(this,e.Message,"无法保存名称");}
+        }
+
+        Control NameEditor()
+        {
+            var area=new Panel {Dock=DockStyle.Fill,Margin=Padding.Empty};
+            AppTheme.StyleField(nickname);
+            editor.Dock=DockStyle.Top;
+            editor.Height=70;
+            editor.Visible=false;
+            editor.RowStyles.Add(new RowStyle(SizeType.Absolute,31));
+            editor.RowStyles.Add(new RowStyle(SizeType.Absolute,38));
+            editor.Controls.Add(nickname,0,0);
+            editor.SetColumnSpan(nickname,3);
+            foreach(string text in new[]{"保存名称","恢复默认","取消"}) {
+                int column=editor.ColumnStyles.Count;
+                editor.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,33.33f));
+                var button=new ActionButton {Text=text,Dock=DockStyle.Fill};
+                AppTheme.StyleButton(button,column==0);
+                button.Click+=delegate {
+                    if(column==2) EditName(false);
+                    else SaveName(column==0 ? nickname.Text : "");
+                };
+                editor.Controls.Add(button,column,1);
+            }
+            nickname.KeyDown+=(sender,e)=>{
+                if(e.KeyCode==Keys.Enter) {e.SuppressKeyPress=true;SaveName(nickname.Text);}
+            };
+            area.Controls.Add(editor);
+            area.Controls.Add(info);
+            return area;
+        }
+
+        internal bool CancelNameEdit()
+        {
+            if(!editor.Visible) return false;
+            EditName(false);
+            return true;
+        }
+
+        internal void ReturnHome()
+        {
+            if(editor.Visible) EditName(false);
+            if((!busy || playing) && ReturnRequested!=null) ReturnRequested();
+        }
 
         TableLayoutPanel Actions(int columns,params int[] items)
         {
@@ -39,14 +120,14 @@ namespace DirectUnzip
             if(busy) return;
             busy=true;
             foreach(var command in commands) command.Enabled=false;
-            immediate.Enabled=shelf.Enabled=false;
+            rename.Enabled=immediate.Enabled=shelf.Enabled=false;
             try {await Act(action);}
             catch(Exception error) {if(!IsDisposed) MessageBox.Show(this,error.Message,Text);}
             finally {
                 busy=false;
                 if(!IsDisposed) {
                     foreach(var command in commands) command.Enabled=true;
-                    immediate.Enabled=shelf.Enabled=true;
+                    rename.Enabled=immediate.Enabled=shelf.Enabled=true;
                 }
             }
         }
@@ -54,9 +135,7 @@ namespace DirectUnzip
         internal GameShelf(string current)
         {
             Text = "游戏资源库";
-            ClientSize = new Size(900,618);
-            MinimumSize = new Size(700,585);
-            StartPosition = FormStartPosition.CenterParent;
+            Dock=DockStyle.Fill;
             Font = new Font("Microsoft YaHei UI",9);
             AutoScaleMode=AutoScaleMode.Dpi;
             BackColor = AppTheme.Canvas;
@@ -80,7 +159,14 @@ namespace DirectUnzip
             var add=AppTheme.Grid(1,2);
             add.RowStyles.Add(new RowStyle(SizeType.Percent,100));
             add.RowStyles.Add(new RowStyle(SizeType.Absolute,27));
-            add.Controls.Add(Actions(2,0,12),0,0);
+            AppTheme.StyleButton(back,false,true);
+            back.Click+=delegate {ReturnHome();};
+            var top=AppTheme.Grid(3,1);
+            foreach(var b in new[]{back,commands[0],commands[12]}) {
+                top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,33.33f));
+                top.Controls.Add(b,top.Controls.Count,0);
+            }
+            add.Controls.Add(top,0,0);
             add.Controls.Add(immediate,0,1);
             var banner=AppTheme.Banner("游戏资源库","本机游戏   /   计时与存档",add);
             body.Controls.Add(banner,0,0);
@@ -107,6 +193,7 @@ namespace DirectUnzip
             shelf.OwnerDraw=true;
             shelf.DrawItem+=DrawGame;
             shelf.SelectedIndexChanged+=delegate {
+                if(editor.Visible) EditName(false);
                 if (!busy && Index>=0 && Index<paths.Count) info.Text=Summary(paths[Index]);
             };
             shelf.ItemActivate+=delegate {if(Index>=0) commands[11].PerformClick();};
@@ -120,8 +207,16 @@ namespace DirectUnzip
             var detail=AppTheme.Grid(1,7);
             foreach(int height in new[]{32,0,45,31,76,31,76})
                 detail.RowStyles.Add(height==0 ? new RowStyle(SizeType.Percent,100) : new RowStyle(SizeType.Absolute,height));
-            detail.Controls.Add(AppTheme.Label("游戏详情",true),0,0);
-            detail.Controls.Add(info,0,1);
+            var heading=AppTheme.Grid(2,1);
+            heading.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+            heading.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,118));
+            heading.Controls.Add(AppTheme.Label("游戏详情",true),0,0);
+            AppTheme.StyleButton(rename,false,true);
+            rename.Click+=delegate {EditName(true);};
+            shelf.KeyDown+=(sender,e)=>{if(e.KeyCode==Keys.F2 && !busy) EditName(true);};
+            heading.Controls.Add(rename,1,0);
+            detail.Controls.Add(heading,0,0);
+            detail.Controls.Add(NameEditor(),0,1);
             detail.Controls.Add(Actions(3,11,13,15),0,2);
             detail.Controls.Add(AppTheme.Label("存档管理",true),0,3);
             detail.Controls.Add(Actions(2,10,14,4,5),0,4);
@@ -129,9 +224,7 @@ namespace DirectUnzip
             detail.Controls.Add(Actions(2,8,9,6,7),0,6);
             body.Controls.Add(AppTheme.Card(detail,new Padding(13,9,13,11)),2,2);
             Controls.Add(body);
-            FormClosing += (s,e) => {
-                if (busy) e.Cancel=!playing || MessageBox.Show(this,"关闭资源库会停止本次计时并跳过退出备份，游戏仍将继续。确定关闭？",Text,MessageBoxButtons.YesNo)!=DialogResult.Yes;
-            };
+            Load+=delegate {if(paths.Count>0 && Index<0) SelectGame(0);};
             foreach (string row in GameTools.Get("Library").Split('\n'))
             {
                 var pair=row.Split('|');
@@ -194,7 +287,7 @@ namespace DirectUnzip
                     } catch (Exception) { }
                 }
                 images.Images.Add(cover ?? SystemIcons.Application.ToBitmap());
-                shelf.Items.Add(new ListViewItem(new DirectoryInfo(paths[i]).Name,i) { ToolTipText=paths[i] });
+                shelf.Items.Add(new ListViewItem(GameLibrary.Title(paths[i]),i) { ToolTipText=paths[i] });
             }
             FitLibrary();
         }
@@ -388,7 +481,7 @@ namespace DirectUnzip
                 System.Diagnostics.Process.Start(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe"),"\""+root+"\"");
             }
             else if (action==3) { GameTools.Set(SaveHints.Key(root),"");
-                foreach (string name in new[]{"AutoTarget","AutoScope","Program","Detected","Played"}) GameTools.Set(GameLibrary.Key(root,name),"");
+                foreach (string name in new[]{"AutoTarget","AutoScope","Program","Detected","Played","Alias"}) GameTools.Set(GameLibrary.Key(root,name),"");
                 paths.RemoveAt(i); covers.RemoveAt(i); RefreshShelf(true); info.Text="已移出资源库，保留游戏文件。"; }
             else if (action==7) MessageBox.Show(this,await Task.Run(()=>GameTools.Crashes(root)),"闪退诊断 · 本机应用日志");
         }

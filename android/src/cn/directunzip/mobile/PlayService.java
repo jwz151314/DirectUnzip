@@ -103,7 +103,7 @@ public final class PlayService extends Service {
         if(initial) {
             token=id;
             game=prefs.getString("playing","");
-            title="解读 · "+prefs.getString("game:"+game,"游戏");
+            title="解读 · "+GameLibrary.title(prefs,game);
             clock=new PlayClock(prefs.getString("playPackage",""),prefs.getLong("started",0),PlayClock.minutes(prefs));
             try {startForeground(ID,render("正在读取游戏状态…",0,false,true));}
             catch(RuntimeException failure) {

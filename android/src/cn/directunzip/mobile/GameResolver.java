@@ -83,6 +83,23 @@ final class GameResolver {
                 .replaceAll("【[^】]*】|\\[[^\\]]*\\]","")
                 .replaceAll("[^\\p{L}\\p{N}]","");
     }
+    // A second localized title is often appended after a dash. Require a real
+    // separator so "星光物语" never silently opens for the sequel "星光物语2".
+    private static boolean titleBeforeSeparator(String name,String label) {
+        if(label.length()<4) return false;
+        String normalized=Normalizer.normalize(name,Normalizer.Form.NFKC)
+                .replaceAll("【[^】]*】|\\[[^\\]]*\\]","");
+        StringBuilder part=new StringBuilder();
+        for(int i=0;i<normalized.length();) {
+            int cp=normalized.codePointAt(i);
+            i+=Character.charCount(cp);
+            if(Character.isLetterOrDigit(cp)) part.appendCodePoint(Character.toLowerCase(cp));
+            else if("-–—~～:|／/（(".indexOf(cp)>=0 && label.contentEquals(part)) return true;
+            if(part.length()>label.length()) return false;
+        }
+        return false;
+    }
+
     private static boolean specific(String s) {
         return s.length()>=2 && !s.matches("game|games|base|release|download|android|游戏|安卓|安装包|直装|[0-9]+");
     }
@@ -94,17 +111,15 @@ final class GameResolver {
     static GameResolver resolve(Context app,GameLibrary.Game game,List<Entry> installed,
                                 ArchiveEngine.Cancellation task) throws IOException {
         Set<String> ids=new HashSet<>();
-        boolean incomplete=game.overflow;
         for(Uri file:game.apks.keySet()) {
             task.check();
             String id=packageId(app,file,task);
             if(id!=null) ids.add(id);
-            else incomplete=true;
         }
-        return match(game,ids,incomplete,installed);
+        return match(game,ids,installed);
     }
 
-    static GameResolver match(GameLibrary.Game game,Set<String> ids,boolean incomplete,List<Entry> installed) {
+    static GameResolver match(GameLibrary.Game game,Set<String> ids,List<Entry> installed) {
         GameResolver result=new GameResolver();
         if(ids.isEmpty() && game.apks.isEmpty() && game.windows) {
             result.status="仅找到 Windows 程序";
@@ -113,7 +128,6 @@ final class GameResolver {
         Set<String> names=new HashSet<>();
         names.add(clean(game.name));
         for(String name:game.apks.values()) names.add(clean(name.substring(0,name.length()-4)));
-        String folder=clean(game.name);
         List<Entry> exact=new ArrayList<>(),possible=new ArrayList<>();
         for(Entry item:installed) {
             String pkg=item.component.getPackageName();
@@ -123,11 +137,11 @@ final class GameResolver {
             }
             String label=clean(item.label);
             if(pkg.equals(game.name) || (specific(label) && names.contains(label))) exact.add(item);
-            else if(specific(label) && label.length()>=4 && folder.startsWith(label)) possible.add(item);
+            else if(specific(label) && titleBeforeSeparator(game.name,label)) possible.add(item);
         }
         result.matches.addAll(exact.isEmpty()?possible:exact);
-        if(exact.size()==1 && !incomplete && ids.size()<=1) {
-            result.direct=exact.get(0);
+        if(result.matches.size()==1 && (!game.overflow || !ids.isEmpty())) {
+            result.direct=result.matches.get(0);
             result.status="已识别 · "+result.direct.label;
         } else if(!result.matches.isEmpty()) result.status="待确认 · "+result.matches.size()+" 个匹配";
         else if(!ids.isEmpty()) result.status="未找到已安装的对应游戏";
