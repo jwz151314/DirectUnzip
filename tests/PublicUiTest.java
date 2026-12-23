@@ -77,6 +77,55 @@ public class PublicUiTest {
         assertNotNull(text,hit);
         return hit;
     }
+    private void measurePage(int width) {
+        View root=app.getWindow().getDecorView();
+        root.measure(View.MeasureSpec.makeMeasureSpec(app.dp(width),View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(app.dp(560),View.MeasureSpec.EXACTLY));
+        root.layout(0,0,root.getMeasuredWidth(),root.getMeasuredHeight());
+    }
+
+    @Test @Config(qualifiers="zh-rCN-w320dp-h560dp")
+    public void nightHeaderAndShortcutsStayReadable() {
+        measurePage(320);
+        assertTrue(find("解读").getParent().getParent() instanceof NightHeader);
+        assertTrue(app.getResources().getIdentifier("night","drawable",app.getPackageName())!=0);
+        for(String text:new String[]{"游戏资源库","封装成视频","工具与外观"}) {
+            TextView shortcut=find(text);
+            assertSame(find("游戏资源库").getParent(),shortcut.getParent());
+            assertNotNull(shortcut.getCompoundDrawablesRelative()[1]);
+            assertTrue(shortcut.getHeight()>=app.dp(48));
+            assertEquals(0,shortcut.getLayout().getEllipsisCount(shortcut.getLineCount()-1));
+        }
+        assertFalse(find("选择文件后可预览包内内容").isShown());
+        app.code.setText("kept");
+        find("深色模式").performClick();
+        measurePage(320);
+        assertEquals("kept",app.code.getText().toString());
+        assertTrue(find("浅色模式").isShown());
+        find("游戏资源库").performClick();
+        measurePage(320);
+        assertTrue(find("返回解压").isShown());
+        find("返回解压").performClick();
+        assertEquals("kept",app.code.getText().toString());
+    }
+
+    @Test public void libraryShowsGamesBeforeSettingsAndNavigatesInPlace() throws Exception {
+        launcher("com.siglus.first","星河");
+        find("游戏资源库").performClick();
+        find("扫描已安装游戏").performClick();idle();
+        measurePage(360);
+        int[] game=new int[2],settings=new int[2];
+        find("星河").getLocationOnScreen(game);
+        find("扫描已安装游戏").getLocationOnScreen(settings);
+        assertTrue(game[1]<settings[1]);
+        assertTrue(find("添加与设置").performClick());
+        assertTrue(find("回到我的游戏").performClick());
+        View header=(View)find("返回解压").getParent();
+        assertTrue(header instanceof NightHeader);
+        assertTrue(search(header,"游戏资源库").isShown());
+        assertFalse(find("打开压缩包").isShown());
+    }
+
     @Test public void home() {
         assertEquals("cn.directunzip.publicapp",app.getPackageName());
         app.code.setText("kept");

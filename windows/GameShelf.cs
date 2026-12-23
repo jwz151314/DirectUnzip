@@ -10,7 +10,35 @@ namespace DirectUnzip
 {
     internal sealed partial class GameShelf : UserControl
     {
-        readonly ListView shelf = new ListView { Dock=DockStyle.Fill, MultiSelect=false, HideSelection=false };
+        // Keep native selection, scrolling and keyboard handling. Painting visible rows here
+        // also works when the native details view skips its owner-draw notifications.
+        private sealed class GameList : ListView
+        {
+            internal GameList()
+            {
+                SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                    ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+                SelectedIndexChanged+=delegate { Invalidate(); };
+                GotFocus+=delegate { Invalidate(); };
+                LostFocus+=delegate { Invalidate(); };
+            }
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                e.Graphics.Clear(BackColor);
+                if(Items.Count==0 || Columns.Count==0) return;
+                var top=TopItem;
+                for(int i=top==null ? 0 : top.Index;i<Items.Count;i++) {
+                    var item=Items[i];
+                    var bounds=item.Bounds;
+                    if(bounds.Top>=ClientSize.Height) break;
+                    if(!bounds.IntersectsWith(e.ClipRectangle)) continue;
+                    var state=item.Selected ? ListViewItemStates.Selected : (ListViewItemStates)0;
+                    OnDrawItem(new DrawListViewItemEventArgs(e.Graphics,item,bounds,i,state));
+                }
+            }
+        }
+
+        readonly ListView shelf = new GameList { Dock=DockStyle.Fill, MultiSelect=false, HideSelection=false };
         readonly ImageList images = new ImageList { ImageSize=new Size(100,100), ColorDepth=ColorDepth.Depth32Bit };
         readonly List<string> paths = new List<string>(), covers = new List<string>();
         readonly TextBox info=new TextBox { Dock=DockStyle.Fill,ReadOnly=true,Multiline=true,
@@ -168,7 +196,7 @@ namespace DirectUnzip
             }
             add.Controls.Add(top,0,0);
             add.Controls.Add(immediate,0,1);
-            var banner=AppTheme.Banner("游戏资源库","本机游戏   /   计时与存档",add);
+            var banner=AppTheme.Banner("游戏资源库","L I B R A R Y    /    计时与存档",add);
             body.Controls.Add(banner,0,0);
             body.SetColumnSpan(banner,3);
 
@@ -180,6 +208,7 @@ namespace DirectUnzip
             images.ImageSize=new Size(64,64);
             info.AccessibleName="游戏信息与启动路径";
             shelf.View=View.Details;
+            shelf.ShowGroups=false;
             shelf.HeaderStyle=ColumnHeaderStyle.None;
             shelf.FullRowSelect=true;
             shelf.BorderStyle=BorderStyle.None;
@@ -238,6 +267,8 @@ namespace DirectUnzip
         void FitLibrary()
         {
             shelf.Columns[0].Width=Math.Max(80,shelf.ClientSize.Width-2);
+            if(shelf.IsHandleCreated && shelf.Items.Count>0 && shelf.Items[0].Bounds.Top>0)
+                shelf.TopItem=shelf.Items[0];
         }
 
         void DrawGame(object sender,DrawListViewItemEventArgs e)
@@ -247,34 +278,58 @@ namespace DirectUnzip
             if(box.Width<60 || box.Height<15) return;
             bool active=e.Item.Selected;
             e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            e.DrawBackground();
+            using(var background=new SolidBrush(shelf.BackColor)) e.Graphics.FillRectangle(background,e.Bounds);
             using(var shape=AppTheme.RoundRectangle(box,10))
             using(var fill=new SolidBrush(active?AppTheme.Tint:AppTheme.Field))
             using(var border=new Pen(active?AppTheme.Accent:AppTheme.Border)) {
                 e.Graphics.FillPath(fill,shape);
                 e.Graphics.DrawPath(border,shape);
             }
-            int size=box.Height-12;
+            if(active) {
+                using(var strip=new SolidBrush(AppTheme.Dark?Color.FromArgb(255,202,130):AppTheme.Accent))
+                    e.Graphics.FillRectangle(strip,box.Left+2,box.Top+11,3,box.Height-22);
+            }
+            int size=box.Height-14;
             using (var image=images.Images[e.ItemIndex]) {
                 e.Graphics.InterpolationMode=System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-                e.Graphics.DrawImage(image,new Rectangle(box.Left+7,box.Top+6,size,size));
+                e.Graphics.DrawImage(image,new Rectangle(box.Left+10,box.Top+7,size,size));
             }
             var area=new Rectangle(box.Left+size+16,box.Top+3,box.Width-size-24,box.Height-6);
             var flags=TextFormatFlags.WordBreak|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding;
-            Size extent=TextRenderer.MeasureText(e.Graphics,e.Item.Text,shelf.Font,area.Size,flags);
-            if(extent.Height<area.Height) area.Y+=(area.Height-extent.Height)/2;
-            TextRenderer.DrawText(e.Graphics,e.Item.Text,shelf.Font,area,AppTheme.Ink,flags);
+            using(var font=new Font(shelf.Font,active ? FontStyle.Bold : FontStyle.Regular)) {
+                Size extent=TextRenderer.MeasureText(e.Graphics,e.Item.Text,font,area.Size,flags);
+                int line=shelf.Font.Height+3;
+                bool subtitle=extent.Height+line<=area.Height;
+                int total=extent.Height+(subtitle?line:0);
+                area.Y+=Math.Max(0,(area.Height-total)/2);
+                area.Height=Math.Min(area.Height,total);
+                if(subtitle) {
+                    var meta=new Rectangle(area.Left,area.Bottom-line+2,area.Width,line);
+                    TextRenderer.DrawText(e.Graphics,(string)e.Item.Tag,shelf.Font,meta,AppTheme.Muted,
+                            TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPadding);
+                    area.Height-=line;
+                }
+                TextRenderer.DrawText(e.Graphics,e.Item.Text,font,area,AppTheme.Ink,flags);
+            }
             if(e.Item.Focused && shelf.Focused) e.DrawFocusRectangle();
         }
 
         protected override void Dispose(bool disposing) { if (disposing) images.Dispose(); base.Dispose(disposing); }
         int Index { get { return shelf.SelectedIndices.Count == 0 ? -1 : shelf.SelectedIndices[0]; } }
+        void UpdatePlayTime(int index)
+        {
+            if(index<0 || index>=shelf.Items.Count) return;
+            long seconds=GameLibrary.Played(paths[index]);
+            shelf.Items[index].Tag=seconds>0 ? "累计  "+GameLibrary.Duration(seconds) : "尚未游玩";
+            shelf.Invalidate();
+        }
         void RefreshShelf(bool persist)
         {
             if (persist) GameTools.Set("Library",string.Join("\n",paths.Select((p,i) => p+"|"+covers[i])));
             count.Text="我的游戏  ·  "+paths.Count;
             empty.Visible=paths.Count==0;
             shelf.Visible=paths.Count!=0;
+            if(paths.Count!=0) shelf.BringToFront(); else empty.BringToFront();
             shelf.Items.Clear(); images.Images.Clear();
             for (int i=0;i<paths.Count;i++)
             {
@@ -288,6 +343,7 @@ namespace DirectUnzip
                 }
                 images.Images.Add(cover ?? SystemIcons.Application.ToBitmap());
                 shelf.Items.Add(new ListViewItem(GameLibrary.Title(paths[i]),i) { ToolTipText=paths[i] });
+                UpdatePlayTime(i);
             }
             FitLibrary();
         }

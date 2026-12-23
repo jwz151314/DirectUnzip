@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1600" height="300" viewBox="0 0 1600 300">
+<defs>
+  <linearGradient id="sky" x2="0" y2="1">
+    <stop stop-color="#1f255a"/><stop offset=".43" stop-color="#5059ad"/><stop offset=".7" stop-color="#b786cc"/><stop offset=".9" stop-color="#ffb398"/><stop offset="1" stop-color="#ffe7b3"/>
+  </linearGradient>
+  <radialGradient id="light"><stop stop-color="#fff7bd" stop-opacity=".43"/><stop offset="1" stop-color="#ffc196" stop-opacity="0"/></radialGradient>
+  <linearGradient id="shade">
+    <stop stop-color="#1a1d41"/><stop offset=".18" stop-color="#1a1d41" stop-opacity=".86"/><stop offset=".39" stop-color="#1a1d41" stop-opacity=".1"/>
+    <stop offset=".5" stop-color="#1a1d41" stop-opacity="0"/><stop offset=".65" stop-color="#1a1d41" stop-opacity=".14"/><stop offset=".88" stop-color="#1a1d41" stop-opacity=".9"/><stop offset="1" stop-color="#1a1d41"/>
+  </linearGradient>
+  <linearGradient id="mist"><stop stop-color="#fee7bc" stop-opacity="0"/><stop offset="1" stop-color="#fff7d4"/></linearGradient>
+  <path id="star" d="M0 -15 Q1 -2 10 0 Q1 1 0 15 Q-1 1 -10 0 Q-1 -2 0 -15" fill="#fff3b7"/>
+  <g id="stars" fill="#fffada">
+    <circle cx="17" cy="24" r="1"/><circle cx="71" cy="72" r="1.6"/><circle cx="238" cy="16" r="1.5"/><circle cx="107" cy="51" r="1"/>
+    <circle cx="157" cy="12" r=".9"/><circle cx="209" cy="59" r="1.3"/><circle cx="18" cy="125" r="1.4"/><circle cx="272" cy="46" r="1.1"/>
+    <circle cx="43" cy="100" r=".9"/><circle cx="90" cy="18" r="1.3"/><circle cx="129" cy="93" r="1.4"/><circle cx="168" cy="122" r="1"/>
+    <use xlink:href="#star" transform="translate(184 46) scale(.44)"/>
+  </g>
+  <g id="town">
+    <path d="M0 100V45h15V30h5v15h25V20h28v14h23V3h12v8h9v34h14V23h35V5h17v54h15V33h32v-9h8v9h22v67Z"/>
+    <path d="M5 56h28m12-9h19m-13-19h18m10 20h15m5-26h6m36 15h24m-32 7h29m12-20h7m23 20h49m-35 11h14" stroke="#ffe6aa" stroke-width="3" stroke-dasharray="3 5" opacity=".8"/>
+  </g>
+  <path id="cloud" d="M0 22l64-4 16-5 13 1 25-6 6-5 15-3 9 5 25-2 9 4 20-1 8 5 46 2-60 8-129 3z"/>
+</defs>
+<path fill="url(#sky)" d="M0 0h1600v300H0z"/>
+<use xlink:href="#stars" x="110"/><use xlink:href="#stars" x="405" y="32"/><use xlink:href="#stars" x="668" y="-8"/>
+<use xlink:href="#stars" x="956" y="16"/><use xlink:href="#stars" x="1205" y="2"/>
+<g fill="none" stroke="#dddfff" stroke-opacity=".32">
+  <path d="M260 206Q690 -140 1340 166M265 219Q670 -135 1344 170" stroke-width="1.1"/>
+  <path d="M475 75L505 97 559 47 602 61 649 28M972 58l40 51 51-10 28-60 38 5"/>
+</g>
+<g fill="#fff9e1"><circle cx="475" cy="75" r="3"/><circle cx="505" cy="97" r="2"/><circle cx="559" cy="47" r="3"/><circle cx="602" cy="61" r="2"/><circle cx="649" cy="28" r="3"/><circle cx="1012" cy="109" r="3"/><circle cx="1063" cy="99" r="3"/><circle cx="1091" cy="39" r="2"/></g>
+<circle fill="url(#light)" cx="734" cy="108" r="170"/>
+<circle cx="734" cy="108" r="91" stroke="#ffe9bd" stroke-opacity=".38" fill="none" stroke-dasharray="2 6"/>
+<path d="M755 41a70 70 0 1 0 48 91 60 60 0 0 1-48-91" fill="#fff2bd"/>
+<g transform="translate(940 66) rotate(-22)"><path d="M-2 0L206 -2 -1 4Z" fill="url(#mist)" transform="rotate(180) translate(-210)"/><use xlink:href="#star"/></g>
+<use xlink:href="#star" x="754" y="94"/><use xlink:href="#star" x="627" y="110"/><use xlink:href="#star" x="1091" y="39"/>
+<g fill="#ffc5ce" opacity=".53"><use xlink:href="#cloud" x="431" y="137"/><use xlink:href="#cloud" transform="translate(1050 150) scale(-.9 .83)"/><use xlink:href="#cloud" transform="translate(936 172) scale(1.68 .47)"/><use xlink:href="#cloud" transform="translate(680 180) scale(-1.2 .56)"/></g>
+<path fill="#8c73b5" d="M0 228L320 151 402 193 478 171 585 211 631 203 689 225 780 201 865 216 1004 175 1079 194 1180 126 1600 238V300H0Z"/>
+<g fill="#645d9f"><use xlink:href="#town" x="315" y="192"/><use xlink:href="#town" x="575" y="214"/><use xlink:href="#town" x="835" y="199"/><use xlink:href="#town" x="1095" y="178"/></g>
+<g fill="#413f78"><use xlink:href="#town" transform="translate(388 223) scale(1.3)"/><use xlink:href="#town" transform="translate(967 215) scale(1.2)"/></g>
+<g fill="#232549">
+  <path d="M0 276L261 216 338 251 373 243 473 276 522 245 585 278 798 218 1012 278 1088 246 1176 265 1310 203 1600 222V300H0Z"/>
+  <path d="M578 287l220-63 222 63-11 8-209-49-226 47z" fill="#39396a"/>
+  <path d="M798 218l214 60-207-46-204 41z" fill="#151937"/>
+  <path d="M548 259v-84h6v84m-14-72h22v5h-22zm534 67v-90h6v90m-15-76h24v5h-24z"/>
+</g>
+<path d="M321 108q114 110 229 81Q834 276 1077 180q85 26 250-46" stroke="#2f2c63" stroke-width="2" fill="none"/>
+<!-- Roof cat and the wind-blown ribbon -->
+<path d="M798 223q-25-29 3-68l21-1q25 30 11 72l-27 1z" fill="#181a3d"/>
+<path d="M801 219C861 250 875 214 851 211C836 207 854 185 863 193" stroke="#181a3d" stroke-width="12" stroke-linecap="round" fill="none"/>
+<path d="M784 133l-1-30 18 15q9-4 21-1l16-17-1 32q11 23-18 32l-18-1q-29-8-17-30" fill="#171b41"/>
+<path d="M785 113l8 8-6 4zm49-3l-9 10 8 4z" fill="#b36e9e"/>
+<path d="M784 131l-1-28 19 15q10-4 20-1" fill="none" stroke="#ffe8ad" stroke-width="2.6"/>
+<path d="M792 157q17 7 37-1l1 10q-18 7-39 0z" fill="#ff976e"/>
+<path d="M826 160C854 144 859 166 888 140Q882 151 872 155L887 154C866 170 845 151 829 166Z" fill="#ffc27d"/>
+<path d="M823 165Q846 146 872 173Q857 166 861 177Q838 157 830 171Z" fill="#ed795f"/>
+<use xlink:href="#star" transform="translate(812 174) scale(.44)"/>
+<path fill="url(#shade)" d="M0 0h1600v300H0z"/>
+</svg>

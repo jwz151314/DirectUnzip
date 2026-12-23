@@ -83,7 +83,7 @@ namespace DirectUnzip
             var g=e.Graphics;
             g.SmoothingMode=SmoothingMode.AntiAlias;
             float scale=DeviceDpi/96f;
-            float inset=press*1.8f*scale;
+            float inset=press*1.7f*scale;
             var bounds=new RectangleF(0.7f+inset,0.7f+inset,Width-1.4f-2*inset,Height-2.4f-2*inset);
             bool primary=Enabled && BackColor==AppTheme.Accent;
             Color fill=Enabled?BackColor:AppTheme.Field;
@@ -93,12 +93,20 @@ namespace DirectUnzip
                 fill=AppTheme.Blend(fill,primary?Color.Black:AppTheme.Accent,press*0.27f);
                 edge=AppTheme.Blend(edge,AppTheme.Accent,hover*0.85f);
             }
-            float radius=Math.Min(10*scale,Math.Min(bounds.Height,bounds.Width)/2);
+            float radius=Math.Min(8*scale,Math.Min(bounds.Height,bounds.Width)/2);
             using(var path=AppTheme.RoundRectangle(bounds,radius))
-            using(var brush=new LinearGradientBrush(bounds,fill,
-                    AppTheme.Blend(fill,Color.Black,primary?0.14f:0.022f),85f))
+            using(var brush=new LinearGradientBrush(bounds,primary?AppTheme.Blend(fill,Color.White,.08f):fill,
+                    AppTheme.Blend(fill,Color.Black,primary?0.16f:0.025f),28f))
             using(var pen=new Pen(primary?AppTheme.Accent:edge)) {
                 g.FillPath(brush,path);
+                if(primary) {
+                    var saved=g.Save();
+                    g.SetClip(path,CombineMode.Intersect);
+                    using(var shine=new SolidBrush(Color.FromArgb(22,255,255,255)))
+                        g.FillPolygon(shine,new[]{new PointF(bounds.Right-14*scale,0),new PointF(bounds.Right,0),
+                            new PointF(bounds.Right,bounds.Bottom),new PointF(bounds.Right-37*scale,bounds.Bottom)});
+                    g.Restore(saved);
+                }
                 g.DrawPath(pen,path);
                 if (Focused && ShowFocusCues && bounds.Width>9 && bounds.Height>9) {
                     using(var focus=new Pen(primary?Color.White:AppTheme.Accent,1.5f))
@@ -113,14 +121,32 @@ namespace DirectUnzip
                 TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding|TextFormatFlags.EndEllipsis;
             int width=TextRenderer.MeasureText(g,Text,Font,new Size(2048,256),
                 TextFormatFlags.NoPadding|TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine).Width;
-            if ((Text=="启动游戏" || Text=="添加游戏" || Text=="游戏资源库") && text.Width>width+30*scale) {
+            bool play=Text=="启动游戏",add=Text=="添加游戏",folder=Text=="选择文件…" || Text=="选择目录…";
+            bool config=Text=="工具与外观",moon=Text=="浅色模式" || Text=="深色模式",video=Text=="封装成视频…";
+            if ((play || add || folder || config || moon || video || Text=="游戏资源库") && text.Width>width+30*scale) {
                 float x=text.Left+(text.Width-width-21*scale)/2f,y=text.Top+text.Height/2f;
                 var save=g.Save();
                 g.TranslateTransform(x,y);
                 g.ScaleTransform(scale,scale);
                 using(var icon=new SolidBrush(ink)) {
-                    if(Text=="启动游戏") g.FillPolygon(icon,new[]{new Point(1,-6),new Point(11,0),new Point(1,6)});
-                    else if(Text=="添加游戏") {g.FillRectangle(icon,0,-1,12,2);g.FillRectangle(icon,5,-6,2,12);}
+                    if(moon) {
+                        icon.Color=ink;
+                        g.FillEllipse(icon,0,-6,12,12);
+                        if(Text=="深色模式") {icon.Color=fill;g.FillEllipse(icon,4,-8,10,10);}
+                    } else if(folder || video || config) {
+                        using(var line=new Pen(ink,1.35f)) {
+                            if(config) for(int i=0;i<3;i++) {
+                                int v=i*5-5;
+                                g.DrawLine(line,0,v,13,v);
+                                g.FillEllipse(icon,i==1?7:2,v-2,4,4);
+                            }
+                            else if(video) {
+                                g.DrawRectangle(line,0,-4,9,8);
+                                g.DrawPolygon(line,new[]{new Point(9,0),new Point(14,-4),new Point(14,4)});
+                            } else g.DrawPolygon(line,new[]{new Point(0,-5),new Point(5,-5),new Point(7,-3),new Point(13,-3),new Point(13,5),new Point(0,5)});
+                        }
+                    } else if(play) g.FillPolygon(icon,new[]{new Point(1,-6),new Point(11,0),new Point(1,6)});
+                    else if(add) {g.FillRectangle(icon,0,-1,12,2);g.FillRectangle(icon,5,-6,2,12);}
                     else for(int i=0;i<4;i++) g.FillRectangle(icon,(i%2)*7,(i/2)*7-6,5,5);
                 }
                 g.Restore(save);

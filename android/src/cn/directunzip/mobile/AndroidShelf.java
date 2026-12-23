@@ -144,28 +144,41 @@ final class AndroidShelf {
         page.addView(body);
         LinearLayout header=app.hero(),labels=app.column();
         labels.addView(app.heading("游戏资源库",20,Color.WHITE),MainActivity.wide());
-        labels.addView(app.text(library.size()+" 款游戏  ·  本机收藏",12,0xffdaebf1),app.spaced(3));
+        labels.addView(app.text("LIBRARY   /   "+library.size()+" 款",11,0xffffdfac),app.spaced(3));
         header.addView(labels,MainActivity.weighted());
         Button close=app.button("返回解压",false);
         close.setOnClickListener(v->hide());
-        header.addView(close);
+        if(!app.compact()) header.addView(close);
         body.addView(header,MainActivity.wide());
+        if(app.compact()) body.addView(close,app.spaced(8));
+        LinearLayout controls=app.column();
+        LinearLayout imports=app.section(controls,"添加游戏");
+        LinearLayout list=app.column();
+        if(!library.isEmpty()) {
+            LinearLayout index=app.row();
+            index.addView(app.heading("我的游戏",17,app.INK),MainActivity.weighted());
+            Button jump=app.button("添加与设置",false);
+            app.icon(jump,ActionIcon.Kind.TOOLS);
+            jump.setOnClickListener(v->page.smoothScrollTo(0,controls.getTop()));
+            index.addView(jump);
+            list.addView(index,app.spaced(12));
+        }
 
         Button installed=app.button("扫描已安装游戏",true),more=app.button("从应用补充",false);
         app.icon(installed,ActionIcon.Kind.SCAN);
         app.icon(more,ActionIcon.Kind.ADD);
-        app.pair(body,installed,more,14);
+        app.pair(imports,installed,more,10);
         CheckBox automatic=new CheckBox(app);
         automatic.setText("进入游戏库时自动扫描");
-        automatic.setTextColor(app.INK);
+        app.checkStyle(automatic);
         automatic.setTextSize(14);
         automatic.setMinHeight(app.dp(48));
         automatic.setChecked(prefs.getBoolean("scanOnOpen",false));
-        body.addView(automatic,MainActivity.wide());
+        imports.addView(automatic,MainActivity.wide());
         TextView note=app.text(message,13,app.MUTED);
         note.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         if(message.isEmpty()) note.setVisibility(View.GONE);
-        body.addView(note,MainActivity.wide());
+        body.addView(note,app.spaced(8));
         installed.setOnClickListener(v->scanInstalled(false,installed,more,automatic,note));
         more.setOnClickListener(v->scanInstalled(true,installed,more,automatic,note));
         automatic.setOnCheckedChangeListener((button,on)->{
@@ -179,13 +192,13 @@ final class AndroidShelf {
         CheckBox immediate=new CheckBox(app);
         immediate.setText("添加后立即启动");
         immediate.setContentDescription("添加游戏文件夹后立即启动");
-        immediate.setTextColor(app.INK);
+        app.checkStyle(immediate);
         immediate.setTextSize(14);
         immediate.setMinHeight(app.dp(48));
         add.setOnClickListener(v->{hide();pick(immediate.isChecked()?PLAY_FOLDER:GAME,false);});
         scan.setOnClickListener(v->{hide();pick(SCAN,false);});
-        app.pair(body,add,scan,8);
-        if(!prefs.contains("playing")) body.addView(immediate,MainActivity.wide());
+        app.pair(imports,add,scan,4);
+        if(!prefs.contains("playing")) imports.addView(immediate,MainActivity.wide());
         if(prefs.contains("playing")) {
             Button end=app.button("结束游玩 · "+GameLibrary.title(prefs,prefs.getString("playing","")),true);
             end.setOnClickListener(v->{hide();play(Uri.parse(prefs.getString("playing","")));});
@@ -197,7 +210,8 @@ final class AndroidShelf {
             timer.setOnClickListener(v->{hide();timerSettings();});
             Button shared=app.button(prefs.contains(SharedSaves.ROOT)?"批量存档备份 · 已开启":"批量存档备份",false);
             shared.setOnClickListener(v->sharedSettings());
-            app.pair(body,timer,shared,8);
+            LinearLayout session=app.section(controls,"计时与存档");
+            app.pair(session,timer,shared,10);
             if(prefs.contains("playResult")) {
                 TextView result=app.text("",14,app.MUTED);
                 result.setText(prefs.getString("playResult",""));
@@ -206,11 +220,11 @@ final class AndroidShelf {
             }
         }
         if(library.isEmpty()) {
-            LinearLayout empty=app.section(body,"添加第一款游戏");
+            LinearLayout empty=app.section(list,"添加第一款游戏");
             empty.addView(app.text("点「扫描已安装游戏」直接收录可识别的游戏。存档放在共享目录时，可用「批量存档备份」。",14,app.MUTED),app.spaced(6));
         }
         for (String key:library) {
-            LinearLayout card=app.section(body,null);
+            LinearLayout card=app.section(list,null);
             Uri game=Uri.parse(key);
             LinearLayout row=new LinearLayout(app);
             row.setGravity(Gravity.CENTER_VERTICAL);
@@ -223,7 +237,7 @@ final class AndroidShelf {
                 try {art.setImageDrawable(app.getPackageManager().getActivityIcon(ComponentName.unflattenFromString(prefs.getString("app:"+key,""))));}
                 catch (Exception ignored) { }
             }
-            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(app.dp(48),app.dp(48));
+            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(app.dp(56),app.dp(56));
             params.rightMargin=app.dp(12);
             art.setBackground(app.shape(app.FIELD,12,0));
             art.setClipToOutline(true);
@@ -275,6 +289,13 @@ final class AndroidShelf {
                 start.setOnClickListener(v->{hide();play(game);});
                 app.pair(card,manage,start,12);
             } else card.addView(manage,app.spaced(12));
+        }
+        body.addView(list,MainActivity.wide());
+        body.addView(controls,MainActivity.wide());
+        if(!library.isEmpty()) {
+            Button top=app.button("回到我的游戏",false);
+            top.setOnClickListener(v->page.smoothScrollTo(0,0));
+            body.addView(top,app.spaced(10));
         }
         if(prefs.contains("playToken")) prefs.registerOnSharedPreferenceChangeListener(onClockChange);
         app.showLibrary(page);
@@ -768,8 +789,8 @@ final class AndroidShelf {
                             .setPositiveButton("选择来源",(a,b)->pick(i==1?BACKUP:RESTORE,false)).setNegativeButton("取消",null).show();
                     break;
                 case 3:
-                    new AlertDialog.Builder(app).setTitle("主题颜色").setItems(new String[]{"青绿","海蓝","藤紫","秋枫"},(a,b)->{
-                        prefs.edit().putInt("accent",new int[]{0xff0c6c5e,0xff2457ab,0xff6b41a3,0xffa4431c}[b]).apply();
+                    new AlertDialog.Builder(app).setTitle("主题颜色").setItems(new String[]{"青绿","海蓝","藤紫","秋枫","星夜"},(a,b)->{
+                        prefs.edit().putInt("accent",new int[]{0xff0c6c5e,0xff2457ab,0xff6b41a3,0xffa4431c,0xff544bc2}[b]).apply();
                         app.redraw();
                     }).show(); break;
                 case 4: pick(WALL,true); break;

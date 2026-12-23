@@ -5,7 +5,7 @@ import android.graphics.drawable.Drawable;
 
 /** Consistent 24-unit line icons; text remains the accessible action label. */
 final class ActionIcon extends Drawable {
-    enum Kind { LIBRARY, TOOLS, PLAY, ADD, SCAN, MANAGE, FILE, VIDEO }
+    enum Kind { LIBRARY, TOOLS, PLAY, ADD, SCAN, MANAGE, FILE, VIDEO, STAR, LAYERS }
     private final Kind kind;
     private final Paint ink=new Paint(Paint.ANTI_ALIAS_FLAG);
     ActionIcon(Kind kind,int color,int size) {
@@ -24,6 +24,15 @@ final class ActionIcon extends Drawable {
         c.scale(b.width()/24f,b.height()/24f);
         Path p=new Path();
         switch(kind) {
+            case STAR:
+                ink.setStyle(Paint.Style.FILL);
+                p.moveTo(11,1);p.quadTo(12,11,21,12);p.quadTo(12,13,11,23);
+                p.quadTo(10,13,1,12);p.quadTo(10,11,11,1);
+                c.drawPath(p,ink);c.drawCircle(20,4,1.8f,ink);break;
+            case LAYERS:
+                p.moveTo(2,8);p.lineTo(12,3);p.lineTo(22,8);p.lineTo(12,13);p.close();
+                for(int y:new int[]{12,16}) {p.moveTo(2,y);p.lineTo(12,y+5);p.lineTo(22,y);}
+                c.drawPath(p,ink);break;
             case LIBRARY:
                 for(int x:new int[]{3,13}) for(int y:new int[]{3,13})
                     c.drawRoundRect(x,y,x+7,y+7,2,2,ink);

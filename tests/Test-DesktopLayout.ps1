@@ -428,6 +428,17 @@ try {
                     if ($view.Items[$view.Items.Count-1].Text -ne 'drawable-nodpi' -or $view.LargeImageList.Images.Count -ne $view.Items.Count) {
                         throw 'Game shelf artwork or title missing'
                     }
+                    $item=$view.Items[$view.Items.Count-1]
+                    if(!$item.Tag){throw 'Game play time missing'}
+                    $item.EnsureVisible()
+                    [Windows.Forms.Application]::DoEvents()
+                    $picture=[Drawing.Bitmap]::new($view.Width,$view.Height)
+                    try {
+                        $view.DrawToBitmap($picture,$view.ClientRectangle)
+                        $bounds=$item.Bounds
+                        $sample=$picture.GetPixel(19,[int]($bounds.Top+$bounds.Height/2))
+                        if($sample.ToArgb() -eq $view.BackColor.ToArgb()){throw 'Game row or cover not painted'}
+                    } finally {$picture.Dispose()}
                 }
                 $form.Size=$form.MinimumSize
                 Assert-ControlsFit $shelf @('返回解压','自定义名称','启动游戏','添加后立即启动','重新识别','设置启动程序','退出备份','批量添加','添加游戏','选择封面','备份存档','恢复到新目录','运行环境','闪退诊断','保存文件清单','核对文件','自动识别存档')
@@ -513,6 +524,7 @@ try {
             $original = $form.BackColor
             $mode.Invoke($null, @($form, !$initial))
             if ($form.BackColor -eq $original) { throw 'The theme switch did not change the window background.' }
+            if ($public) { Save-Preview $form 'windows-alternate.png' }
             $mode.Invoke($null, @($form, $initial))
             if ($form.BackColor -ne $original) { throw 'The original theme could not be restored.' }
             if ($public) {

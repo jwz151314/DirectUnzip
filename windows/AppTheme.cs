@@ -7,35 +7,24 @@ namespace DirectUnzip
 {
     internal static class AppTheme
     {
-        private static readonly Color[] LightPalette = { Color.FromArgb(241, 245, 249),
-            Color.White,
-            Color.FromArgb(246, 249, 252),
-            Color.FromArgb(215, 227, 236),
-            Color.FromArgb(22, 39, 58),
-            Color.FromArgb(75, 96, 116),
-            Color.FromArgb(12, 108, 94),
-            Color.FromArgb(230, 246, 241),
-            Color.FromArgb(158, 44, 44) };
-        private static readonly Color[] DarkPalette = { Color.FromArgb(19, 28, 39),
-            Color.FromArgb(28, 41, 55),
-            Color.FromArgb(34, 50, 66),
-            Color.FromArgb(66, 88, 107),
-            Color.FromArgb(232, 240, 248),
-            Color.FromArgb(180, 200, 217),
-            Color.FromArgb(22, 116, 104),
-            Color.FromArgb(35, 72, 75),
-            Color.FromArgb(255, 155, 146) };
+        private static readonly Color[] LightPalette = {
+            Color.FromArgb(239,240,250), Color.White, Color.FromArgb(246,247,255),
+            Color.FromArgb(214,218,239), Color.FromArgb(35,38,73), Color.FromArgb(91,96,133),
+            Color.FromArgb(84,75,194), Color.FromArgb(236,233,255), Color.FromArgb(173,49,72) };
+        private static readonly Color[] DarkPalette = {
+            Color.FromArgb(19,22,43), Color.FromArgb(31,35,63), Color.FromArgb(39,44,77),
+            Color.FromArgb(66,72,111), Color.FromArgb(244,243,255), Color.FromArgb(190,195,228),
+            Color.FromArgb(101,88,208), Color.FromArgb(54,52,104), Color.FromArgb(255,159,167) };
         internal static bool Dark = ReadTheme();
         static AppTheme()
         {
             string shade = GameTools.Get("Shade");
-            if (shade=="蓝" || shade=="紫" || shade=="秋")
+            if (shade=="青" || shade=="蓝" || shade=="紫" || shade=="秋")
             {
-                LightPalette[6] = DarkPalette[6] = shade=="蓝" ? Color.FromArgb(36,87,171) :
+                LightPalette[6] = DarkPalette[6] = shade=="青" ? Color.FromArgb(12,108,94) : shade=="蓝" ? Color.FromArgb(36,87,171) :
                     shade=="紫" ? Color.FromArgb(107,65,163) : Color.FromArgb(164,67,28);
                 LightPalette[7] = ControlPaint.LightLight(LightPalette[6]);
                 DarkPalette[7] = ControlPaint.Dark(DarkPalette[6]);
-                TealNavy = DarkPalette[7];
                 Mint = Color.WhiteSmoke;
             }
         }
@@ -96,9 +85,9 @@ namespace DirectUnzip
             foreach (Control child in control.Controls) Recolor(child, previous);
         }
 
-        private static readonly Color Navy = Color.FromArgb(15, 32, 52);
-        private static readonly Color TealNavy = Color.FromArgb(24, 61, 76);
-        private static readonly Color Mint = Color.FromArgb(160, 239, 210);
+        private static readonly Color Navy = Color.FromArgb(26,29,65);
+        private static readonly Color Mint = Color.FromArgb(224,219,255);
+        private static readonly Bitmap Night = new Bitmap(typeof(AppTheme),"night.png");
 
         internal static TableLayoutPanel Grid(int columns, int rows)
         {
@@ -116,7 +105,19 @@ namespace DirectUnzip
                 Text = text, Dock = DockStyle.Fill, Margin = new Padding(0), AutoEllipsis = true,
                 TextAlign = ContentAlignment.MiddleLeft, ForeColor = Ink, BackColor = Color.Transparent
             };
-            if (heading) label.Font = new Font("Microsoft YaHei UI", 13, FontStyle.Bold);
+            if (heading) {
+                label.Font = new Font("Microsoft YaHei UI", 12, FontStyle.Bold);
+                label.Padding = new Padding(15,0,0,0);
+                label.Paint+=delegate(object sender,PaintEventArgs e) {
+                    float unit=label.DeviceDpi/96f;
+                    float x=6*unit,y=label.Height/2f;
+                    var g=e.Graphics;
+                    g.SmoothingMode=SmoothingMode.AntiAlias;
+                    using(var brush=new SolidBrush(Dark ? Mint : Accent))
+                        g.FillPolygon(brush,new[]{new PointF(x,y-7*unit),new PointF(x+5*unit,y),
+                            new PointF(x,y+7*unit),new PointF(x-5*unit,y)});
+                };
+            }
             return label;
         }
 
@@ -138,11 +139,11 @@ namespace DirectUnzip
             grid.Controls.Add(mark, 0, 0);
             grid.SetRowSpan(mark, 2);
             var heading = Label(title);
-            heading.Font = new Font("Microsoft YaHei UI", 24, FontStyle.Bold);
+            heading.Font = new Font("Microsoft YaHei UI", title.Length>3?18:23, FontStyle.Bold);
             heading.ForeColor = Color.White;
             grid.Controls.Add(heading, 1, 0);
             var detail = Label(description);
-            detail.ForeColor = Color.FromArgb(192, 219, 227);
+            detail.ForeColor = Color.FromArgb(255, 224, 173);
             detail.TextAlign = ContentAlignment.TopLeft;
             grid.Controls.Add(detail, 1, 1);
             if (actions != null)
@@ -151,7 +152,7 @@ namespace DirectUnzip
                 grid.Controls.Add(actions, 2, 0);
                 grid.SetRowSpan(actions, 2);
             }
-            var banner = new RoundedPanel(true)
+            var banner = new RoundedPanel(true,actions!=null)
             {
                 Dock = DockStyle.Fill, Margin = new Padding(0), Padding = new Padding(18, 10, 20, 9)
             };
@@ -196,8 +197,8 @@ namespace DirectUnzip
             button.FlatStyle = FlatStyle.Flat;
             button.FlatAppearance.BorderSize = primary || tinted ? 0 : 1;
             button.FlatAppearance.BorderColor = Border;
-            button.FlatAppearance.MouseOverBackColor = primary ? Color.FromArgb(8, 89, 79) : Tint;
-            button.FlatAppearance.MouseDownBackColor = primary ? Color.FromArgb(7, 76, 69) : Border;
+            button.FlatAppearance.MouseOverBackColor = primary ? Blend(Accent,Color.White,.12f) : Tint;
+            button.FlatAppearance.MouseDownBackColor = primary ? Blend(Accent,Color.Black,.22f) : Border;
             button.BackColor = primary ? Accent : tinted ? Tint : Surface;
             button.ForeColor = primary ? Color.White : tinted ? (Dark ? Mint : Accent) : Ink;
             button.UseVisualStyleBackColor = false;
@@ -236,11 +237,12 @@ namespace DirectUnzip
 
         private sealed class RoundedPanel : Panel
         {
-            private readonly bool gradient;
+            private readonly bool gradient,hasActions;
 
-            internal RoundedPanel(bool gradient)
+            internal RoundedPanel(bool gradient,bool hasActions=false)
             {
                 this.gradient = gradient;
+                this.hasActions=hasActions;
                 BackColor = Color.Transparent;
                 SetStyle(ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer, true);
             }
@@ -252,13 +254,21 @@ namespace DirectUnzip
                 e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
                 float radius = Math.Min(14 * DeviceDpi / 96f, Math.Min(Width - 1, Height - 1) / 2f);
                 using (var shape = RoundRectangle(new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), radius))
-                using (Brush fill = gradient
-                    ? (Brush)new LinearGradientBrush(ClientRectangle, Navy, Blend(TealNavy,Accent,0.78f), 14f)
-                    : new SolidBrush(Surface))
+                using (var fill = new SolidBrush(gradient ? Navy : Surface))
                 {
                     e.Graphics.FillPath(fill, shape);
-                    if (!gradient)
-                        using (var border = new Pen(Border)) e.Graphics.DrawPath(border, shape);
+                    if (gradient) {
+                        var saved=e.Graphics.Save();
+                        e.Graphics.SetClip(shape,CombineMode.Intersect);
+                        e.Graphics.InterpolationMode=InterpolationMode.HighQualityBicubic;
+                        // Leave the left title and right commands clear at minimum width.
+                        float centre=Width*(hasActions ? .446f : .78f);
+                        float width=Height*Night.Width/(float)Night.Height;
+                        e.Graphics.DrawImage(Night,centre-width/2,0,width,Height);
+                        e.Graphics.Restore(saved);
+                    }
+                    using(var border=new Pen(gradient?Color.FromArgb(48,255,255,255):Border))
+                        e.Graphics.DrawPath(border,shape);
                 }
             }
         }

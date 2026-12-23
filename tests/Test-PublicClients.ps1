@@ -16,6 +16,12 @@ try {
     $expected = Get-FileHash (Join-Path $PSScriptRoot '../android/res/drawable-nodpi/jiedu.png')
     if ((Get-FileHash -InputStream $artwork).Hash -ne $expected.Hash) { throw 'Banner artwork differs between clients.' }
 } finally { $artwork.Dispose() }
+$night=$windows.GetManifestResourceStream('DirectUnzip.night.png')
+if(!$night){throw 'Missing Windows night artwork'}
+try {
+    $expectedNight=Get-FileHash (Join-Path $PSScriptRoot '../android/res/drawable-nodpi/night.png')
+    if((Get-FileHash -InputStream $night).Hash -ne $expectedNight.Hash){throw 'Night artwork does not match source'}
+} finally {$night.Dispose()}
 # Verify the packaged icons, including the small taskbar and large Explorer sizes.
 $ico = [IO.File]::ReadAllBytes((Join-Path $PSScriptRoot '../windows/DirectUnzip.ico'))
 $exeBytes = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($exe))
@@ -76,6 +82,7 @@ try {
     if (!($android.Entries.FullName -match '^res/drawable[^/]*/jiedu\.png$')) {
         throw 'APK is missing the launcher artwork.'
     }
+    if (!($android.Entries.FullName -match '^res/drawable[^/]*/night\.png$')) {throw 'Missing Android night artwork'}
     $entry = $android.GetEntry('classes.dex')
     if (!$entry) { throw 'APK is missing its application code.' }
     $input = $entry.Open()

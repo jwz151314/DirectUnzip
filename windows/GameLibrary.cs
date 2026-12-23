@@ -330,6 +330,7 @@ namespace DirectUnzip
                 timer.Stop();
                 GameTools.Set(GameLibrary.Key(root,"Played"),checked(GameLibrary.Played(root)+watch.ElapsedMilliseconds/1000).ToString());
             }
+            UpdatePlayTime(paths.IndexOf(root));
             info.Text="游玩时长已记录，正在检查退出备份…";
             try {
                 string output=await Task.Run(()=>GameLibrary.Backup(root));

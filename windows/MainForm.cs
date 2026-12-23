@@ -10,7 +10,7 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("解读")]
 [assembly: System.Reflection.AssemblyDescription("在 Windows 上解压 ZIP、RAR、7z 和 MP4 内嵌 ZIP")]
-[assembly: System.Reflection.AssemblyVersion("1.26.1.0")]
+[assembly: System.Reflection.AssemblyVersion("1.29.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2")]
 
 namespace DirectUnzip
@@ -42,7 +42,7 @@ namespace DirectUnzip
         private readonly Button openResult = new ActionButton { Text = "打开结果", Width = 106 };
         private readonly Button packageVideo = new ActionButton { Text = "封装成视频…", Width = 132 };
         private readonly Label summary = new Label();
-        private readonly Label emptyPreview = new Label();
+        private readonly Label emptyPreview = new ArchiveDrop();
         private readonly Label status = new Label();
         private readonly ProgressBar progress = new ProgressBar { Maximum = 100 };
         private readonly ListView entries = new ListView
@@ -72,7 +72,7 @@ namespace DirectUnzip
             Font = new Font("Microsoft YaHei UI", 9);
             ForeColor = AppTheme.Ink;
             BackColor = AppTheme.Canvas;
-            ClientSize = new Size(900, 600);
+            ClientSize = new Size(980, 660);
             MinimumSize = new Size(760, 604);
             StartPosition = FormStartPosition.CenterScreen;
             AutoScaleMode = AutoScaleMode.Dpi;
@@ -166,13 +166,74 @@ namespace DirectUnzip
             UpdateControls();
         }
 
+        // A native label keeps the drop hint accessible even when the artwork is compact.
+        private sealed class ArchiveDrop : Label
+        {
+            internal ArchiveDrop() { DoubleBuffered=true; ResizeRedraw=true; }
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                if(Text!=DropHint || Width<160 || Height<80) {base.OnPaint(e);return;}
+                var g=e.Graphics;
+                float u=DeviceDpi/96f;
+                int cx=Width/2,cy=Height/2;
+                bool hot=BackColor==AppTheme.Tint || BackColor==AppTheme.Border;
+                Color ink=AppTheme.Dark?Color.FromArgb(198,192,255):AppTheme.Accent;
+                g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                var bounds=Rectangle.Inflate(ClientRectangle,-5,-5);
+                using(var path=AppTheme.RoundRectangle(bounds,12*u))
+                using(var edge=new Pen(hot?ink:AppTheme.Blend(AppTheme.Border,ink,.26f),u)) {
+                    edge.DashPattern=new float[]{5,4};
+                    g.DrawPath(edge,path);
+                }
+                bool wide=Height>=135*u;
+                var saved=g.Save();
+                g.TranslateTransform(wide?cx:cx-94*u,wide?cy-26*u:cy);
+                float size=Math.Min(Math.Min(Height/170f,1.23f*u),Width/260f);
+                if(hot) size*=1.08f;
+                g.ScaleTransform(size,size);
+                using(var ring=new Pen(AppTheme.Blend(BackColor,ink,.33f),1))
+                using(var folder=new SolidBrush(AppTheme.Accent))
+                using(var paper=new SolidBrush(Color.White))
+                using(var front=new SolidBrush(AppTheme.Blend(AppTheme.Accent,Color.White,.2f)))
+                using(var gold=new SolidBrush(Color.FromArgb(246,166,69))) {
+                    g.RotateTransform(-15);
+                    g.DrawEllipse(ring,-66,-20,132,40);
+                    g.RotateTransform(15);
+                    g.FillPolygon(folder,new[]{new Point(-34,21),new Point(-34,-20),new Point(-11,-20),
+                        new Point(-4,-13),new Point(32,-13),new Point(32,21)});
+                    g.RotateTransform(-8);
+                    g.FillRectangle(paper,-18,-25,39,40);
+                    g.FillRectangle(gold,-12,-18,27,3);
+                    g.FillRectangle(front,-12,-11,20,2);
+                    g.RotateTransform(8);
+                    g.FillPolygon(front,new[]{new Point(-34,21),new Point(-27,-5),new Point(39,-5),new Point(32,21)});
+                    g.FillEllipse(paper,-3,1,9,9);
+                    g.FillRectangle(paper,0,7,3,7);
+                    foreach(var star in new[]{new Point(40,-23),new Point(-48,9),new Point(50,13)}) {
+                        int x=star.X,y=star.Y,r=y<0?7:4;
+                        g.FillPolygon(gold,new[]{new Point(x,y-r-2),new Point(x+2,y-2),
+                            new Point(x+r,y),new Point(x+2,y+2),new Point(x,y+r+2),new Point(x-2,y+2),
+                            new Point(x-r,y),new Point(x-2,y-2)});
+                    }
+                }
+                g.Restore(saved);
+                int y0=cy+(int)((wide?12:-21)*u), left=wide?0:(int)(58*u);
+                var box=new Rectangle(left,y0,Width-left,(int)(22*u));
+                var flags=TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine;
+                using(var bold=new Font(Font,FontStyle.Bold))
+                    TextRenderer.DrawText(g,"拖入文件或点击这里选择",bold,box,AppTheme.Ink,flags);
+                box.Offset(0,(int)(23*u));
+                TextRenderer.DrawText(g,"ZIP   ·   RAR   ·   7z   ·   MP4",Font,box,AppTheme.Muted,flags);
+            }
+        }
+
         private void BuildWorkspace()
         {
             var layout = AppTheme.Grid(1, 5);
             layout.Padding = new Padding(20, 18, 20, 18);
-            foreach (int height in new[] { 98, 14, 0, 14, 66 })
+            foreach (int height in new[] { 104, 12, 0, 12, 66 })
                 layout.RowStyles.Add(height == 0 ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.Absolute, height));
-            layout.Controls.Add(AppTheme.Banner("解读", "ZIP   /   RAR   /   7z   /   MP4", Toolbar()), 0, 0);
+            layout.Controls.Add(AppTheme.Banner("解读", "A R C H I V E    /    解压与封装", Toolbar()), 0, 0);
 
             var workspace = AppTheme.Grid(3, 1);
             workspace.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 56));
@@ -220,6 +281,7 @@ namespace DirectUnzip
 
             var preview = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0), BackColor = AppTheme.Field };
             emptyPreview.Dock = DockStyle.Fill;
+            emptyPreview.BackColor = AppTheme.Field;
             emptyPreview.TextAlign = ContentAlignment.MiddleCenter;
             emptyPreview.ForeColor = AppTheme.Muted;
             emptyPreview.Text = DropHint;
@@ -230,16 +292,7 @@ namespace DirectUnzip
             emptyPreview.MouseLeave += delegate { emptyPreview.BackColor=AppTheme.Field; };
             emptyPreview.MouseDown += delegate { emptyPreview.BackColor=AppTheme.Border; };
             emptyPreview.MouseUp += delegate { emptyPreview.BackColor=AppTheme.Field; };
-            emptyPreview.Paint += delegate(object sender, PaintEventArgs e) {
-                var r = Rectangle.Inflate(emptyPreview.ClientRectangle,-6,-6);
-                if (r.Width < 8 || r.Height < 8) return;
-                e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                using (var shape=AppTheme.RoundRectangle(r,Math.Min(13,Math.Min(r.Width,r.Height)/2)))
-                using (var pen = new Pen(emptyPreview.BackColor==AppTheme.Tint?AppTheme.Accent:AppTheme.Border,2)) {
-                    pen.DashStyle=System.Drawing.Drawing2D.DashStyle.Dash;
-                    e.Graphics.DrawPath(pen,shape);
-                }
-            };
+
             entries.Columns.Add("文件名", 220);
             entries.Columns.Add("解压后大小", 86, HorizontalAlignment.Right);
             entries.Columns.Add("加密", 74);
@@ -267,7 +320,7 @@ namespace DirectUnzip
         private Control BuildSettings()
         {
             var settings = AppTheme.Grid(1, 9);
-            foreach (int height in new[] { 30, 25, 34, 25, 34, 43, 35, 0, 42 })
+            foreach (int height in new[] { 30, 25, 34, 25, 34, 43, 35, 0, 44 })
             {
 
                 settings.RowStyles.Add(height == 0 ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.Absolute, height));
@@ -285,14 +338,14 @@ namespace DirectUnzip
             settings.Controls.Add(FieldRow(destination, "输出目录", chooseDestination), 0, 2);
             settings.Controls.Add(AppTheme.Label("解压码（加密时填写）"), 0, 3);
             settings.Controls.Add(FieldRow(password, "解压码", showPassword), 0, 4);
-            AppTheme.StyleButton(advanced, tinted: true);
+            AppTheme.StyleButton(advanced);
             advanced.Margin = new Padding(0, 8, 0, 2);
             advanced.Click += delegate { using (var dialog = new TransferSettingsDialog()) dialog.ShowDialog(this); };
             var tools = AppTheme.Grid(2, 1);
             tools.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             tools.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             organize.Margin = new Padding(4, 8, 0, 2);
-            AppTheme.StyleButton(organize, tinted: true);
+            AppTheme.StyleButton(organize);
             organize.Click += delegate {
                 try {
                     using (var dialog = new OrganizeDialog(input.Text + destination.Text))
@@ -314,7 +367,8 @@ namespace DirectUnzip
             checks.Controls.Add(verify, 0, 0);
             checks.Controls.Add(vault, 1, 0);
             settings.Controls.Add(checks, 0, 6);
-            nested.Anchor = AnchorStyles.Left;
+            nested.Anchor = AnchorStyles.Left | AnchorStyles.Top;
+            nested.Margin=new Padding(1,9,0,0);
             settings.Controls.Add(nested, 0, 7);
             AppTheme.StyleButton(extract, primary: true);
             extract.Font = new Font(Font, FontStyle.Bold);
@@ -361,9 +415,31 @@ namespace DirectUnzip
             row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 108));
             AppTheme.StyleField(field);
             field.AccessibleName = caption;
-            field.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-            field.Margin = new Padding(0, 0, 8, 0);
-            row.Controls.Add(field, 0, 0);
+            field.BorderStyle=BorderStyle.None;
+            var inset=AppTheme.Grid(1,1);
+            inset.Dock=DockStyle.None;
+            inset.Anchor=AnchorStyles.Left | AnchorStyles.Right;
+            inset.Height=31;
+            inset.Margin=new Padding(0,0,8,0);
+            inset.Padding=new Padding(9,0,9,0);
+            inset.Paint+=delegate(object sender,PaintEventArgs e) {
+                if(inset.Height<4 || inset.Width<4) return;
+                var bounds=Rectangle.Inflate(inset.ClientRectangle,-1,-1);
+                e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                using(var path=AppTheme.RoundRectangle(bounds,7*inset.DeviceDpi/96f))
+                using(var brush=new SolidBrush(AppTheme.Field))
+                using(var line=new Pen(field.Focused?AppTheme.Accent:AppTheme.Border,field.Focused?2:1)) {
+                    e.Graphics.FillPath(brush,path);
+                    e.Graphics.DrawPath(line,path);
+                }
+            };
+            field.GotFocus+=delegate {inset.Invalidate();};
+            field.LostFocus+=delegate {inset.Invalidate();};
+            inset.Click+=delegate {field.Focus();};
+            field.Anchor=AnchorStyles.Left | AnchorStyles.Right;
+            field.Margin=Padding.Empty;
+            inset.Controls.Add(field,0,0);
+            row.Controls.Add(inset,0,0);
             var button = action as Button;
             if (button != null) AppTheme.StyleButton(button, primary: caption == "压缩包");
             action.Anchor = AnchorStyles.Left | AnchorStyles.Right;

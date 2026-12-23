@@ -124,7 +124,7 @@ namespace DirectUnzip
             });
             add("清除背景",()=>{GameTools.Set("Wallpaper","");SetWallpaper();});
             var colors=new ToolStripMenuItem("主题颜色");
-            foreach (string shade in new[]{"青","蓝","紫","秋"})
+            foreach (string shade in new[]{"星夜","青","蓝","紫","秋"})
                 colors.DropDownItems.Add(shade,null,delegate {
                     try { GameTools.Set("Shade",shade); SetStatus("主题已保存，下次启动时生效。"); }
                     catch (Exception e) { SetStatus(e.Message,true); }

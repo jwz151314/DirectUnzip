@@ -2,15 +2,13 @@
 
 Windows 和 Android 上的离线解压工具。可解压MP4内嵌的压缩包，可以预览、选择和解压 ZIP、ZIP64、单卷 RAR、7z，也可以把文件或文件夹加密后封装到 MP4。所有处理都在本机完成，Android 应用不申请网络权限。
 
-**Windows 1.26.1 · Android 1.28.0** · [构建与测试](docs/BUILD.md) · [使用指南](docs/GUIDE.md) · [安全说明](SECURITY.md) · [更新记录](CHANGELOG.md)
+**Windows 1.29.0 · Android 1.29.0** · [构建与测试](docs/BUILD.md) · [使用指南](docs/GUIDE.md) · [安全说明](SECURITY.md) · [更新记录](CHANGELOG.md)
 
 ![Windows 主界面](screenshots/windows-public.png)
 
-<p>
-<img src="screenshots/android-public.png" width="31%" alt="安卓解压界面">
-<img src="screenshots/android-theme.png" width="31%" alt="安卓另一种配色">
-<img src="screenshots/android-video.png" width="31%" alt="安卓封装界面">
-</p>
+[深色模式](screenshots/windows-night.png) · [游戏资源库示例](screenshots/windows-library.png)
+
+双端共用原创星夜横幅，保留黑白钥匙图标。可在「工具与外观 → 主题颜色」切换到「星夜」。安卓首页顶部可打开游戏资源库、封装视频和工具。游戏库已有游戏时，点「添加与设置」可跳到扫描、计时和批量存档备份。
 
 ## 开始使用
 

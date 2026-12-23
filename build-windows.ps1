@@ -9,6 +9,7 @@ $sources = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'windows') -Fil
 $kit = (Resolve-Path -LiteralPath $ArchiveEngineKit).ProviderPath
 $resources = @(
     "/resource:$(Join-Path $PSScriptRoot 'save-formats.txt'),DirectUnzip.SaveFormats"
+    "/resource:$(Join-Path $PSScriptRoot 'android/res/drawable-nodpi/night.png'),DirectUnzip.night.png"
     "/resource:$(Join-Path $PSScriptRoot 'android/res/drawable-nodpi/jiedu.png'),DirectUnzip.jiedu.png"
     "/resource:$(Join-Path $kit 'windows/7z.exe'),DirectUnzip.Engine.x64.7z.exe"
     "/resource:$(Join-Path $kit 'windows/7z.dll'),DirectUnzip.Engine.x64.7z.dll"
