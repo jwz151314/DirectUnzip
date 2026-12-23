@@ -1,0 +1,37 @@
+/* Daily photos use the same slot for a game's artwork and its large banner. */
+:root{
+  --image-night:url("art/179962435.jpg");
+  --image-coast:url("art/11007588.jpg");
+  --image-sunset:url("art/28889862.jpg");
+  --image-wood:url("art/53593907.jpg");
+  --image-pink:url("art/164228977.jpg");
+  --image-fire:url("art/31256362.jpg");
+  --image-video:url("art/3750540.jpg");
+}
+.night{background-image:linear-gradient(90deg,#10122bee,#141832ac 30%,transparent 70%),var(--image-night);background-position:50% 43%;background-size:cover}
+.coast{background-image:var(--image-coast)}
+.sunset{background-image:var(--image-sunset)}
+.wood{background-image:var(--image-wood)}
+.pink{background-image:var(--image-pink)}
+.fire{background-image:var(--image-fire)}
+.picture{background-image:var(--image-video)}
+.cover,.backdrop,.picture{background-position:center;background-size:cover;background-repeat:no-repeat}
+.search{border-radius:11px}
+@media(max-width:900px){
+ .night{background-image:linear-gradient(90deg,#11132be0,transparent 88%),linear-gradient(0deg,#11132985,transparent 70%),var(--image-night)}
+}
+#gallery{width:min(440px,94vw);padding:24px;border-radius:21px;border:1px solid #ffffff22;background:#1c2036;color:#f4f4fd;box-shadow:0 24px 96px #06071799}
+#gallery::backdrop{background:#060817bb;backdrop-filter:blur(6px)}
+#gallery form .heading{margin:0}
+#gallery form button{font-size:26px;width:32px}
+#gallery p{font-size:14px;line-height:1.7;margin:9px 0}
+#gallery a{display:inline;color:#cbc5ff;font-size:13px}
+#gallery select{padding:10px;border:1px solid #ffffff24;color:#eee;background:#14172b;border-radius:10px;width:100%}
+#gallery .line{margin-top:15px;gap:10px}
+#gallery .line>*{font-size:14px;padding:0 9px}
+#gallery .choose{position:relative;display:grid;place-items:center;flex:1}
+#gallery input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+#gallery .choose:focus-within{outline:2px solid #fff}
+#gallery [disabled]{opacity:.55;cursor:default}
+#gallery output{display:block;margin:16px 0;font-size:13px;color:#b9dfdd}
+[hidden]{display:none!important}

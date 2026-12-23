@@ -46,7 +46,6 @@ header{height:46px;gap:15px;margin:9px 0 23px}
 .hero,.picture,.cover,.backdrop,.pick,article{position:relative;overflow:hidden;isolation:isolate}
 .hero{display:flex;align-items:center;height:clamp(245px,31.5vh,370px);background-position:center;background-size:cover}
 .hero:after,.picture:after,.cover:after{content:"";position:absolute;inset:0;pointer-events:none;box-shadow:inset 0 0 0 1px #ffffff21;border-radius:inherit}
-.night{background-image:linear-gradient(90deg,#100f2beb 0%,#1412309c 31%,transparent 64%),url("art/night.png");background-position:50% 41%}
 .intro{padding:0 4.2%;text-shadow:0 2px 10px #13143a6b}
 .over{color:var(--gold);gap:9px;font-weight:600;letter-spacing:1.5px;font-size:14px;margin-bottom:12px}
 .intro p{color:#e0e3ff;font-size:16px;margin-top:12px;letter-spacing:1.1px;display:flex;align-items:center;gap:9px}
@@ -80,12 +79,6 @@ time{width:21%;white-space:pre}
 .gamehero{height:clamp(265px,36vh,390px);background:#141929}
 .backdrop{position:absolute;inset:0;z-index:-2}
 .gamehero:before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(92deg,#0b122cf5,#111d39ad 30%,transparent 62%),linear-gradient(0deg,#1414304a,transparent 43%)}
-.coast{background:url("art/coast.png") 50% 39% /cover}
-.sunset,.wood,.pink,.fire{background-image:url("art/covers.png");background-size:202% 202%}
-.sunset{background-position:0 0}
-.wood{background-position:100% 0}
-.pink{background-position:0 100%}
-.fire{background-position:100% 100%}
 .gamehero h2{font-size:43px;letter-spacing:3px}
 .gamehero p{letter-spacing:.3px;font-size:14px}
 .gamehero p span{margin-left:6px}
@@ -105,10 +98,6 @@ article.selected{box-shadow:0 0 0 2px #a79cfa,0 5px 22px #4b32bb37}
 .pick{display:block;text-align:left;width:100%;padding-bottom:17px}
 .cover{width:100%;height:clamp(156px,22.5vh,245px);border-radius:15px 15px 0 0}
 .cover:hover{filter:brightness(1.06)}
-.cover.coast{background-position:88% 40%}
-.cover:not(.coast),.picture,.backdrop:not(.coast){background-image:none}
-.cover:not(.coast):before,.picture:before,.backdrop:not(.coast):before{content:"";position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);min-width:100%;height:100%;aspect-ratio:1.5;background-image:url("art/covers.png");background-size:202% 202%;background-position:inherit;z-index:-1}
-.picture:before,.backdrop:not(.coast):before{height:auto;width:100%;min-height:100%;top:43%}
 .pick h4,.pick small{margin:14px 15px 0}
 .pick small{margin-top:7px;gap:6px;font-size:13px}
 .heart{position:absolute;top:10px;right:10px;z-index:2;width:31px;height:31px;border-radius:50%;color:white;background:#0c102965;backdrop-filter:blur(8px)}
@@ -143,7 +132,7 @@ footer{border-top:1px solid var(--line);padding-top:22px;margin-top:auto}
 footer .line{font-size:14px;color:var(--muted);gap:7px}
 footer strong{color:#ecebff;font-weight:500}
 footer button{width:100%;margin-top:19px;font-size:16px!important;height:49px!important}
-output{position:fixed;bottom:14%;left:50%;transform:translateX(-50%);background:#393750;color:white;padding:12px 22px;border-radius:15px;font-size:14px;z-index:9;white-space:nowrap;box-shadow:0 5px 24px #0006}
+body>output{position:fixed;bottom:14%;left:50%;transform:translateX(-50%);background:#393750;color:white;padding:12px 22px;border-radius:15px;font-size:14px;z-index:9;white-space:nowrap;box-shadow:0 5px 24px #0006}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 @media(max-width:1120px) and (min-width:901px){
 aside{width:176px;padding-inline:12px}.brand{gap:8px;padding-left:3px}nav a{padding-inline:10px}
@@ -176,7 +165,6 @@ h4,.recent h4{font-size:14px}
 header button svg{width:17px}
 .panel,.hero{border-radius:17px}
 .hero{height:clamp(199px,26vh,263px);align-items:flex-end}
-.night{background-position:88% 50%;background-image:linear-gradient(90deg,#14122dd1,transparent 78%),linear-gradient(0deg,#101128c9,transparent 54%),url("art/night.png")}
 .intro{padding:0 19px 20px;width:100%}
 .over{font-size:12px;margin-bottom:9px;letter-spacing:1px;gap:6px}
 .over svg{width:12px}
@@ -205,7 +193,6 @@ h2,.gamehero h2{font-size:27px;letter-spacing:1px}
 .recent .line{height:clamp(65px,8.7vh,84px)}
 .gamehero{height:clamp(208px,27vh,285px)}
 .gamehero:before{background:linear-gradient(90deg,#0f1833bb,transparent 68%),linear-gradient(0deg,#0d132eba,transparent 57%)}
-.coast{background-position:67% center}
 .gamehero .line{margin-top:21px}
 .tabs{margin:20px 0 15px;gap:5px}
 .tabs button{font-size:15px;gap:5px}
@@ -226,7 +213,6 @@ article{border-radius:13px}
 .source{padding:0;border:0;background:none}
 .preview p{display:none}
 .picture{aspect-ratio:auto;height:clamp(122px,16vh,172px);border-radius:10px}
-.picture:before{top:50%}
 .play{width:40px;height:40px}
 .play svg{width:17px}
 .caption{font-size:12px;padding:15px 12px 9px;gap:6px}

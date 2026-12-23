@@ -47,7 +47,7 @@ const sym=(type,name,action='demo',cls='')=>`<button class="sym ${cls}" data-act
 const tiles=(type,color)=>`<i class="tile ${color}">${icon(type,23)}</i>`
 const sparkle=icon('spark',15,true)
 function frame(){
- const nav=[...screens,'tasks','settings'].map((i,n)=>`<a ${current===n?'aria-current="page"':''} ${n<3?`href="#${i}"`:'data-act="demo"'}>${icon(i,22)}<span>${labels[n]}</span>${n===3?'<b>1</b>':''}</a>`).join('')
+ const nav=[...screens,'tasks','settings'].map((i,n)=>`<a ${current===n?'aria-current="page"':''} ${n<3?`href="#${i}"`:n===4?'data-act="gallery"':'data-act="demo"'}>${icon(i,22)}<span>${labels[n]}</span>${n===3?'<b>1</b>':''}</a>`).join('')
  return `<div class="system mobile"><strong>20:36</strong>${icon('signal',16)}${icon('wifi',17)}${icon('battery',19)}</div>
  <aside><div class="brand"><img src="art/jiedu.png" alt="">解读<sup>2.0</sup></div>
  <nav>${nav}</nav>
@@ -56,7 +56,7 @@ function frame(){
  <header><h1>${current===0?'<span class="mobile">解读</span><span class="desk">首页</span>':labels[current]}</h1>
  ${current===1?`<div class="search">${icon('search',18)}<span>搜索游戏</span></div>${button('plus','添加游戏','primary')}`:
  current===2?button('stack','批量封装','ghost'):
- `<span class="safety">${icon('shield',17)}仅在本机处理</span>${sym('moon','外观','demo','ghost')}`}</header>
+ `<span class="safety">${icon('shield',17)}仅在本机处理</span>${sym('moon','图片与外观','gallery','ghost')}`}</header>
  ${[home,library,video][current]()}</main>`
 }
 function home(){
@@ -106,7 +106,7 @@ function render(){
 addEventListener('hashchange',()=>{render();window.scrollTo(0,0)})
 root.addEventListener('click',event=>{
  const action=event.target.closest('[data-act]')?.dataset.act
- if(!action)return
+ if(!action||action==='gallery')return
  if(action==='pause')paused=!paused
  else if(action==='verify')checked=!checked
  else if(action==='all'||action==='fav')favorite=action==='fav'

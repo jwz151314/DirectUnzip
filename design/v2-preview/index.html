@@ -3,9 +3,23 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; img-src 'self' file:; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; connect-src 'none'; object-src 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; img-src 'self' file: blob:; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; connect-src https://thumb.wikimedia.org; object-src 'none'; base-uri 'none'">
 <title>解读 2.0 · 界面预览</title>
 <link rel="stylesheet" href="style.css">
-</head>
-<body><div id="app"></div><output hidden></output><script src="pages.js"></script></body>
+<link rel="stylesheet" href="gallery.css"></head>
+<body><div id="app"></div><output hidden></output>
+<dialog id="gallery" aria-labelledby="heading">
+<form method="dialog"><div class="heading"><h3 id="heading">图片与外观</h3><button aria-label="关闭">×</button></div></form>
+<button type="button" id="online" role="switch" aria-checked="false" disabled>每日联网换图<i></i></button>
+<p>开启后，预览会在当天首次打开或跨日时从维基共享资源获取照片。14 张精选作品循环展示，只更新未固定的位置。</p>
+<p>图源会收到 IP 地址等常规请求信息。自选图片、文件名和游戏记录留在本机。</p>
+<div class="heading"><label for="position">图片位置</label><a id="credit" href="credits.html" target="_blank" rel="noreferrer">当前图片来源 ↗</a></div>
+<select id="position"></select>
+<div class="line"><label class="choose primary">固定本地图片<input type="file" accept="image/jpeg,image/png,image/webp" disabled></label>
+<button type="button" id="reset" class="ghost" disabled>恢复默认</button></div>
+<output aria-live="polite">仅使用本地图片</output>
+<a href="credits.html" target="_blank" rel="noreferrer">查看全部作者与许可 ↗</a>
+</dialog>
+<script src="pages.js"></script><script src="gallery.js"></script></body>
 </html>
