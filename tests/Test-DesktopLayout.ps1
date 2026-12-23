@@ -71,7 +71,27 @@ function Assert-SettingsTheme($Form, $Palette) {
             $bitmap = [Drawing.Bitmap]::new($check.Width,$check.Height)
             $checked = $check.Checked
             try {
-                $check.Checked = $false
+                # Simulate a recycled paint buffer containing pixels from the previous control.
+                $paint = $check.GetType().GetMethod('OnPaint',$windowFlags)
+                foreach ($state in $true,$false) {
+                    $check.Checked = $state
+                    $graphics = [Drawing.Graphics]::FromImage($bitmap)
+                    $paintArgs = [Windows.Forms.PaintEventArgs]::new($graphics,$check.ClientRectangle)
+                    try {
+                        $graphics.Clear([Drawing.Color]::Magenta)
+                        $paint.Invoke($check,@($paintArgs))
+                    } finally { $paintArgs.Dispose(); $graphics.Dispose() }
+                    if ($bitmap.GetPixel(0,0).ToArgb() -ne $surface) {
+                        throw "Previous frame visible underneath $label (checked=$state)"
+                    }
+                    for ($y = 0; $y -lt $bitmap.Height; $y++) {
+                        for ($x = 0; $x -lt $bitmap.Width; $x++) {
+                            if ($bitmap.GetPixel($x,$y).ToArgb() -eq [Drawing.Color]::Magenta.ToArgb()) {
+                                throw "Stale pixel under $label at $x,$y"
+                            }
+                        }
+                    }
+                }
                 $check.DrawToBitmap($bitmap,$check.ClientRectangle)
                 $center = [int](8*$check.DeviceDpi/96)
                 if ($bitmap.GetPixel($center,[int]($check.Height/2)).ToArgb() -ne $field) {

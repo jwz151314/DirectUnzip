@@ -22,6 +22,9 @@ namespace DirectUnzip
         {
             if(SystemInformation.HighContrast) {base.OnPaint(e);return;}
             var g=e.Graphics;
+            // A transparent parent may leave another control's pixels in the shared buffer.
+            // Restore the whole row before painting the check mark and its text.
+            AppTheme.PaintUnder(this,g);
             bool banner=ForeColor==Color.White;
             float u=DeviceDpi/96f;
             float side=Math.Min(14*u,Height-2);
