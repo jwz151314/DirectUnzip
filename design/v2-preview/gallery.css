@@ -35,3 +35,5 @@
 #gallery [disabled]{opacity:.55;cursor:default}
 #gallery output{display:block;margin:16px 0;font-size:13px;color:#b9dfdd}
 [hidden]{display:none!important}
+#collection{margin:6px 0 14px}
+#gallery{overflow-y:auto;max-height:92dvh}

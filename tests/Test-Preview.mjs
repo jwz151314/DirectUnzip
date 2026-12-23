@@ -21,9 +21,12 @@ try {
  ws=new WebSocket(targets.find(t=>t.type==='page').webSocketDebuggerUrl)
  await new Promise(resolve=>ws.onopen=resolve)
  const pending=new Map()
+ const imagesLoading=new Set()
  let seq=0
  ws.onmessage=e=>{
-   const {id,error,result}=JSON.parse(e.data)
+   const {id,error,result,method,params}=JSON.parse(e.data)
+   if(method==='Network.requestWillBeSent' && params.type==='Image')imagesLoading.add(params.requestId)
+   if(method==='Network.loadingFinished' || method==='Network.loadingFailed')imagesLoading.delete(params.requestId)
    if(!pending.has(id))return
    const {resolve,reject}=pending.get(id)
    pending.delete(id)
@@ -42,6 +45,7 @@ try {
    assert(!data.exceptionDetails,JSON.stringify(data.exceptionDetails))
    return data.result.value
  }
+ await send('Network.enable')
  await send('Page.enable')
  await send('Page.navigate',{url:new URL('index.html',base).href})
  for(let i=0;i<80;i++){
@@ -50,6 +54,21 @@ try {
  }
  assert(await run("!!document.querySelector('main')"),'Preview failed to initialize')
  await run(`Promise.all(['jiedu.png',...sources.slice(0,7).map(s=>s.id+'.jpg')].map(name=>{const img=new Image();img.src='art/'+name;return img.decode()}))`)
+ await until("document.querySelector('#online')?.disabled===false")
+ assert(await run("online.ariaChecked==='false' && !performance.getEntriesByType('resource').some(r=>r.name.startsWith('https:'))"))
+ assert(await run("illustrations.length===10 && new Set(illustrations.map(s=>s.url)).size===10 && illustrations.every(s=>new URL(s.url).origin==='https://gakaisozai.up.seesaa.net')"))
+ if(process.argv.includes('--art')){
+   // Pin the calendar for repeatable screenshots, but load the real, credited backgrounds.
+   await run(`window.RealDate=Date
+     window.Date=class extends RealDate{constructor(...a){super(...(a.length?a:[2026,10,19]))}}
+     collection.value='art'
+     collection.onchange()`)
+   await run("online.onclick()")
+   await until("!gallery.querySelector('output').textContent.includes('正在更新')",1250)
+   assert.equal(await run("gallery.querySelector('output').textContent"),'今天的图片已就绪')
+   assert(await run("slots.every((key,i)=>document.documentElement.style.getPropertyValue('--image-'+key).includes(illustrations[(6+i)%10].url))"))
+   assert(await run("!performance.getEntriesByType('resource').some(r=>r.name.includes('wikimedia.org'))"))
+ }
  const pages=['home','game','film']
  const out=fileURLToPath(new URL('shots/',base))
  if(process.argv.includes('--render'))mkdirSync(out,{recursive:true})
@@ -71,6 +90,10 @@ try {
      assert.deepEqual(status.clipped,[])
      if(os && !(os==='android'&&page==='game'))assert(status.bottom<=status.fold,'Content below fold')
      if(os && process.argv.includes('--render')){
+       // Loading a scene as a CSS background can take longer than its Image preload.
+       for(let attempt=0;imagesLoading.size && attempt<300;attempt++)await new Promise(resolve=>setTimeout(resolve,100))
+       assert.equal(imagesLoading.size,0,'Waiting for background images')
+       await run('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))')
        const shot=await send('Page.captureScreenshot',{format:'png',fromSurface:true})
        writeFileSync(join(out,os+'-'+page+'.png'),Buffer.from(shot.data,'base64'))
      }
@@ -86,8 +109,11 @@ try {
    }
    throw Error('Timed out waiting for '+condition+' / '+await run("document.querySelector('#gallery output')?.textContent"))
  }
- await until("document.querySelector('#online')?.disabled===false")
- assert(await run("online.ariaChecked==='false' && !performance.getEntriesByType('resource').some(r=>r.name.startsWith('https:'))"))
+ if(process.argv.includes('--art')){
+   await run("online.onclick()")
+   await run("window.Date=RealDate;collection.value='photo';collection.onchange()")
+   console.log('Live illustrated gallery verified')
+ }
  assert(await run("sources.length===14 && new Set(sources.map(s=>s.id)).size===14 && sources.every(s=>new URL(s.url).origin==='https://thumb.wikimedia.org')"))
  await run(`document.querySelector('nav [data-act="gallery"]').click()`)
  assert(await run("gallery.open && gallery.scrollWidth===gallery.clientWidth"))
@@ -135,6 +161,29 @@ try {
  await until("gallery.querySelector('output').textContent==='今天的图片已就绪'")
  assert.equal(await run('retryCount'),8)
  await run('online.onclick()')
+ // Exercise the actual Image loader using local fixtures, including a source swap mid-request.
+ await run(`window.Date=class extends OldDate{constructor(...a){super(...(a.length?a:[2027,0,5]))}}
+   illustrations.forEach((s,i)=>s.url='art/'+sources[i%7].id+'.jpg?fixture='+i)
+   window.selectCollection=value=>{collection.value=value;return collection.onchange()}
+   window.countBefore=calls.length
+   selectCollection('art')`)
+ await run("choosePhoto()")
+ assert(await run("!prop('video').includes('fixture') && calls.length===countBefore"))
+ await run("fixed=prop('night');online.onclick()")
+ await until("gallery.querySelector('output').textContent==='今天的图片已就绪'")
+ assert(await run("prop('night')===fixed && prop('video').includes('fixture') && calls.length===countBefore"))
+ await run("window.firstScene=prop('video');window.Date=class extends OldDate{constructor(...a){super(...(a.length?a:[2027,0,6]))}};window.dispatchEvent(new Event('online'))")
+ await until("prop('video')!==firstScene")
+ assert(await run("prop('night')===fixed && prop('video').includes('fixture')"))
+ await run("window.Date=OldDate;selectCollection('photo')")
+ await until("prop('video').includes('blob:')")
+ await run("selectCollection('art');selectCollection('photo')")
+ await until("gallery.querySelector('output').textContent==='今天的图片已就绪'")
+ assert(await run("prop('night')===fixed && prop('video').includes('blob:')"))
+ await run("online.onclick()")
+ await run("document.querySelector('#reset').onclick()")
+ assert(await run("slots.every(k=>prop(k).includes('art/')&&!prop(k).includes('fixture'))"))
+ if(!process.argv.includes('--art'))assert(await run("!performance.getEntriesByType('resource').some(r=>r.name.startsWith('https:'))"))
  if(process.argv.includes('--live')){
    // Clear only the synthetic images in this isolated incognito test session.
    await run("new Promise((resolve,reject)=>{const r=indexedDB.open('directunzip-v2-photos');r.onsuccess=()=>{const tx=r.result.transaction('images','readwrite');tx.objectStore('images').clear();tx.oncomplete=()=>{r.result.close();resolve(true)};tx.onabort=reject}})")

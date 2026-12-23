@@ -59,16 +59,31 @@ const sources = [
   }
 ]
 
+const illustrations=[
+ '01247252N000000000/129748281975116125626_BG32a_1280.jpg',
+ '01247252N000000000/129759443286316331748_BG41c_1280.jpg',
+ 'image/BG000b02_1920.jpg',
+ '01247252N000000003/151351867304205811177_BG560a_1280.jpg',
+ '01247252N000000002/139487826486767136226_BG40b_800.jpg',
+ '01247252N000000001/131877273828913216142_BG04a_1280.jpg',
+ 'image/BG630b_2560.jpg',
+ '01247252N000000001/131877275613213216144_BG05a_1280.jpg',
+ '01247252N000000000/131864956359213108222_BG25b_1280.jpg',
+ '01247252N000000000/129770742074316332150_BG42d_1280.jpg'
+].map((path,i)=>({id:'scene'+i,url:'https://gakaisozai.up.seesaa.net/'+path}))
+
 function setupGallery(){
 const dialog=document.querySelector('#gallery')
 const state=dialog.querySelector('output')
 const enable=dialog.querySelector('#online')
-const picker=dialog.querySelector('select')
+const picker=dialog.querySelector('#position')
+const collection=dialog.querySelector('#collection')
 const file=dialog.querySelector('input')
 const remove=dialog.querySelector('#reset')
 const credit=dialog.querySelector('#credit')
 const labels=['首页','海风来信','黄昏列车','萤火之森的灯','樱色约定','夏夜花火','视频预览']
-const current=new Map(),custom=new Map(),daily=new Map()
+const current=new Map(),custom=new Map(),photos=new Map(),scenes=new Map()
+let daily=photos
 let controller, busy=false, lastAttempt=0
 function day(){
  const d=new Date()
@@ -112,7 +127,9 @@ function paint(key){
  const seed=sources[slots.indexOf(key)]
  const next=active || {id:seed.id,url:'art/'+seed.id+'.jpg'}
  current.set(key,next)
- document.documentElement.style.setProperty('--image-'+key,'url("'+next.url+'")')
+ // Keep a local layer visible while the browser loads the remote CSS background.
+ const fallback=next.url.startsWith('https:')?',url("art/'+seed.id+'.jpg")':''
+ document.documentElement.style.setProperty('--image-'+key,'url("'+next.url+'")'+fallback)
  if(picker.value===key)selection()
 }
 async function decode(blob){
@@ -125,6 +142,26 @@ async function decode(blob){
   if(img.naturalWidth*img.naturalHeight>24000000)throw Error('图片尺寸过大')
   return url
  }catch(e){URL.revokeObjectURL(url);throw e}
+}
+// The artist permits direct display. Load as an image without reading or exporting its pixels.
+function loadScene(source,signal){
+ return new Promise((resolve,reject)=>{
+  const img=new Image()
+  const cancel=()=>{finish(false);img.removeAttribute('src')}
+  const timer=setTimeout(cancel,15000)
+  function finish(ok){
+   img.onload=img.onerror=null
+   clearTimeout(timer)
+   signal.removeEventListener('abort',cancel)
+   if(ok)resolve(img)
+   else reject(Error('场景暂不可用'))
+  }
+  img.referrerPolicy='no-referrer'
+  img.onload=()=>finish(img.naturalWidth>0)
+  img.onerror=()=>finish(false)
+  signal.addEventListener('abort',cancel,{once:true})
+  img.src=source.url
+ })
 }
 async function fetchPhoto(source,signal){
  try{
@@ -167,6 +204,8 @@ function updateLabel(){
 async function refresh(force=false){
  if(enable.ariaChecked!=='true'||busy)return
  const today=day()
+ const art=daily===scenes
+ const pool=art?illustrations:sources
  const required=slots.filter(key=>!custom.has(key)&&daily.get(key)?.day!==today)
  if(!required.length){state.textContent='今天的图片已就绪';return}
  if(!force && Date.now()-lastAttempt<3600000)return
@@ -180,18 +219,19 @@ async function refresh(force=false){
   for(const key of required){
    if(signal.aborted)return
    if(custom.has(key))continue
-   const source=sources[(today+slots.indexOf(key))%sources.length]
+   const source=pool[(today+slots.indexOf(key))%pool.length]
    try{
-    const blob=await fetchPhoto(source,signal)
-    const url=await decode(blob)
-    if(signal.aborted || custom.has(key)){URL.revokeObjectURL(url);continue}
+    const blob=art?null:await fetchPhoto(source,signal)
+    const image=art?await loadScene(source,signal):null
+    const url=image?image.src:await decode(blob)
+    if(signal.aborted || custom.has(key)){if(!art)URL.revokeObjectURL(url);continue}
     const old=daily.get(key)
     const item={day:today,id:source.id,blob}
-    daily.set(key,{...item,url})
+    daily.set(key,{...item,url,image})
     paint(key)
-    if(old)URL.revokeObjectURL(old.url)
+    if(old&&!art)URL.revokeObjectURL(old.url)
     consecutive=0
-    if(!await put('daily-'+key,item))saved=false
+    if(!art&&!await put('daily-'+key,item))saved=false
    }catch{
     failed=true
     if(signal.aborted || ++consecutive===2)break
@@ -217,23 +257,33 @@ async function init(){
  slots.forEach((key,i)=>picker.add(new Option(labels[i],key)))
  const online=await get('allow')
  await Promise.all(slots.map(async key=>{
-  for(const [prefix,map] of [['custom',custom],['daily',daily]]){
+  for(const [prefix,map] of [['custom',custom],['daily',photos]]){
    const item=await get(prefix+'-'+key)
    if(item && (map===custom || sources.some(s=>s.id===item.id))){
     try{map.set(key,{...item,url:await decode(item.blob)})}catch{}
    }
   }
  }))
- toggle(online===true)
+ if(online==='art'){
+  collection.value='art'
+  daily=scenes
+ }
+ toggle(online===true || online==='art')
+ collection.disabled=false
  selection()
  enable.disabled=false
  file.disabled=false
 }
 picker.onchange=selection
-enable.onclick=async()=>{
- const on=enable.ariaChecked!=='true'
+collection.onchange=()=>{
+ controller?.abort()
+ daily=collection.value==='art'?scenes:photos
+ return setOnline(enable.ariaChecked==='true')
+}
+enable.onclick=()=>setOnline(enable.ariaChecked!=='true')
+async function setOnline(on){
  toggle(on)
- if(!await put('allow',on))state.textContent='此浏览器无法保存开关，本次选择仅在当前页面生效。'
+ if(!await put('allow',on && (daily===scenes?'art':true)))state.textContent='此浏览器无法保存开关，本次选择仅在当前页面生效。'
 }
 file.onchange=async()=>{
  const key=picker.value,blob=file.files[0]
