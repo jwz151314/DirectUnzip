@@ -37,7 +37,7 @@ namespace DirectUnzip
             Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = false, ShowItemToolTips = true
         };
         private readonly TextBox destination = new TextBox { ReadOnly = true, AccessibleName = "输出目录" };
-        private readonly CheckBox nested = new CheckBox { Text = "多层解压", Width = 92, Height = 34 };
+        private readonly CheckBox nested = new ThemeCheckBox { Text = "多层解压", Width = 92, Height = 34 };
         private readonly Button folder = new ActionButton { Text = "选择目录…" };
         private readonly Button start = new ActionButton { Text = "开始解压", Width = 102 };
         private readonly Button retry = new ActionButton { Text = "输入解压码…", Width = 122 };

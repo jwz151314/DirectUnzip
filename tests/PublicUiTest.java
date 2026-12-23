@@ -126,6 +126,34 @@ public class PublicUiTest {
         assertFalse(find("打开压缩包").isShown());
     }
 
+    @Test public void nightToolButtonsAndChecksUseTheSameTheme() {
+        find("深色模式").performClick();
+        measurePage(360);
+        for(String label:new String[]{"高级设置","整理与历史","完整性检测","本地密码本"}) {
+            Button button=(Button)find(label);
+            android.graphics.drawable.RippleDrawable background=
+                    (android.graphics.drawable.RippleDrawable)button.getBackground();
+            android.graphics.drawable.GradientDrawable mask=(android.graphics.drawable.GradientDrawable)
+                    background.findDrawableByLayerId(android.R.id.mask);
+            assertTrue(label,mask.getCornerRadius()>0);
+            boolean enabled=button.isEnabled();
+            for(int state=0;state<3;state++) {
+                button.setEnabled(state!=2);
+                button.setPressed(state==1);
+                android.graphics.drawable.GradientDrawable surface=(android.graphics.drawable.GradientDrawable)
+                        background.getDrawable(0).getCurrent();
+                assertEquals(label,mask.getCornerRadius(),surface.getCornerRadius(),0.01f);
+                assertNotEquals(label,android.graphics.Color.WHITE,surface.getColor().getDefaultColor());
+            }
+            button.setEnabled(enabled);
+        }
+        for(String label:new String[]{"显示","自动解压内层包"}) {
+            CheckBox check=(CheckBox)find(label);
+            assertEquals(label,app.MUTED,check.getButtonTintList().getDefaultColor());
+            check.setEnabled(false);
+            assertEquals(label,app.MUTED,check.getCurrentTextColor());
+        }
+    }
     @Test public void home() {
         assertEquals("cn.directunzip.publicapp",app.getPackageName());
         app.code.setText("kept");

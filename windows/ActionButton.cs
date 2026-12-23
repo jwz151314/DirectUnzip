@@ -13,7 +13,7 @@ namespace DirectUnzip
         bool over,down;
         internal ActionButton()
         {
-            SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|
+            SetStyle(ControlStyles.Opaque|ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|
                 ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
             Cursor=Cursors.Hand;
             frames.Tick+=delegate {
@@ -69,24 +69,48 @@ namespace DirectUnzip
         }
         protected override void Dispose(bool disposing) {if(disposing) frames.Dispose();base.Dispose(disposing);}
 
-        protected override void OnPaintBackground(PaintEventArgs e)
+        private void DrawSetting(Graphics g,Color ink)
         {
-            if (Parent==null) {base.OnPaintBackground(e);return;}
-            var saved=e.Graphics.Save();
-            e.Graphics.TranslateTransform(-Left,-Top);
-            using (var args=new PaintEventArgs(e.Graphics,Bounds)) InvokePaintBackground(Parent,args);
-            e.Graphics.Restore(saved);
+            using(var pen=new Pen(ink,1.45f)) {
+                pen.LineJoin=LineJoin.Round;
+                pen.StartCap=pen.EndCap=LineCap.Round;
+                if(Text=="高级设置") {
+                    for(int i=0;i<3;i++) {
+                        int x=i==1?9:4,y=i*5-5;
+                        g.DrawLine(pen,0,y,x-2,y);
+                        g.DrawEllipse(pen,x-1.6f,y-1.6f,3.2f,3.2f);
+                        g.DrawLine(pen,x+2,y,13,y);
+                    }
+                } else if(Text=="整理与历史") {
+                    g.DrawArc(pen,1,-6,12,12,218,294);
+                    g.DrawLines(pen,new[]{new Point(1,-6),new Point(1,-3),new Point(4,-3)});
+                    g.DrawLines(pen,new[]{new Point(7,-3),new Point(7,0),new Point(10,2)});
+                } else if(Text=="完整性检测") {
+                    g.DrawPolygon(pen,new[]{new Point(1,-5),new Point(7,-7),new Point(13,-5),
+                        new Point(12,3),new Point(7,7),new Point(2,3)});
+                    g.DrawLines(pen,new[]{new Point(4,0),new Point(6,2),new Point(10,-2)});
+                } else {
+                    g.DrawEllipse(pen,6,-6,7,7);
+                    g.DrawLine(pen,7,0,1,6);
+                    g.DrawLine(pen,1,6,4,6);
+                    g.DrawLine(pen,4,3,6,3);
+                }
+            }
         }
         protected override void OnPaint(PaintEventArgs e)
         {
-            if (Width<12 || Height<12) return;
             var g=e.Graphics;
+            AppTheme.PaintUnder(this,g);
+            if (Width<12 || Height<12) return;
             g.SmoothingMode=SmoothingMode.AntiAlias;
             float scale=DeviceDpi/96f;
             float inset=press*1.7f*scale;
-            var bounds=new RectangleF(0.7f+inset,0.7f+inset,Width-1.4f-2*inset,Height-2.4f-2*inset);
+            var bounds=new RectangleF(1f+inset,1f+inset,Width-2f-2*inset,Height-2f-2*inset);
+            if(bounds.Width<2 || bounds.Height<2) return;
             bool primary=Enabled && BackColor==AppTheme.Accent;
+            bool setting=Text=="高级设置" || Text=="整理与历史" || Text=="完整性检测" || Text=="本地密码本";
             Color fill=Enabled?BackColor:AppTheme.Field;
+            if(setting) fill=AppTheme.Blend(AppTheme.Surface,AppTheme.Tint,AppTheme.Dark?.32f:.37f);
             Color edge=AppTheme.Border;
             if (Enabled) {
                 fill=AppTheme.Blend(fill,primary?Color.White:AppTheme.Accent,hover*0.11f);
@@ -123,13 +147,14 @@ namespace DirectUnzip
                 TextFormatFlags.NoPadding|TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine).Width;
             bool play=Text=="启动游戏",add=Text=="添加游戏",folder=Text=="选择文件…" || Text=="选择目录…";
             bool config=Text=="工具与外观",moon=Text=="浅色模式" || Text=="深色模式",video=Text=="封装成视频…";
-            if ((play || add || folder || config || moon || video || Text=="游戏资源库") && text.Width>width+30*scale) {
+            if ((setting || play || add || folder || config || moon || video || Text=="游戏资源库") && text.Width>width+30*scale) {
                 float x=text.Left+(text.Width-width-21*scale)/2f,y=text.Top+text.Height/2f;
                 var save=g.Save();
                 g.TranslateTransform(x,y);
                 g.ScaleTransform(scale,scale);
                 using(var icon=new SolidBrush(ink)) {
-                    if(moon) {
+                    if(setting) DrawSetting(g,Enabled?(AppTheme.Dark?Color.FromArgb(189,183,255):AppTheme.Accent):ink);
+                    else if(moon) {
                         icon.Color=ink;
                         g.FillEllipse(icon,0,-6,12,12);
                         if(Text=="深色模式") {icon.Color=fill;g.FillEllipse(icon,4,-8,10,10);}

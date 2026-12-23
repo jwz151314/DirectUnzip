@@ -36,6 +36,52 @@ function Assert-ControlsFit($Window, [string[]]$Labels) {
     }
 }
 
+function Assert-SettingsTheme($Form, $Palette) {
+    $flags = [Reflection.BindingFlags]'Static,NonPublic'
+    $surface = $Palette.GetProperty('Surface',$flags).GetValue($null,$null).ToArgb()
+    $field = $Palette.GetProperty('Field',$flags).GetValue($null,$null).ToArgb()
+    $controls = @(Get-Controls $Form | Where-Object Visible)
+    foreach ($label in '高级设置','整理与历史','完整性检测','本地密码本') {
+        $button = $controls | Where-Object Text -CEQ $label | Select-Object -First 1
+        if (!$button) { throw "Missing tool button $label" }
+        $bitmap = [Drawing.Bitmap]::new($button.Width,$button.Height)
+        $enabled = $button.Enabled
+        try {
+            foreach ($state in 'normal','pressed','disabled') {
+                $button.Enabled = $state -ne 'disabled'
+                if ($state -eq 'pressed') {
+                    $key = [Windows.Forms.KeyEventArgs]::new([Windows.Forms.Keys]::Space)
+                    $button.GetType().GetMethod('OnKeyDown',$windowFlags).Invoke($button,@($key))
+                }
+                $button.DrawToBitmap($bitmap,$button.ClientRectangle)
+                foreach ($x in 0,1,($bitmap.Width-1)) {
+                    foreach ($y in 0,1,($bitmap.Height-1)) {
+                        if ($bitmap.GetPixel($x,$y).ToArgb() -ne $surface) {
+                            throw "Exposed corner on $label ($state) at $x,$y"
+                        }
+                    }
+                }
+            }
+        } finally { $button.Enabled = $enabled; $bitmap.Dispose() }
+    }
+    if (![Windows.Forms.SystemInformation]::HighContrast) {
+        foreach ($label in '显示密码','自动解压内层包（视频沿用本次解压码）') {
+            $check = $controls | Where-Object Text -CEQ $label | Select-Object -First 1
+            if (!$check) { throw "Missing check box $label" }
+            $bitmap = [Drawing.Bitmap]::new($check.Width,$check.Height)
+            $checked = $check.Checked
+            try {
+                $check.Checked = $false
+                $check.DrawToBitmap($bitmap,$check.ClientRectangle)
+                $center = [int](8*$check.DeviceDpi/96)
+                if ($bitmap.GetPixel($center,[int]($check.Height/2)).ToArgb() -ne $field) {
+                    throw "Check box does not use the field colour on $label"
+                }
+            } finally { $check.Checked = $checked; $bitmap.Dispose() }
+        }
+    }
+}
+
 function Save-Preview($Window, [string]$Name) {
     if (!$PreviewDir) { return }
     [IO.Directory]::CreateDirectory($PreviewDir) > $null
@@ -523,9 +569,11 @@ try {
             $initial = $palette.GetField('Dark', $static).GetValue($null)
             $original = $form.BackColor
             $mode.Invoke($null, @($form, !$initial))
+            if ($public) { Assert-SettingsTheme $form $palette }
             if ($form.BackColor -eq $original) { throw 'The theme switch did not change the window background.' }
             if ($public) { Save-Preview $form 'windows-alternate.png' }
             $mode.Invoke($null, @($form, $initial))
+            if ($public) { Assert-SettingsTheme $form $palette }
             if ($form.BackColor -ne $original) { throw 'The original theme could not be restored.' }
             if ($public) {
                 Save-Preview $form 'windows-public.png'
@@ -534,6 +582,15 @@ try {
                     $limits.StartPosition = 'Manual'
                     $limits.Location = $form.Location
                     $limits.Show($form)
+                    $ink = $palette.GetProperty('Ink',$static).GetValue($null,$null)
+                    $field = $palette.GetProperty('Field',$static).GetValue($null,$null)
+                    if ($limits.ForeColor -ne $ink) { throw 'Settings labels must use the theme text colour.' }
+                    foreach ($inputField in $limits.Controls) {
+                        if (($inputField -is [Windows.Forms.NumericUpDown] -or $inputField -is [Windows.Forms.ComboBox]) -and
+                            ($inputField.BackColor -ne $field -or $inputField.ForeColor -ne $ink)) {
+                            throw 'Settings inputs must follow the current theme.'
+                        }
+                    }
                     Assert-ControlsFit $limits @('内层累计解压上限（GiB）','普通内层包深度（1–64）','同密码视频深度（1–64）',
                         '解除内层容量限制，仍检查磁盘空间','解压模式','视频封装断点续传（8 MiB 起，关闭更快）','清除断点','保存','关于与开源许可')
                     $mode = $limits.Controls | Where-Object { $_ -is [Windows.Forms.ComboBox] }

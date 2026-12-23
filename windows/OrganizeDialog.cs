@@ -60,7 +60,7 @@ namespace DirectUnzip
 
         private CheckBox Option(string label, bool value)
         {
-            return new CheckBox { Text = label, AutoSize = true, Checked = value, Anchor = AnchorStyles.Left };
+            return new ThemeCheckBox { Text = label, AutoSize = true, Checked = value, Anchor = AnchorStyles.Left };
         }
     }
 }

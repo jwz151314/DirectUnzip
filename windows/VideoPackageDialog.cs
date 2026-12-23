@@ -16,7 +16,7 @@ namespace DirectUnzip
         private readonly TextBox coverPath = new TextBox { ReadOnly = true };
         private readonly TextBox outputPath = new TextBox { ReadOnly = true };
         private readonly TextBox password = new TextBox { UseSystemPasswordChar = true };
-        private readonly CheckBox showPassword = new CheckBox { Text = "显示解压码", AutoSize = true };
+        private readonly CheckBox showPassword = new ThemeCheckBox { Text = "显示解压码", AutoSize = true };
         private readonly Button pickSource = new ActionButton { Text = "选择文件…" };
         private readonly Button pickSourceFolder = new ActionButton { Text = "选择文件夹…" };
         private readonly Button pickCover = new ActionButton { Text = "选择视频…" };
@@ -26,19 +26,19 @@ namespace DirectUnzip
         private readonly Button close = new ActionButton { Text = "关闭", Width = 82 };
         private readonly Button openFolder = new ActionButton { Text = "打开输出目录", Width = 122 };
         private readonly Label status = new Label();
-        private readonly ProgressBar progress = new ProgressBar { Maximum = 100 };
+        private readonly ThemeProgress progress = new ThemeProgress { Maximum = 100 };
         private CancellationTokenSource operation;
         private bool closeAfterOperation;
         private string result;
         private readonly List<string> inputs = new List<string>();
         private readonly List<string> videos = new List<string>();
-        private readonly CheckBox separate = new CheckBox { Text = "分别生成视频", AutoSize = true };
+        private readonly CheckBox separate = new ThemeCheckBox { Text = "分别生成视频", AutoSize = true };
         private readonly Button clear = new ActionButton { Text = "清空来源", Width = 94 };
         private string verificationCode;
-        private readonly CheckBox resume = new CheckBox { Text = "断点续传", AutoSize = true,
+        private readonly CheckBox resume = new ThemeCheckBox { Text = "断点续传", AutoSize = true,
             Checked = PublicTransfers.Current.Resume, AccessibleDescription = "关闭时直接写入更快，中断后需要重新开始。" };
-        private readonly CheckBox autoVerify = new CheckBox { Text = "自动校验", AutoSize = true, Checked = true };
-        private readonly ComboBox split = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 155 };
+        private readonly CheckBox autoVerify = new ThemeCheckBox { Text = "自动校验", AutoSize = true, Checked = true };
+        private readonly ComboBox split = new ThemeComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 155 };
         private readonly Button estimate = new ActionButton { Text = "估算大小与时间", Width = 132, Height = 32 };
 
         internal VideoPackageDialog(string initialSource, string initialVideo)

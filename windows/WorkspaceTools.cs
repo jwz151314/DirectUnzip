@@ -14,13 +14,13 @@ namespace DirectUnzip
         readonly Button library = new ActionButton { Text="游戏资源库" }, tools = new ActionButton { Text="工具与外观" };
         Form floating;
         Label miniText;
-        ProgressBar miniBar;
+        ThemeProgress miniBar;
         void ShowFloat()
         {
             floating = new Form { Text="解读 · 解压进度", TopMost=true, ShowInTaskbar=false, StartPosition=FormStartPosition.CenterParent,
                 FormBorderStyle=FormBorderStyle.FixedToolWindow, ClientSize=new Size(340,64), BackColor=AppTheme.Surface, Padding=new Padding(12) };
             miniText=AppTheme.Label("");
-            miniBar=new ProgressBar { Dock=DockStyle.Bottom, Height=8 };
+            miniBar=new ThemeProgress { Dock=DockStyle.Bottom, Height=8 };
             floating.Controls.Add(miniText); floating.Controls.Add(miniBar);
             floating.Show();
             Form window=floating;

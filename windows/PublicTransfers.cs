@@ -121,7 +121,19 @@ namespace DirectUnzip
     {
         private static NumericUpDown Number(int value, int max, int top)
         {
-            return new NumericUpDown { Minimum = 1, Maximum = max, Value = value, Left = 296, Top = top, Width = 112 };
+            var field = new NumericUpDown { BackColor=AppTheme.Field, ForeColor=AppTheme.Ink, BorderStyle=BorderStyle.FixedSingle, Minimum = 1, Maximum = max, Value = value, Left = 296, Top = top, Width = 112 };
+            foreach (Control child in field.Controls)
+            {
+                if (child is TextBox) continue;
+                child.Paint += delegate(object sender, PaintEventArgs e) {
+                    var spin = (Control)sender;
+                    using (var brush = new SolidBrush(AppTheme.Field))
+                        e.Graphics.FillRectangle(brush, spin.ClientRectangle);
+                    ThemeComboBox.DrawArrow(e.Graphics, spin.Width/2, spin.Height/4, -1);
+                    ThemeComboBox.DrawArrow(e.Graphics, spin.Width/2, 3*spin.Height/4, 1);
+                };
+            }
+            return field;
         }
 
         internal TransferSettingsDialog()
@@ -133,16 +145,17 @@ namespace DirectUnzip
             Font = new Font("Microsoft YaHei UI", 9.5f);
             AutoScaleMode = AutoScaleMode.Font;
             ClientSize = new Size(432, 434);
-            BackColor = AppTheme.Field;
+            BackColor = AppTheme.Surface;
+            ForeColor = AppTheme.Ink;
             var current = PublicTransfers.Current;
             var size = Number(current.GiB, 1048576, 20);
             var depth = Number(current.Depth, 64, 98);
             var video = Number(current.VideoDepth, 64, 138);
-            var unlimited = new CheckBox { Text = "解除内层容量限制，仍检查磁盘空间", Checked = current.Unlimited,
+            var unlimited = new ThemeCheckBox { Text = "解除内层容量限制，仍检查磁盘空间", Checked = current.Unlimited,
                 AutoSize = true, Left = 22, Top = 58 };
             size.Enabled = !unlimited.Checked;
             unlimited.CheckedChanged += delegate { size.Enabled = !unlimited.Checked; };
-            var mode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Left = 142, Top = 177,
+            var mode = new ThemeComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Left = 142, Top = 177,
                 Width = 266, AccessibleName = "解压模式" };
             mode.Items.AddRange(new object[] { "极速模式", "稳定模式", "智能模式" });
             mode.SelectedIndex = current.Mode;
@@ -154,7 +167,7 @@ namespace DirectUnzip
             };
             mode.SelectedIndexChanged += explain;
             explain(null, EventArgs.Empty);
-            var resume = new CheckBox { Text = "视频封装断点续传（8 MiB 起，关闭更快）", Checked = current.Resume,
+            var resume = new ThemeCheckBox { Text = "视频封装断点续传（8 MiB 起，关闭更快）", Checked = current.Resume,
                 AutoSize = true, Left = 22, Top = 254 };
             var save = new ActionButton { Text = "保存", Left = 310, Top = 380, Size = new Size(98, 36) };
             var clear = new ActionButton { Text = "清除断点", Left = 22, Top = 380, Size = new Size(118, 36) };
@@ -173,7 +186,7 @@ namespace DirectUnzip
             var about = new ActionButton { Text = "关于与开源许可", Left = 22, Top = 340, Size = new Size(160, 32) };
             AppTheme.StyleButton(about);
             about.Click += delegate {
-                MessageBox.Show(this, "解读 1.26.1\r\n\r\n本项目原创代码采用 GPL-3.0-only。\r\n"
+                MessageBox.Show(this, "解读 "+typeof(MainForm).Assembly.GetName().Version.ToString(3)+"\r\n\r\n本项目原创代码采用 GPL-3.0-only。\r\n"
                     + "独立解压组件 7-Zip 26.06 © Igor Pavlov，含 LGPL、BSD 和 unRAR 相关条款。\r\n"
                     + "组件源码与许可见程序内嵌的 SourceAndLicenses.zip 和源码仓库 licenses 目录。\r\n"
                     + "文件和解压码在本机处理。请只打开可信来源的文件。", "关于与开源许可");

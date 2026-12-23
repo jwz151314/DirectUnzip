@@ -47,7 +47,7 @@ namespace DirectUnzip
         readonly Label empty=new Label { Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleCenter,
             ForeColor=AppTheme.Muted,BackColor=AppTheme.Field,Text="还没有添加游戏\r\n\r\n选择游戏文件夹，或批量扫描总目录" };
         readonly Label count=AppTheme.Label("我的游戏",true);
-        readonly CheckBox immediate=new CheckBox { Text="添加后立即启动",Dock=DockStyle.Fill,
+        readonly CheckBox immediate=new ThemeCheckBox { Text="添加后立即启动",Dock=DockStyle.Fill,
             ForeColor=Color.White,BackColor=Color.Transparent,Margin=new Padding(5,0,0,0) };
         readonly Button[] commands=new Button[16];
         bool busy,playing;

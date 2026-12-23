@@ -10,7 +10,7 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("解读")]
 [assembly: System.Reflection.AssemblyDescription("在 Windows 上解压 ZIP、RAR、7z 和 MP4 内嵌 ZIP")]
-[assembly: System.Reflection.AssemblyVersion("1.29.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.29.1.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2")]
 
 namespace DirectUnzip
@@ -34,7 +34,7 @@ namespace DirectUnzip
         private readonly TextBox input = new TextBox { ReadOnly = true };
         private readonly TextBox destination = new TextBox { ReadOnly = true };
         private readonly TextBox password = new TextBox { UseSystemPasswordChar = true };
-        private readonly CheckBox showPassword = new CheckBox { Text = "显示密码", AutoSize = true };
+        private readonly CheckBox showPassword = new ThemeCheckBox { Text = "显示密码", AutoSize = true };
         private readonly Button browse = new ActionButton { Text = "选择文件…" };
         private readonly Button chooseDestination = new ActionButton { Text = "选择目录…" };
         private readonly Button extract = new ActionButton { Text = "解压", Width = 106 };
@@ -44,7 +44,7 @@ namespace DirectUnzip
         private readonly Label summary = new Label();
         private readonly Label emptyPreview = new ArchiveDrop();
         private readonly Label status = new Label();
-        private readonly ProgressBar progress = new ProgressBar { Maximum = 100 };
+        private readonly ThemeProgress progress = new ThemeProgress { Maximum = 100 };
         private readonly ListView entries = new ListView
         {
             View = View.Details, FullRowSelect = true, HideSelection = false, MultiSelect = false
@@ -54,7 +54,7 @@ namespace DirectUnzip
         private readonly Button pickMembers = new ActionButton { Text = "目录树与选择…" };
         private readonly Button organize = new ActionButton { Text = "整理与历史", Dock = DockStyle.Fill };
         private readonly Button advanced = new ActionButton { Text = "高级设置", Dock = DockStyle.Fill };
-        private readonly CheckBox nested = new CheckBox { Text = "自动解压内层包（视频沿用本次解压码）", AutoSize = true };
+        private readonly CheckBox nested = new ThemeCheckBox { Text = "自动解压内层包（视频沿用本次解压码）", AutoSize = true };
         private readonly Button verify = new ActionButton { Text = "完整性检测", Dock = DockStyle.Fill };
         private readonly Button vault = new ActionButton { Text = "本地密码本", Dock = DockStyle.Fill };
         private readonly Button queue = new ActionButton { Text = "任务队列", Dock = DockStyle.Fill };
@@ -320,7 +320,7 @@ namespace DirectUnzip
         private Control BuildSettings()
         {
             var settings = AppTheme.Grid(1, 9);
-            foreach (int height in new[] { 30, 25, 34, 25, 34, 43, 35, 0, 44 })
+            foreach (int height in new[] { 30, 25, 34, 25, 34, 44, 36, 0, 44 })
             {
 
                 settings.RowStyles.Add(height == 0 ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.Absolute, height));
@@ -339,12 +339,12 @@ namespace DirectUnzip
             settings.Controls.Add(AppTheme.Label("解压码（加密时填写）"), 0, 3);
             settings.Controls.Add(FieldRow(password, "解压码", showPassword), 0, 4);
             AppTheme.StyleButton(advanced);
-            advanced.Margin = new Padding(0, 8, 0, 2);
+            advanced.Margin = new Padding(0, 7, 3, 3);
             advanced.Click += delegate { using (var dialog = new TransferSettingsDialog()) dialog.ShowDialog(this); };
             var tools = AppTheme.Grid(2, 1);
             tools.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             tools.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            organize.Margin = new Padding(4, 8, 0, 2);
+            organize.Margin = new Padding(3, 7, 0, 3);
             AppTheme.StyleButton(organize);
             organize.Click += delegate {
                 try {
@@ -360,15 +360,15 @@ namespace DirectUnzip
             checks.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             AppTheme.StyleButton(verify);
             AppTheme.StyleButton(vault);
-            verify.Margin = new Padding(0, 2, 0, 0);
-            vault.Margin = new Padding(4, 2, 0, 0);
+            verify.Margin = new Padding(0, 3, 3, 0);
+            vault.Margin = new Padding(3, 3, 0, 0);
             verify.Click += async delegate { await CheckArchive("verify"); };
             vault.Click += delegate { ShowVault(); };
             checks.Controls.Add(verify, 0, 0);
             checks.Controls.Add(vault, 1, 0);
             settings.Controls.Add(checks, 0, 6);
             nested.Anchor = AnchorStyles.Left | AnchorStyles.Top;
-            nested.Margin=new Padding(1,9,0,0);
+            nested.Margin=new Padding(1,6,0,0);
             settings.Controls.Add(nested, 0, 7);
             AppTheme.StyleButton(extract, primary: true);
             extract.Font = new Font(Font, FontStyle.Bold);

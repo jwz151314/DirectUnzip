@@ -74,7 +74,7 @@ namespace DirectUnzip
             int back = Array.IndexOf(previous, control.BackColor);
             int fore = Array.IndexOf(previous, control.ForeColor);
             if (back >= 0) control.BackColor = Palette[back];
-            if (fore >= 0 && !(control is Label && control.ForeColor == Color.White)) control.ForeColor = Palette[fore];
+            if (fore >= 0 && !(control is Label && control.ForeColor == Color.White) && !(control is CheckBox && control.ForeColor == Color.White)) control.ForeColor = Palette[fore];
             var button = control as Button;
             if (button != null)
             {
@@ -235,6 +235,34 @@ namespace DirectUnzip
             return path;
         }
 
+        // Opaque controls have to replace every pixel, including the corners exposed
+        // while pressing. Transparent layout grids do not own a backing colour.
+        internal static void PaintUnder(Control child,Graphics g)
+        {
+            int x=child.Left,y=child.Top;
+            for(Control parent=child.Parent;parent!=null;parent=parent.Parent) {
+                var panel=parent as RoundedPanel;
+                if(panel!=null) {
+                    using(var brush=new SolidBrush(panel.IsBanner?Navy:Surface))
+                        g.FillRectangle(brush,child.ClientRectangle);
+                    if(panel.IsBanner) {
+                        var saved=g.Save();
+                        g.TranslateTransform(-x,-y);
+                        panel.DrawSky(g);
+                        g.Restore(saved);
+                    }
+                    return;
+                }
+                if(parent.BackColor.A==255) {
+                    using(var brush=new SolidBrush(parent.BackColor)) g.FillRectangle(brush,child.ClientRectangle);
+                    return;
+                }
+                x+=parent.Left;
+                y+=parent.Top;
+            }
+            using(var brush=new SolidBrush(Surface)) g.FillRectangle(brush,child.ClientRectangle);
+        }
+
         private sealed class RoundedPanel : Panel
         {
             private readonly bool gradient,hasActions;
@@ -247,6 +275,14 @@ namespace DirectUnzip
                 SetStyle(ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer, true);
             }
 
+            internal bool IsBanner {get {return gradient;}}
+            internal void DrawSky(Graphics g)
+            {
+                g.InterpolationMode=InterpolationMode.HighQualityBicubic;
+                float centre=Width*(hasActions ? .446f : .78f);
+                float width=Height*Night.Width/(float)Night.Height;
+                g.DrawImage(Night,centre-width/2,0,width,Height);
+            }
             protected override void OnPaintBackground(PaintEventArgs e)
             {
                 base.OnPaintBackground(e);
@@ -260,11 +296,7 @@ namespace DirectUnzip
                     if (gradient) {
                         var saved=e.Graphics.Save();
                         e.Graphics.SetClip(shape,CombineMode.Intersect);
-                        e.Graphics.InterpolationMode=InterpolationMode.HighQualityBicubic;
-                        // Leave the left title and right commands clear at minimum width.
-                        float centre=Width*(hasActions ? .446f : .78f);
-                        float width=Height*Night.Width/(float)Night.Height;
-                        e.Graphics.DrawImage(Night,centre-width/2,0,width,Height);
+                        DrawSky(e.Graphics);
                         e.Graphics.Restore(saved);
                     }
                     using(var border=new Pen(gradient?Color.FromArgb(48,255,255,255):Border))
