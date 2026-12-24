@@ -213,7 +213,7 @@ public final class MainActivity extends Activity {
         if (initial != null && "content".equals(initial.getScheme())) load(initial);
     }
 
-    private SceneGallery scenes;
+    SceneGallery scenes;
     private TextView recent;
     private NightHeader movieArt;
     private Button homeTab;
@@ -363,7 +363,10 @@ public final class MainActivity extends Activity {
         quick.setOrientation(LinearLayout.VERTICAL);
         quick.setGravity(Gravity.CENTER_VERTICAL);
         quick.setMinimumHeight(dp(212));
-        quick.addView(heading("✦   快速解压",13,0xffffdd99),wide());
+        LinearLayout quickBar=row();
+        quickBar.addView(heading("✦   快速解压",13,0xffffdd99),weighted());
+        quickBar.addView(shelf.pictures.button(0));
+        quick.addView(quickBar,wide());
         quick.addView(heading("开始解压",24,Color.WHITE),spaced(6));
         quick.addView(text("ZIP   ·   RAR   ·   7z   ·   MP4",13,Color.WHITE),spaced(5));
         batchButton=button("批量解压",false);
@@ -601,7 +604,7 @@ public final class MainActivity extends Activity {
 
     NightHeader hero(int slot) {
         NightHeader hero=new NightHeader(this);
-        if(slot==0 && config.contains("wall"))shelf.wallpaper(hero);
+        if(slot==0 || slot==1)shelf.pictures.bind(hero,slot);
         else scenes.bind(hero,slot);
         return hero;
     }
@@ -877,6 +880,10 @@ public final class MainActivity extends Activity {
             return;
         }
         if (uri == null) return;
+        if(request==PageArtwork.PICK_HOME || request==PageArtwork.PICK_LIBRARY) {
+            shelf.pictures.update(request-PageArtwork.PICK_HOME,uri);
+            return;
+        }
         if (request != SAVE_VIDEO) {
             try { getContentResolver().takePersistableUriPermission(uri,
                     data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION)); }

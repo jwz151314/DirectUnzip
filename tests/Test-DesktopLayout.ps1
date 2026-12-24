@@ -46,6 +46,37 @@ function Assert-ControlsFit($Window, [string[]]$Labels) {
     }
 }
 
+function Assert-PageArtwork($App) {
+    $type=$App.GetType('DirectUnzip.PageArtwork',$true)
+    $save=$type.GetMethod('Store',[Reflection.BindingFlags]'Static,NonPublic')
+    $folder=[IO.Path]::Combine([IO.Path]::GetTempPath(),'jiedu-art-'+[guid]::NewGuid().ToString('N'))
+    $homeImage=Join-Path $folder 'HomeScene.png'
+    $library=Join-Path $folder 'LibraryScene.png'
+    $a=[Drawing.Bitmap]::new(24,18)
+    $b=[Drawing.Bitmap]::new(48,20)
+    try {
+        $save.Invoke($null,@($folder,'HomeScene',$a))
+        $save.Invoke($null,@($folder,'LibraryScene',$b))
+        $first=(Get-FileHash -LiteralPath $homeImage).Hash
+        $second=(Get-FileHash -LiteralPath $library).Hash
+        if($first -eq $second){throw 'Home and library images must be independent'}
+        $save.Invoke($null,@($folder,'HomeScene',$b))
+        if((Get-FileHash -LiteralPath $homeImage).Hash -ne $second){throw 'Home image not replaced'}
+        $save.Invoke($null,@($folder,'HomeScene',$null))
+        if([IO.File]::Exists($homeImage) -or (Get-FileHash -LiteralPath $library).Hash -ne $second){throw 'Unexpected library change on reset'}
+        $save.Invoke($null,@($folder,'LibraryScene',$null))
+        if([IO.File]::Exists($library)){throw 'Library image not reset'}
+    } finally {
+        $a.Dispose()
+        $b.Dispose()
+        if([IO.Directory]::Exists($folder)){
+            [IO.File]::Delete($homeImage)
+            [IO.File]::Delete($library)
+            [IO.Directory]::Delete($folder)
+        }
+    }
+}
+
 function Assert-SceneRefresh($App, $Owner) {
     # Only inject local fixture paths. Do not change the user's wallpaper preferences.
     $type=$App.GetType('DirectUnzip.ScenePanel',$true)
@@ -479,8 +510,9 @@ try {
             foreach($source in 'art','photo'){
                 if($index.Invoke($null,@($source,2,$day)) -eq $index.Invoke($null,@($source,2,$day.AddDays(1)))){throw 'Scenes did not rotate'}
             }
-            Assert-ControlsFit $form @('首页','游戏库','视频封装','任务中心','图片与外观','拖入文件，开始解压','批量解压','最近使用')
+            Assert-ControlsFit $form @('首页','游戏库','视频封装','任务中心','图片与外观','更换图片','拖入文件，开始解压','批量解压','最近使用')
             Save-Preview $form 'windows-start.png'
+            Assert-PageArtwork $app
             Assert-SceneRefresh $app $form
             $nav=$formType.GetField('navigation',$windowFlags).GetValue($form)
             $nav[3].PerformClick()
@@ -557,7 +589,7 @@ try {
             $libraryButton=$formType.GetField('library',$windowFlags).GetValue($form)
             $libraryButton.PerformClick()
             $shelf=$formType.GetField('gamePage',$windowFlags).GetValue($form)
-            Assert-ControlsFit $shelf @('游戏管理','全部游戏')
+            Assert-ControlsFit $shelf @('游戏管理','全部游戏','更换图片')
             Save-Preview $form 'windows-library.png'
             (Get-Controls $shelf | Where-Object Text -CEQ '游戏管理' | Select-Object -First 1).PerformClick()
             $passwordField=$formType.GetField('password',$windowFlags).GetValue($form)

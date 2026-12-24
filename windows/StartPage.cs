@@ -112,15 +112,17 @@ namespace DirectUnzip
             pages.Controls.Add(extractionPage);
             var start=Rows(60,0,16,82,48,130);
             start.Padding=new Padding(28,14,28,22);
-            var top=AppTheme.Grid(3,1);
+            var top=AppTheme.Grid(4,1);
             top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
             top.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,150));
             top.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,106));
+            top.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,108));
             top.Controls.Add(Title("首页",18,AppTheme.Ink),0,0);
+            top.Controls.Add(PictureButton(PageArtwork.Home),2,0);
             top.Controls.Add(appearance,1,0);
             var mode=LinkButton("切换明暗",()=>{AppTheme.Toggle(this);UpdateControls();});
             mode.Margin=new Padding(0,11,0,11);
-            top.Controls.Add(mode,2,0);
+            top.Controls.Add(mode,3,0);
             start.Controls.Add(top,0,0);
             var hero=new ScenePanel(0);
             var copy=Rows(0,28,49,28,60,0);
@@ -166,11 +168,14 @@ namespace DirectUnzip
             Navigate(0);
         }
 
-        void ReloadArt(Control root)
+        void ReloadArt(Control root,string changed=null)
         {
             var scene=root as ScenePanel;
-            if(scene!=null) scene.RefreshScene();
-            foreach(Control c in root.Controls) ReloadArt(c);
+            if(scene!=null) {
+                if(changed!=null && changed==scene.PageKey)scene.ReloadPicture();
+                else if(changed==null)scene.RefreshScene();
+            }
+            foreach(Control c in root.Controls)ReloadArt(c,changed);
         }
 
         void SceneMenu()
@@ -191,15 +196,13 @@ namespace DirectUnzip
                 menu.Items.Add(item);
             }
             menu.Items.Add(new ToolStripSeparator());
-            AddArtMenu(menu,"首页图片","Wallpaper");
+            AddArtMenu(menu,"首页图片",PageArtwork.Home);
+            AddArtMenu(menu,"游戏库图片",PageArtwork.Library);
             AddArtMenu(menu,"视频页图片","VideoScene");
             AddArtMenu(menu,"共用横幅图片","BannerScene");
             menu.Closed+=delegate {BeginInvoke((Action)menu.Dispose);};
             menu.Show(Cursor.Position);
         }
-        void AddArtMenu(ContextMenuStrip menu,string label,string key) { var sub=new ToolStripMenuItem(label); sub.DropDownItems.Add("选择图片...",null,delegate { ChooseArt(key); }); sub.DropDownItems.Add("恢复默认",null,delegate { SetArt(key,""); }); menu.Items.Add(sub); }
-        void ChooseArt(string key) { using(var d=new OpenFileDialog(){Filter="图片|*.jpg;*.jpeg;*.png;*.bmp;*.gif"}) { if(d.ShowDialog(this)!=DialogResult.OK)return; using(var pic=GameTools.Picture(d.FileName,256)) { if(pic==null) { MessageBox.Show(this,"图片无法读取或超过大小限制。","自定义图片"); return; } } SetArt(key,d.FileName); } }
-        void SetArt(string key,string path) { try { GameTools.Set(key,path); if(key=="Wallpaper") SetWallpaper(); else if(key=="BannerScene") { AppTheme.ReloadBanner(); Invalidate(true); } else ReloadArt(this); } catch(Exception ex) { MessageBox.Show(this,ex.Message,"自定义图片"); } }
         void UpdateSourceLabel()
         {
             appearance.Text=SceneGallery.Source==""?"仅在本机处理":"每日换图已开启";

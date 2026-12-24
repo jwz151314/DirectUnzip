@@ -88,6 +88,10 @@ public class PublicUiTest {
     public void nightHeaderAndShortcutsStayReadable() {
         measurePage(320);
         assertTrue(find("开始解压").getParent() instanceof NightHeader);
+        TextView homeButton=find("更换图片");
+        assertEquals("更换首页图片",homeButton.getContentDescription());
+        assertTrue(homeButton.isShown() && homeButton.getHeight()>=app.dp(48));
+        assertEquals(1,homeButton.getLineCount());
         assertTrue(app.getResources().getIdentifier("night","drawable",app.getPackageName())!=0);
         for(String text:new String[]{"首页","游戏库","视频封装","任务中心","设置"}) {
             TextView shortcut=find(text);
@@ -104,6 +108,10 @@ public class PublicUiTest {
         assertTrue(find("深色模式").isShown());
         find("游戏库").performClick();
         measurePage(320);
+        TextView libraryButton=search((View)find("游戏资源库").getParent(),"更换图片");
+        assertEquals("更换游戏库图片",libraryButton.getContentDescription());
+        assertTrue(libraryButton.isShown() && libraryButton.getHeight()>=app.dp(48));
+        assertEquals(1,libraryButton.getLineCount());
         assertTrue(find("返回解压").isShown());
         find("返回解压").performClick();
         assertEquals("kept",app.code.getText().toString());
@@ -1373,6 +1381,55 @@ public class PublicUiTest {
         search(app.getWindow().getDecorView(),"game").performClick();
         Shadows.shadowOf(dialog()).clickOnItem(index);
     }
+    private void choosePagePicture(View header,int code,String name,int width) throws Exception {
+        TextView change=search(header,"更换图片");
+        assertNotNull(change);
+        assertTrue(change.performClick());
+        Shadows.shadowOf(dialog()).clickOnItem(0);
+        ShadowActivity.IntentForResult request=Shadows.shadowOf(app).getNextStartedActivityForResult();
+        assertEquals(code,request.requestCode);
+        assertEquals("image/*",request.intent.getType());
+        android.graphics.Bitmap pic=android.graphics.Bitmap.createBitmap(width,18,android.graphics.Bitmap.Config.ARGB_8888);
+        try(FileOutputStream image=new FileOutputStream(file(name))) {
+            assertTrue(pic.compress(android.graphics.Bitmap.CompressFormat.PNG,100,image));
+        }
+        pick(code,doc(name));idle();
+        assertTrue(file(name).delete());
+        assertEquals(width,headerImage(header).getWidth());
+    }
+
+    private android.graphics.Bitmap headerImage(View header) throws Exception {
+        java.lang.reflect.Field image=NightHeader.class.getDeclaredField("image");
+        image.setAccessible(true);
+        return (android.graphics.Bitmap)image.get(header);
+    }
+
+    @Test public void pagePicturesPersistAndResetIndependently() throws Exception {
+        File home=new File(app.getFilesDir(),"home-scene.png"),library=new File(app.getFilesDir(),"library-scene.png");
+        choosePagePicture((View)find("开始解压").getParent(),52,"home.png",24);
+        assertTrue(home.isFile());
+        find("游戏库").performClick();idle();
+        View banner=(View)find("游戏资源库").getParent().getParent();
+        choosePagePicture(banner,53,"shelf.png",36);
+        byte[] copy=java.nio.file.Files.readAllBytes(library.toPath());
+        pick(53,Uri.parse("file:///invalid"));idle();
+        assertArrayEquals(copy,java.nio.file.Files.readAllBytes(library.toPath()));
+        find("首页").performClick();
+        app.redraw();idle();
+        View top=(View)find("开始解压").getParent();
+        assertEquals(24,headerImage(top).getWidth());
+        search(top,"更换图片").performClick();
+        Shadows.shadowOf(dialog()).clickOnItem(1);idle();
+        assertFalse(home.exists());
+        assertTrue(library.exists());
+        find("游戏库").performClick();idle();
+        banner=(View)find("游戏资源库").getParent().getParent();
+        assertEquals(36,headerImage(banner).getWidth());
+        search(banner,"更换图片").performClick();
+        Shadows.shadowOf(dialog()).clickOnItem(1);idle();
+        assertFalse(library.exists());
+    }
+
     @Test public void imagesAndIndex() throws Exception {
         file("game").mkdir();
         java.nio.file.Files.write(file("game/data").toPath(),new byte[]{3,4});

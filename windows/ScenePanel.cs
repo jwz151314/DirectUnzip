@@ -86,6 +86,8 @@ namespace DirectUnzip
     {
         readonly int slot;
         readonly string custom;
+        internal string PageKey {get;set;}
+        internal void ReloadPicture() {current=-2;RefreshScene();}
         Image fallback,remote;
         CancellationTokenSource request;
         int current=-2;
@@ -93,6 +95,7 @@ namespace DirectUnzip
         internal ScenePanel(int slot,string custom=null)
         {
             this.slot=slot;
+            if(slot==0)PageKey=PageArtwork.Home;
             this.custom=custom;
             DoubleBuffered=true;
             ResizeRedraw=true;
@@ -110,16 +113,17 @@ namespace DirectUnzip
                 if(request!=null) {request.Cancel();request=null;current=-2;}
                 return;
             }
-            string file=slot==0?GameTools.Get("Wallpaper"):slot==6?GameTools.Get("VideoScene"):custom;
+            string file=slot==6?GameTools.Get("VideoScene"):PageArtwork.Resolve(PageKey,custom);
             int index=string.IsNullOrEmpty(file)?SceneGallery.Index(SceneGallery.Source,slot,DateTime.Today):-1;
             if(current==index && currentFile==file && fallback!=null)return;
             if(request!=null) {request.Cancel();request=null;}
             if(remote!=null) {remote.Dispose();remote=null;}
             Image next=GameTools.Picture(file,1280);
+            if(next==null && PageKey==PageArtwork.Library && file!=custom)next=GameTools.Picture(custom,1280);
             if(next==null) {
                 using(var stream=typeof(ScenePanel).Assembly.GetManifestResourceStream("DirectUnzip.scene"+slot+".jpg"))
                 using(var original=Image.FromStream(stream)) {
-                    int width=Math.Min(original.Width,slot>1 && slot<6?430:1200);
+                    int width=Math.Min(original.Width,PageKey==null && slot>1 && slot<6?430:1200);
                     next=new Bitmap(original,width,width*original.Height/original.Width);
                 }
             }

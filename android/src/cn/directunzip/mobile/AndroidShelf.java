@@ -15,6 +15,7 @@ final class AndroidShelf {
     private Uri pendingRoot;
     private String pendingScope;
     private final MainActivity app;
+    final PageArtwork pictures;
     private final SharedPreferences prefs;
     private Uri selected, source;
     private boolean restore;
@@ -23,6 +24,7 @@ final class AndroidShelf {
     AndroidShelf(MainActivity activity, SharedPreferences preferences) {
         app=activity;
         prefs=preferences;
+        pictures=new PageArtwork(app,this,preferences);
     }
 
     private void pick(int request, boolean image) {
@@ -34,7 +36,7 @@ final class AndroidShelf {
     }
 
     // Restrict bitmap decoding to sampled, locally granted content.
-    private Bitmap read(String value, int limit) {
+    Bitmap read(String value, int limit) {
         if (value.isEmpty()) return null;
         Uri uri=Uri.parse(value);
         if (!"content".equals(uri.getScheme())) return null;
@@ -63,13 +65,6 @@ final class AndroidShelf {
         });
     }
 
-    void wallpaper(NightHeader target) {
-        String file=prefs.getString("wall","");
-        app.background(()->{
-            Bitmap bmp=read(file,1280);
-            if(bmp!=null)app.runOnUiThread(()->{if(!app.isDestroyed())target.picture(bmp);});
-        });
-    }
 
     private Set<String> games() { return new LinkedHashSet<>(prefs.getStringSet("games",Collections.emptySet())); }
 
@@ -154,6 +149,9 @@ final class AndroidShelf {
         header.setMinimumHeight(app.dp(175));
         labels.addView(app.heading("游戏资源库",20,Color.WHITE),MainActivity.wide());
         labels.addView(app.text("共 "+library.size()+" 款游戏",13,0xffffdfac),app.spaced(4));
+        LinearLayout.LayoutParams artLayout=app.spaced(9);
+        artLayout.width=LinearLayout.LayoutParams.WRAP_CONTENT;
+        labels.addView(pictures.button(1),artLayout);
         header.addView(labels,MainActivity.weighted());
         Button close=app.button("返回解压",false);
         close.setOnClickListener(v->hide());

@@ -77,14 +77,14 @@ try {
     Invoke-Android shell am start -W -n "$app/cn.directunzip.mobile.MainActivity"
 
     $screen=Read-Screen
-    Assert-Labels $screen @('解读','首页','游戏库','视频封装','任务中心','设置','开始解压')
+    Assert-Labels $screen @('解读','首页','游戏库','视频封装','任务中心','设置','开始解压','更换图片')
     if($screen.SelectSingleNode("//node[contains(@text,'公用版') or contains(@text,'离线')]")) {
         throw 'Unexpected edition badge on Android.'
     }
     Save-Preview 'android-public.png'
     Tap-Label $screen '游戏库'
     $library=Read-Screen
-    $library=Find-Labels $library @('游戏资源库','返回解压','首页')
+    $library=Find-Labels $library @('游戏资源库','更换图片','返回解压','首页')
     Tap-Label $library '首页'
     $screen=Find-Labels (Read-Screen) @('选择文件','批量解压','最近使用','打开压缩包','解压设置','选择目录','完整性检测','本地密码本','自动解压内层包','整理与历史','解压')
     if (!$screen.SelectSingleNode("//node[@text='解压' and @enabled='false']")) {

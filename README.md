@@ -2,7 +2,7 @@
 
 Windows 和 Android 上的解压工具。可解压 MP4 内嵌的压缩包，可以预览、选择和解压 ZIP、ZIP64、单卷 RAR、7z，也可以把文件或文件夹加密后封装到 MP4。文件处理全部在本机完成。每日联网换图默认关闭。
 
-**Windows 2.0.1 · Android 2.0.1** · [构建与测试](docs/BUILD.md) · [使用指南](docs/GUIDE.md) · [安全说明](SECURITY.md) · [更新记录](CHANGELOG.md)
+**Windows 2.0.2 · Android 2.0.2** · [构建与测试](docs/BUILD.md) · [使用指南](docs/GUIDE.md) · [安全说明](SECURITY.md) · [更新记录](CHANGELOG.md)
 
 首页、游戏库和视频封装均使用内置手绘场景。Windows 在侧栏「图片与外观」、安卓在「设置 → 每日换图」中选择手绘或实景。安卓声明网络权限，只有主动开启后才向所选图源请求图片。详见[隐私说明](SECURITY.md)与[画师及摄影作品许可](THIRD_PARTY.md)。
 
