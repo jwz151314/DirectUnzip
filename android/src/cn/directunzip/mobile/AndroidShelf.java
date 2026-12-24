@@ -63,6 +63,14 @@ final class AndroidShelf {
         });
     }
 
+    void wallpaper(NightHeader target) {
+        String file=prefs.getString("wall","");
+        app.background(()->{
+            Bitmap bmp=read(file,1280);
+            if(bmp!=null)app.runOnUiThread(()->{if(!app.isDestroyed())target.picture(bmp);});
+        });
+    }
+
     private Set<String> games() { return new LinkedHashSet<>(prefs.getStringSet("games",Collections.emptySet())); }
 
     private ScrollView page;
@@ -142,9 +150,10 @@ final class AndroidShelf {
         body.setPadding(edge,edge,edge,edge);
         page=app.page();
         page.addView(body);
-        LinearLayout header=app.hero(),labels=app.column();
+        LinearLayout header=app.hero(1),labels=app.column();
+        header.setMinimumHeight(app.dp(175));
         labels.addView(app.heading("游戏资源库",20,Color.WHITE),MainActivity.wide());
-        labels.addView(app.text("LIBRARY   /   "+library.size()+" 款",11,0xffffdfac),app.spaced(3));
+        labels.addView(app.text("共 "+library.size()+" 款游戏",13,0xffffdfac),app.spaced(4));
         header.addView(labels,MainActivity.weighted());
         Button close=app.button("返回解压",false);
         close.setOnClickListener(v->hide());
@@ -223,26 +232,37 @@ final class AndroidShelf {
             LinearLayout empty=app.section(list,"添加第一款游戏");
             empty.addView(app.text("点「扫描已安装游戏」直接收录可识别的游戏。存档放在共享目录时，可用「批量存档备份」。",14,app.MUTED),app.spaced(6));
         }
+        LinearLayout line=null;
+        int number=0;
         for (String key:library) {
-            LinearLayout card=app.section(list,null);
+            boolean grid=!app.compact();
+            if(!grid || number%2==0){
+                line=app.row();
+                line.setGravity(Gravity.TOP);
+                list.addView(line,app.spaced(10));
+            }
+            LinearLayout wrap=app.column();
+            LinearLayout.LayoutParams bounds=MainActivity.weighted();
+            if(grid && number%2==1) bounds.leftMargin=app.dp(10);
+            line.addView(wrap,bounds);
+            LinearLayout card=app.section(wrap,null);
+            card.setPadding(app.dp(9),app.dp(9),app.dp(9),app.dp(10));
+            int slot=1+(number++%5);
             Uri game=Uri.parse(key);
             LinearLayout row=new LinearLayout(app);
+            row.setOrientation(LinearLayout.VERTICAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(0,0,0,app.dp(8));
             ImageView art=new ImageView(app);
             art.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            art.setImageResource(app.getApplicationInfo().icon);
-            if(prefs.contains("art:"+key)) image(art,"art:"+key,256);
-            else if(prefs.contains("app:"+key)) {
-                try {art.setImageDrawable(app.getPackageManager().getActivityIcon(ComponentName.unflattenFromString(prefs.getString("app:"+key,""))));}
-                catch (Exception ignored) { }
-            }
-            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(app.dp(56),app.dp(56));
+            if(prefs.contains("art:"+key)) image(art,"art:"+key,512);
+            else app.cover(art,slot);
+            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,app.dp(122));
             params.rightMargin=app.dp(12);
             art.setBackground(app.shape(app.FIELD,12,0));
             art.setClipToOutline(true);
             row.addView(art,params);
-            TextView title=app.heading(GameLibrary.title(prefs,key),16,app.INK);
+            TextView title=app.heading(GameLibrary.title(prefs,key),15,app.INK);
             title.setLineSpacing(app.dp(2),1f);
             title.setMinHeight(app.dp(48));
             title.setGravity(Gravity.CENTER_VERTICAL);
@@ -270,7 +290,9 @@ final class AndroidShelf {
                     else removeGame(game);
                 }).show();
             });
-            row.addView(title,MainActivity.weighted());
+            art.setOnClickListener(v->title.performClick());
+            art.setContentDescription("管理 "+title.getText());
+            row.addView(title,MainActivity.wide());
             card.addView(row,app.spaced(4));
             String state=prefs.getString("entry:"+key,prefs.contains("app:"+key)?"已关联游戏":"点启动自动识别");
             card.addView(app.text(state,13,app.MUTED),MainActivity.wide());
@@ -287,9 +309,11 @@ final class AndroidShelf {
                 app.icon(start,ActionIcon.Kind.PLAY);
                 start.setContentDescription("启动 "+title.getText());
                 start.setOnClickListener(v->{hide();play(game);});
-                app.pair(card,manage,start,12);
+                card.addView(start,app.spaced(8));
+                card.addView(manage,app.spaced(5));
             } else card.addView(manage,app.spaced(12));
         }
+        if(!app.compact() && number%2==1)line.addView(new Space(app),MainActivity.weighted());
         body.addView(list,MainActivity.wide());
         body.addView(controls,MainActivity.wide());
         if(!library.isEmpty()) {
@@ -780,8 +804,9 @@ final class AndroidShelf {
         boolean floating=prefs.getBoolean("float",true);
         new AlertDialog.Builder(app).setTitle("工具与外观").setItems(new String[]{
                 "恢复可读文件 · ZIP / MP4","备份存档","恢复存档到新目录","主题颜色","选择背景图片","清除背景",
-                (floating?"关闭":"开启")+"应用内悬浮进度","清理临时文件和断点","自动识别存档"},(d,i)->{
+                (floating?"关闭":"开启")+"应用内悬浮进度","清理临时文件和断点","自动识别存档","每日换图"},(d,i)->{
             switch(i) {
+                case 9: app.sceneSettings(); break;
                 case 0: app.recover(); break;
                 case 1: case 2:
                     new AlertDialog.Builder(app).setTitle(i==1?"选择游戏存档文件夹":"选择备份文件夹")

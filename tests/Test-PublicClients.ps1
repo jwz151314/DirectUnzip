@@ -78,6 +78,13 @@ try {
 
 $android = [IO.Compression.ZipFile]::OpenRead($apk)
 try {
+    $entries=Get-Content "$PSScriptRoot/../scenes.txt"
+    foreach ($index in 0..6) {
+        $expected=$entries[$index].Split(' ')[1]
+        foreach ($image in $windows.GetManifestResourceStream("DirectUnzip.scene$index.jpg"),$android.GetEntry("assets/scene$index.jpg").Open()) {
+            try {if ((Get-FileHash -InputStream $image).Hash -ne $expected){throw 'Background not verified'}} finally {$image.Dispose()}
+        }
+    }
     if ($android.GetEntry('assets/password-server.conf')) { throw 'APK contains the private configuration asset.' }
     if (!($android.Entries.FullName -match '^res/drawable[^/]*/jiedu\.png$')) {
         throw 'APK is missing the launcher artwork.'
@@ -113,10 +120,9 @@ try {
         !($manifest -match "^application-icon-160:'res/drawable/ic_launcher.xml'")) {
         throw 'Unexpected Android launcher name or icon.'
     }
-    foreach ($permission in 'POST_NOTIFICATIONS','FOREGROUND_SERVICE','FOREGROUND_SERVICE_DATA_SYNC','FOREGROUND_SERVICE_SPECIAL_USE','PACKAGE_USAGE_STATS') {
+    foreach ($permission in 'INTERNET','POST_NOTIFICATIONS','FOREGROUND_SERVICE','FOREGROUND_SERVICE_DATA_SYNC','FOREGROUND_SERVICE_SPECIAL_USE','PACKAGE_USAGE_STATS') {
         if (!($manifest -match "android.permission.$permission'")) {throw "Missing notification permission $permission"}
     }
-    if ($manifest -match 'android.permission.INTERNET') { throw 'Public APK requests network access.' }
 } finally { Remove-Item -LiteralPath $tempApk -Force }
 
-'Public offline clients verified.'
+'Public clients and optional gallery assets verified.'

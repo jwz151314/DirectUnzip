@@ -10,7 +10,7 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("解读")]
 [assembly: System.Reflection.AssemblyDescription("在 Windows 上解压 ZIP、RAR、7z 和 MP4 内嵌 ZIP")]
-[assembly: System.Reflection.AssemblyVersion("1.29.2.0")]
+[assembly: System.Reflection.AssemblyVersion("2.0.1.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2")]
 
 namespace DirectUnzip
@@ -72,8 +72,8 @@ namespace DirectUnzip
             Font = new Font("Microsoft YaHei UI", 9);
             ForeColor = AppTheme.Ink;
             BackColor = AppTheme.Canvas;
-            ClientSize = new Size(980, 660);
-            MinimumSize = new Size(760, 604);
+            ClientSize = new Size(1190, 748);
+            MinimumSize = new Size(922, 620);
             StartPosition = FormStartPosition.CenterScreen;
             AutoScaleMode = AutoScaleMode.Dpi;
             AllowDrop = true;
@@ -105,16 +105,7 @@ namespace DirectUnzip
                 }
             };
             extract.Click += async delegate { await ExtractFile(); };
-            packageVideo.Click += delegate
-            {
-                bool videoSelected = archive == null
-                    ? string.Equals(Path.GetExtension(input.Text), ".mp4", StringComparison.OrdinalIgnoreCase)
-                    : archive.IsMp4;
-                string currentFile = !videoSelected && File.Exists(input.Text) ? input.Text : null;
-                string currentVideo = videoSelected ? input.Text : null;
-                using (var dialog = new VideoPackageDialog(currentFile, currentVideo))
-                    dialog.ShowDialog(this);
-            };
+            packageVideo.Click += delegate { Navigate(3); };
             cancel.Click += delegate { RequestCancel(); };
             openResult.Click += delegate
             {
@@ -143,6 +134,11 @@ namespace DirectUnzip
             };
             FormClosing += delegate(object sender, FormClosingEventArgs e)
             {
+                if(movie!=null && movie.Busy) {
+                    e.Cancel=true;
+                    movie.Close();
+                    return;
+                }
                 if (batch != null && !batch.IsDisposed && batch.Busy)
                 {
                     e.Cancel = true;
@@ -244,8 +240,7 @@ namespace DirectUnzip
             layout.Controls.Add(workspace, 0, 2);
             layout.Controls.Add(BuildFooter(), 0, 4);
             extractionPage=layout;
-            Controls.Add(layout);
-            AcceptButton = extract;
+            BuildShell();
         }
 
         private Control BuildSource()
@@ -523,6 +518,7 @@ namespace DirectUnzip
         private async Task OpenFiles(string[] files)
         {
             if (operation != null) return;
+            Navigate(1);
             if (files.Length > 1)
             {
                 var current = BeginWork("正在检查分卷…", true);
@@ -558,6 +554,7 @@ namespace DirectUnzip
         private async Task LoadFile(string path)
         {
             if (operation != null) return;
+            Navigate(1);
             ResetArchive();
             if (!File.Exists(path))
             {
@@ -753,6 +750,7 @@ namespace DirectUnzip
         private void UpdateControls()
         {
             bool ready = operation == null;
+            foreach(var shortcut in navigation) shortcut.Enabled=ready;
             browse.Enabled = ready;
             pickMembers.Enabled = ready && archive != null && !archive.Unsupported;
             nested.Enabled = ready;

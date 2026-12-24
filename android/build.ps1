@@ -46,6 +46,9 @@ try {
     $manifest = Join-Path $temp 'AndroidManifest.xml'
     [IO.Directory]::CreateDirectory($assets) > $null
     Copy-Item -LiteralPath (Join-Path $workspace 'save-formats.txt') -Destination $assets
+    & "$workspace/build/Prepare-Scenes.ps1"
+    Copy-Item -LiteralPath "$workspace/scenes.txt" -Destination $assets
+    foreach ($i in 0..6) { Copy-Item -LiteralPath "$workspace/.cache/illustrations/$i.jpg" -Destination "$assets/scene$i.jpg" }
     Copy-Item -LiteralPath (Join-Path $kit 'notices/ArchiveEngineSources.zip') -Destination $assets
     $architectures = @{ 'arm64-v8a' = 'aarch64'; 'armeabi-v7a' = 'arm'; x86 = 'i686'; 'x86_64' = 'x86_64' }
     foreach ($abi in $architectures.Keys) {

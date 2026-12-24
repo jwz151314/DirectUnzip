@@ -203,16 +203,57 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         TransferPolicy.usage(this);
         config = getSharedPreferences("direct-unzip", MODE_PRIVATE);
+        scenes=new SceneGallery(this,config);
         String saved = config.getString("output", "");
         if (!saved.isEmpty()) outputTree = Uri.parse(saved);
-        dark = config.getBoolean("dark", (getResources().getConfiguration().uiMode &
-                android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES);
+        dark = config.getBoolean("dark", true);
         shelf=new AndroidShelf(this,config);
         createScreen();
         Uri initial = Intent.ACTION_VIEW.equals(getIntent().getAction()) ? getIntent().getData() : null;
         if (initial != null && "content".equals(initial.getScheme())) load(initial);
     }
 
+    private SceneGallery scenes;
+    private TextView recent;
+    private NightHeader movieArt;
+    private Button homeTab;
+    private final Runnable dailyCheck=new Runnable(){
+        public void run() {
+            scenes.refresh(false);
+            getWindow().getDecorView().postDelayed(this,60000);
+        }
+    };
+    @Override protected void onResume() {
+        super.onResume();
+        dailyCheck.run();
+    }
+    @Override protected void onPause() {
+        getWindow().getDecorView().removeCallbacks(dailyCheck);
+        super.onPause();
+    }
+    private void reveal(View view) {
+        view.animate().cancel();
+        view.setVisibility(View.VISIBLE);
+        if(!android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            view.setTranslationY(0);
+            view.setAlpha(1f);
+            return;
+        }
+        view.setTranslationY(dp(9));
+        view.setAlpha(.45f);
+        view.animate().translationY(0).alpha(1).setDuration(170)
+            .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+    }
+    private void updateHistory() {
+        String[] rows=config.getString("history","").split("\\n",4);
+        StringBuilder summary=new StringBuilder();
+        for(int i=0;i<Math.min(3,rows.length);i++){
+            if(rows[i].isEmpty())continue;
+            if(summary.length()>0)summary.append("\n\n");
+            summary.append(rows[i].split(" → ",2)[0]);
+        }
+        recent.setText(summary.length()==0?"暂无解压记录":summary);
+    }
     private ScrollView home;
     private FrameLayout stage;
 
@@ -221,34 +262,34 @@ public final class MainActivity extends Activity {
         scroll.setFillViewport(true);
         scroll.setClipToPadding(false);
         scroll.setBackgroundColor(CANVAS);
-        scroll.setOnApplyWindowInsetsListener((view, insets) -> {
-            view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
-                    insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
-            return insets;
-        });
         return scroll;
     }
 
     void showLibrary(ScrollView library) {
+        home.animate().cancel();
         home.setVisibility(View.GONE);
         stage.addView(library,stage.indexOfChild(overlay),new FrameLayout.LayoutParams(-1,-1));
-        library.requestApplyInsets();
+        reveal(library);
+        games.setSelected(true);
+        homeTab.setSelected(false);
     }
 
     void showHome(ScrollView library) {
+        library.animate().cancel();
         stage.removeView(library);
-        home.setVisibility(View.VISIBLE);
-        home.requestApplyInsets();
+        reveal(home);
+        games.setSelected(false);
+        homeTab.setSelected(true);
     }
 
     private void createScreen() {
-        ACCENT = config.getInt("accent",0xff544bc2);
+        ACCENT=config.getInt("accent",dark?0xff6c5ad7:0xff544bc2);
         INK = dark ? 0xfff4f3ff : 0xff232649;
         MUTED = dark ? 0xffbec3e4 : 0xff5b6085;
         ERROR = dark ? 0xffff9b92 : 0xff9e2c2c;
-        CANVAS = dark ? 0xff13162b : 0xffeff0fa;
-        FIELD = dark ? 0xff272c4d : 0xfff6f7ff;
-        BORDER = dark ? 0xff42486f : 0xffd6daef;
+        CANVAS=dark?0xff101224:0xffeff0fa;
+        FIELD=dark?0xff181b30:0xfff6f7ff;
+        BORDER=dark?0xff393d5a:0xffd6daef;
         setTheme(dark ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar);
         getWindow().setStatusBarColor(CANVAS);
         getWindow().setNavigationBarColor(CANVAS);
@@ -278,41 +319,64 @@ public final class MainActivity extends Activity {
         FrameLayout.LayoutParams floatSize=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL);
         floatSize.topMargin=dp(36);
         stage.addView(overlay,floatSize);
-        setContentView(stage);
-        body.addView(banner(), wide());
-        games=button("游戏资源库",false);
-        tools=button("工具与外观",false);
-        games.setOnClickListener(v->shelf.open());
-        tools.setOnClickListener(v->shelf.tools());
-        pack = button("封装成视频", false);
+        LinearLayout shell=column();
+        shell.setBackgroundColor(CANVAS);
+        shell.setOnApplyWindowInsetsListener((v,insets)->{
+            v.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),
+                    insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());
+            return insets;
+        });
+        shell.addView(stage,new LinearLayout.LayoutParams(-1,0,1));
+        setContentView(shell);
+        body.addView(banner(),wide());
+        games=button("游戏库",false);
+        tools=button("设置",false);
+        homeTab=button("首页",false);
+        homeTab.setSelected(true);
+        homeTab.setOnClickListener(v->{shelf.hide();home.smoothScrollTo(0,0);});
+        games.setOnClickListener(v->{if(!games.isSelected())shelf.open();});
+        tools.setOnClickListener(v->{shelf.hide();shelf.tools();});
+        pack=button("视频封装",false);
         LinearLayout nav=row();
-        for(Button shortcut:new Button[]{games,pack,tools}) {
-            ActionIcon.Kind kind=shortcut==games?ActionIcon.Kind.LIBRARY:
-                    shortcut==pack?ActionIcon.Kind.VIDEO:ActionIcon.Kind.TOOLS;
-            shortcut.setCompoundDrawablesRelative(null,new ActionIcon(kind,shortcut.getCurrentTextColor(),dp(21)),null,null);
-            shortcut.setCompoundDrawablePadding(dp(4));
-            shortcut.setTextSize(13);
-            shortcut.setPadding(dp(3),dp(10),dp(3),dp(10));
-            LinearLayout.LayoutParams size=weighted();
-            if(shortcut!=games) size.leftMargin=dp(7);
-            nav.addView(shortcut,size);
+        nav.setPadding(dp(6),dp(5),dp(6),dp(6));
+        nav.setBackgroundColor(dark?0xff1b1e36:Color.WHITE);
+        Button tasks=button("任务中心",false);
+        tasks.setOnClickListener(v->{shelf.hide();if(active!=null)home.smoothScrollTo(0,body.getBottom());else batchButton.performClick();});
+        Button[] tabs={homeTab,games,pack,tasks,tools};
+        ActionIcon.Kind[] symbols={ActionIcon.Kind.HOME,ActionIcon.Kind.LIBRARY,ActionIcon.Kind.VIDEO,ActionIcon.Kind.LAYERS,ActionIcon.Kind.TOOLS};
+        for(int i=0;i<tabs.length;i++) {
+            Button tab=tabs[i];
+            tab.setTextSize(compact()?11:12);
+            tab.setCompoundDrawablesRelative(null,new ActionIcon(symbols[i],tab.getCurrentTextColor(),dp(19)),null,null);
+            tab.setCompoundDrawablePadding(dp(3));
+            tab.setPadding(dp(1),dp(6),dp(1),dp(6));
+            tab.setBackground(new RippleDrawable(ColorStateList.valueOf(0x44766bda),
+                    new android.graphics.drawable.StateListDrawable(){{
+                        addState(new int[]{android.R.attr.state_selected},shape(tint(FIELD,.34f),12,0));
+                        addState(new int[]{},shape(Color.TRANSPARENT,12,0));
+                    }},shape(Color.WHITE,12,0)));
+            nav.addView(tab,weighted());
         }
-        body.addView(nav,spaced(12));
+        shell.addView(nav,wide());
 
-        LinearLayout fileSection=section(body,null);
-        TextView sourceHeading=heading("打开压缩包",17,INK);
-        if(Build.VERSION.SDK_INT>=28) sourceHeading.setAccessibilityHeading(true);
-        fileSection.addView(sourceHeading,wide());
-        selectedName=text("分卷请长按并选齐整组",13,MUTED);
-        selectedName.setSingleLine(false);
-        fileSection.addView(selectedName,spaced(4));
+        NightHeader quick=hero(0);
+        quick.setOrientation(LinearLayout.VERTICAL);
+        quick.setGravity(Gravity.CENTER_VERTICAL);
+        quick.setMinimumHeight(dp(212));
+        quick.addView(heading("✦   快速解压",13,0xffffdd99),wide());
+        quick.addView(heading("开始解压",24,Color.WHITE),spaced(6));
+        quick.addView(text("ZIP   ·   RAR   ·   7z   ·   MP4",13,Color.WHITE),spaced(5));
         batchButton=button("批量解压",false);
         organize=button("整理与历史",false);
         organize.setOnClickListener(view->organizeSettings());
         choose=button("选择文件",true);
         icon(choose,ActionIcon.Kind.FILE);
         icon(batchButton,ActionIcon.Kind.LAYERS);
-        pair(fileSection,choose,batchButton,12);
+        pair(quick,choose,batchButton,18);
+        body.addView(quick,spaced(10));
+        LinearLayout fileSection=section(body,"打开压缩包");
+        selectedName=text("分卷请长按并选齐整组",13,MUTED);
+        fileSection.addView(selectedName,spaced(5));
         preview = text("选择文件后可预览包内内容", 13, MUTED);
         preview.setMaxLines(8);
         preview.setEllipsize(TextUtils.TruncateAt.END);
@@ -406,7 +470,20 @@ public final class MainActivity extends Activity {
         stopSize.leftMargin=dp(8);
         footerStatus.addView(stop,stopSize);
         footer.addView(footerStatus, spaced(5));
-
+        body.removeView(footer);
+        body.addView(footer,2);
+        LinearLayout history=section(body,null);
+        LinearLayout recentTitle=row();
+        recentTitle.addView(heading("最近使用",17,INK),weighted());
+        Button all=button("查看全部",false);
+        all.setOnClickListener(v->organizeSettings());
+        recentTitle.addView(all);
+        history.addView(recentTitle,wide());
+        recent=text("",13,MUTED);
+        updateHistory();
+        history.addView(recent,spaced(8));
+        body.removeView(history);
+        body.addView(history,3);
         choose.setOnClickListener(view -> openFile(OPEN));
         batchButton.setOnClickListener(view -> {
             if (batch == null) pickBatch();
@@ -454,7 +531,7 @@ public final class MainActivity extends Activity {
     LinearLayout section(LinearLayout body, String title) {
         LinearLayout section = column();
         section.setPadding(dp(15), dp(13), dp(15), dp(14));
-        section.setBackground(shape(dark ? 0xff1f233f : 0xffffffff, 16, BORDER));
+        section.setBackground(shape(dark ? 0xff1e2139 : 0xffffffff, 16, BORDER));
         section.setElevation(dp(2));
         if(Build.VERSION.SDK_INT>=28) section.setOutlineSpotShadowColor(0xff7776ab);
         if (title != null) {
@@ -467,8 +544,7 @@ public final class MainActivity extends Activity {
     }
 
     private LinearLayout banner() {
-        LinearLayout banner = hero();
-
+        LinearLayout banner=row();
         ImageView mark = new ImageView(this);
         mark.setImageResource(getApplicationInfo().icon);
         mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -476,10 +552,10 @@ public final class MainActivity extends Activity {
         icon.rightMargin = dp(8);
         banner.addView(mark, icon);
         LinearLayout labels = column();
-        TextView title = heading("解读", 25, 0xffffffff);
+        TextView title = heading("解读", 24, INK);
         if (Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
         labels.addView(title, wide());
-        labels.addView(text("ARCHIVE", 10, 0xffffdfac), spaced(1));
+        labels.addView(text(config.getString("dailyScene","").isEmpty()?"仅在本机处理":"每日换图已开启",11,MUTED),spaced(2));
         banner.addView(labels, weighted());
         theme = button(dark ? "浅色模式" : "深色模式", false);
         theme.setOnClickListener(view -> {
@@ -523,13 +599,33 @@ public final class MainActivity extends Activity {
                 Math.round(Color.blue(base)*(1-amount)+Color.blue(ACCENT)*amount));
     }
 
-    private Bitmap night;
-    LinearLayout hero() {
-        if(night==null) {
-            int id=getResources().getIdentifier("night","drawable",getPackageName());
-            night=BitmapFactory.decodeResource(getResources(),id);
-        }
-        return new NightHeader(this,night,compact());
+    NightHeader hero(int slot) {
+        NightHeader hero=new NightHeader(this);
+        if(slot==0 && config.contains("wall"))shelf.wallpaper(hero);
+        else scenes.bind(hero,slot);
+        return hero;
+    }
+    void cover(ImageView image,int slot) {scenes.bind(image,slot);}
+    void sceneSettings() {
+        String[] sources={"","art","photo"};
+        String mode=config.getString("dailyScene","");
+        int selected="art".equals(mode)?1:"photo".equals(mode)?2:0;
+        new AlertDialog.Builder(this).setTitle("每日换图")
+            .setSingleChoiceItems(new String[]{"内置手绘 · 不联网","每日手绘 · 彩 雅介","每日实景 · 维基共享资源"},selected,null)
+            .setNegativeButton("取消",null).setPositiveButton("应用",(d,i)->{
+                int choice=((AlertDialog)d).getListView().getCheckedItemPosition();
+                Runnable save=()->{
+                    config.edit().putString("dailyScene",sources[choice]).apply();
+                    scenes.refresh(true);
+                    shelf.hide();
+                    redraw();
+                };
+                if(choice==0){save.run();return;}
+                String site=choice==1?"gakaisozai.up.seesaa.net":"thumb.wikimedia.org";
+                new AlertDialog.Builder(this).setTitle("开启每日换图？")
+                    .setMessage("每天按需加载背景。"+site+" 可见 IP 地址。文件、游戏信息和自选图片留在本机。")
+                    .setNegativeButton("取消",null).setPositiveButton("开启",(a,b)->save.run()).show();
+            }).show();
     }
 
     void checkStyle(CheckBox check) {
@@ -643,6 +739,7 @@ public final class MainActivity extends Activity {
         tools.setEnabled(idle);
         if (idle) overlay.setVisibility(View.GONE);
         nested.setEnabled(idle);
+        updateHistory();
         if (advanced != null) advanced.setEnabled(idle);
         preview.setVisibility(selected==null && archive==null ? View.GONE : View.VISIBLE);
         members.setVisibility(archive == null ? View.GONE : View.VISIBLE);
@@ -802,6 +899,7 @@ public final class MainActivity extends Activity {
                 break;
             case PACK_VIDEO:
                 packVideo = uri;
+                if(movieArt!=null)videoFrame(uri,movieArt);
                 if (packVideoLabel != null) packVideoLabel.setText(label(uri));
                 break;
             case SAVE_VIDEO: createVideos(uri, false); break;
@@ -1043,6 +1141,7 @@ public final class MainActivity extends Activity {
                 .setNegativeButton("取消",null).setPositiveButton("清空",(d,w) -> {
                     config.edit().remove("history").apply();
                     rows.setText("暂无解压记录");
+                    updateHistory();
                 }).show());
         form.addView(clear,spaced(6));
         form.addView(rows,spaced(10));
@@ -1258,6 +1357,20 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void videoFrame(Uri uri,NightHeader panel) {
+        scenes.unbind(panel);
+        background(()->{
+            android.media.MediaMetadataRetriever reader=new android.media.MediaMetadataRetriever();
+            try {
+                reader.setDataSource(this,uri);
+                Bitmap bitmap=reader.getScaledFrameAtTime(0,android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC,640,360);
+                if(bitmap!=null)runOnUiThread(()->{
+                    if(panel==movieArt && uri.equals(packVideo) && !isDestroyed())panel.picture(bitmap);
+                });
+            }catch(RuntimeException ignored){}finally{try{reader.release();}catch(Exception ignored){}}
+        });
+    }
+
     private void packaging() {
         if (selected != null) {
             boolean videoSelected = archive != null ? archive.mp4 : selectedLabel.toLowerCase(Locale.ROOT).endsWith(".mp4");
@@ -1265,7 +1378,9 @@ public final class MainActivity extends Activity {
             if (packVideo == null && videoSelected) packVideo = selected;
         }
         LinearLayout fields = column();
-        fields.setPadding(dp(20), dp(8), dp(20), 0);
+        fields.setPadding(dp(14),dp(6),dp(14),dp(8));
+        LinearLayout body=fields;
+        fields=section(body,"封装内容");
         Button input = button("选择文件", false);
         Button inputFolder = button("选择文件夹", false);
         Button cover = button("选择封面 MP4", false);
@@ -1287,8 +1402,17 @@ public final class MainActivity extends Activity {
         if(!compact()) modes.addView(clear);
         fields.addView(modes, spaced(5));
         if(compact()) fields.addView(clear,spaced(5));
+        fields=section(body,"封面视频");
+        movieArt=hero(6);
+        movieArt.setMinimumHeight(dp(142));
+        movieArt.setGravity(Gravity.CENTER);
+        movieArt.setOnClickListener(v->cover.performClick());
+        movieArt.setContentDescription("选择封面 MP4");
+        if(packVideo!=null)videoFrame(packVideo,movieArt);
+        fields.addView(movieArt,spaced(9));
         fields.addView(cover, spaced(10));
         fields.addView(packVideoLabel, spaced(5));
+        fields=section(body,"输出设置");
         autoVerify = option(fields,"完成后自动校验","verifyPack",true);
         packResume = option(fields,"断点续传（关闭更快，中断后需重来）","resume",false);
         splitSize = new Spinner(this);
@@ -1308,9 +1432,15 @@ public final class MainActivity extends Activity {
         });
         cover.setOnClickListener(view -> openFile(PACK_VIDEO));
         ScrollView form = new ScrollView(this);
-        form.addView(fields);
-        packDialog = new AlertDialog.Builder(this).setTitle("封装成视频").setView(form)
-                .setNegativeButton("取消", null).setPositiveButton("选择保存位置", null).create();
+        form.addView(body);
+        packDialog=new AlertDialog.Builder(this).setTitle("视频封装").setView(form)
+                .setNegativeButton("返回",null).setPositiveButton("选择保存位置",null).create();
+        packDialog.setOnDismissListener(d->{
+            form.animate().cancel();
+            packCode.setText("");
+            if(movieArt!=null)scenes.unbind(movieArt);
+            movieArt=null;
+        });
         packDialog.setOnShowListener(ignored -> packDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
             try {
                 if (packInputs.isEmpty() || packVideo == null) throw new IOException("请选择文件或文件夹，以及封面 MP4。");
@@ -1335,6 +1465,13 @@ public final class MainActivity extends Activity {
             startActivityForResult(intent, SAVE_VIDEO);
         }));
         packDialog.show();
+        Window window=packDialog.getWindow();
+        if(window!=null) {
+            window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(CANVAS));
+            window.setLayout(-1,-1);
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
+        reveal(form);
     }
 
     private List<VideoEngine.SourceEntry> sources(Uri source, Uri output, Job task) throws IOException {
@@ -1505,6 +1642,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if(scenes!=null)scenes.close();
         if(shelf!=null) shelf.hide();
         if (active != null) {
             active.cancel();

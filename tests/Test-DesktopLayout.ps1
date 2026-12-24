@@ -17,6 +17,16 @@ function Get-Controls($Window) {
 }
 
 function Assert-ControlsFit($Window, [string[]]$Labels) {
+    $owner=$Window.FindForm()
+    if ($owner -and $owner.GetType().FullName -eq 'DirectUnzip.MainForm') {
+        $hostPanel=$owner.GetType().GetField('pages',$windowFlags).GetValue($owner)
+        $deadline=[DateTime]::UtcNow.AddSeconds(3)
+        while($hostPanel.Top -ne 0 -and [DateTime]::UtcNow -lt $deadline) {
+            [Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 20
+        }
+        if ($hostPanel.Top -ne 0 -or $hostPanel.Size -ne $hostPanel.Parent.ClientSize) {throw 'Transition left an offset'}
+    }
     $bounds = $Window.RectangleToScreen($Window.ClientRectangle)
     $controls = @(Get-Controls $Window | Where-Object Visible)
     foreach ($label in $Labels) {
@@ -34,6 +44,31 @@ function Assert-ControlsFit($Window, [string[]]$Labels) {
             $parent = $parent.Parent
         }
     }
+}
+
+function Assert-SceneRefresh($App, $Owner) {
+    # Only inject local fixture paths. Do not change the user's wallpaper preferences.
+    $type=$App.GetType('DirectUnzip.ScenePanel',$true)
+    $old=(Resolve-Path "$ReleaseRoot/../android/res/drawable-nodpi/night.png").Path
+    $new=(Resolve-Path "$ReleaseRoot/../android/res/drawable-nodpi/jiedu.png").Path
+    $panel=$type.GetConstructors($windowFlags)[0].Invoke(@(1,$old))
+    try {
+        $Owner.Controls.Add($panel)
+        $panel.BringToFront()
+        $image=$type.GetField('fallback',$windowFlags)
+        $before=$image.GetValue($panel)
+        if(!$before){throw 'Missing local scene'}
+        $panel.Visible=$false
+        $type.GetField('custom',$windowFlags).SetValue($panel,$new)
+        $type.GetMethod('RefreshScene',$windowFlags).Invoke($panel,@())
+        $panel.Visible=$true
+        $after=$image.GetValue($panel)
+        if(!$after -or [object]::ReferenceEquals($before,$after) -or $after.Width -ne $after.Height) {
+            throw 'Hidden scene retained its previous artwork'
+        }
+        $type.GetMethod('RefreshScene',$windowFlags).Invoke($panel,@())
+        if(![object]::ReferenceEquals($after,$image.GetValue($panel))){throw 'Unchanged artwork was reloaded'}
+    } finally {$panel.Dispose()}
 }
 
 function Assert-SettingsTheme($Form, $Palette) {
@@ -437,6 +472,48 @@ try {
             $form.StartPosition = 'Manual'
             $form.Location = [Drawing.Point]::new(-16000, -16000)
             $form.Show()
+            $sceneType=$app.GetType('DirectUnzip.SceneGallery',$true)
+            $index=$sceneType.GetMethod('Index',[Reflection.BindingFlags]'Static,NonPublic')
+            $day=[datetime]'2026-11-19'
+            if($index.Invoke($null,@('',0,$day)) -ne -1 -or $index.Invoke($null,@('unknown',0,$day)) -ne -1){throw 'Backgrounds must default to local'}
+            foreach($source in 'art','photo'){
+                if($index.Invoke($null,@($source,2,$day)) -eq $index.Invoke($null,@($source,2,$day.AddDays(1)))){throw 'Scenes did not rotate'}
+            }
+            Assert-ControlsFit $form @('首页','游戏库','视频封装','任务中心','图片与外观','拖入文件，开始解压','批量解压','最近使用')
+            Save-Preview $form 'windows-start.png'
+            Assert-SceneRefresh $app $form
+            $nav=$formType.GetField('navigation',$windowFlags).GetValue($form)
+            $nav[3].PerformClick()
+            $movie=$formType.GetField('movie',$windowFlags).GetValue($form)
+            if($movie.TopLevel -or $movie.Parent -eq $null){throw 'Video page must stay in the shell'}
+            $hostPanel=$movie.Parent
+            if ([Windows.Forms.SystemInformation]::IsMenuAnimationEnabled -and $hostPanel.Top -le 0) {
+                throw 'Windows page entry did not animate'
+            }
+            Assert-ControlsFit $form @('选择视频…','生成视频','封装成视频')
+            $movieType=$movie.GetType()
+            $movieType.GetField('inputs',$windowFlags).GetValue($movie).Add('test-draft.zip')
+            $movieType.GetField('coverPath',$windowFlags).GetValue($movie).Text='cover.mp4'
+            $movieType.GetField('outputPath',$windowFlags).GetValue($movie).Text='test-output.mp4'
+            $movieType.GetField('showPassword',$windowFlags).GetValue($movie).Checked=$true
+            $movieType.GetField('split',$windowFlags).GetValue($movie).SelectedIndex=1
+            $nav[0].PerformClick()
+            if ($movie.Visible -or $movie.IsDisposed) {throw 'Navigation failed to retain the video draft'}
+            $nav[1].PerformClick()
+            $nav[3].PerformClick()
+            Assert-ControlsFit $form @('选择视频…','生成视频','封装成视频')
+            if(!$movie.Visible -or !$movieType.GetField('inputs',$windowFlags).GetValue($movie).Contains('test-draft.zip') -or
+                $movieType.GetField('coverPath',$windowFlags).GetValue($movie).Text -ne 'cover.mp4' -or
+                $movieType.GetField('outputPath',$windowFlags).GetValue($movie).Text -ne 'test-output.mp4' -or
+                $movieType.GetField('split',$windowFlags).GetValue($movie).SelectedIndex -ne 1 -or
+                $movieType.GetField('showPassword',$windowFlags).GetValue($movie).Checked) {throw 'Draft settings or password masking lost on navigation'}
+            Save-Preview $form 'windows-movie.png'
+            $movieType.GetField('close',$windowFlags).GetValue($movie).PerformClick()
+            if(!$movie.IsDisposed -or $formType.GetField('movie',$windowFlags).GetValue($form)){throw 'Explicit close did not release draft'}
+            $nav[3].PerformClick()
+            $fresh=$formType.GetField('movie',$windowFlags).GetValue($form)
+            if($movieType.GetField('inputs',$windowFlags).GetValue($fresh).Count -ne 0){throw 'Closed draft persisted'}
+            $nav[1].PerformClick()
             if ($form.Text -cne '解读' -or (Get-Controls $form | Where-Object { $_.Text -match '公用版|离线' })) {
                 throw 'The Windows header should contain only the app name and format description.'
             }
@@ -480,6 +557,9 @@ try {
             $libraryButton=$formType.GetField('library',$windowFlags).GetValue($form)
             $libraryButton.PerformClick()
             $shelf=$formType.GetField('gamePage',$windowFlags).GetValue($form)
+            Assert-ControlsFit $shelf @('游戏管理','全部游戏')
+            Save-Preview $form 'windows-library.png'
+            (Get-Controls $shelf | Where-Object Text -CEQ '游戏管理' | Select-Object -First 1).PerformClick()
             $passwordField=$formType.GetField('password',$windowFlags).GetValue($form)
             $passwordField.Text='retained'
             $oldSize=$form.Size
@@ -567,6 +647,7 @@ try {
                 if($shelf.Visible -or !$libraryButton.Visible -or $passwordField.Text -ne 'retained'){throw 'Return to extraction failed'}
                 $passwordField.Clear()
                 $libraryButton.PerformClick()
+                (Get-Controls $shelf | Where-Object Text -CEQ '游戏管理' | Select-Object -First 1).PerformClick()
                 if(!$shelf.Visible -or $shelf.FindForm() -ne $form){throw 'Library not reused'}
             } finally {
                 $form.Size=$oldSize

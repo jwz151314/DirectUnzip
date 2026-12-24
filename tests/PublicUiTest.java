@@ -87,22 +87,22 @@ public class PublicUiTest {
     @Test @Config(qualifiers="zh-rCN-w320dp-h560dp")
     public void nightHeaderAndShortcutsStayReadable() {
         measurePage(320);
-        assertTrue(find("解读").getParent().getParent() instanceof NightHeader);
+        assertTrue(find("开始解压").getParent() instanceof NightHeader);
         assertTrue(app.getResources().getIdentifier("night","drawable",app.getPackageName())!=0);
-        for(String text:new String[]{"游戏资源库","封装成视频","工具与外观"}) {
+        for(String text:new String[]{"首页","游戏库","视频封装","任务中心","设置"}) {
             TextView shortcut=find(text);
-            assertSame(find("游戏资源库").getParent(),shortcut.getParent());
+            assertSame(find("游戏库").getParent(),shortcut.getParent());
             assertNotNull(shortcut.getCompoundDrawablesRelative()[1]);
             assertTrue(shortcut.getHeight()>=app.dp(48));
             assertEquals(0,shortcut.getLayout().getEllipsisCount(shortcut.getLineCount()-1));
         }
         assertFalse(find("选择文件后可预览包内内容").isShown());
         app.code.setText("kept");
-        find("深色模式").performClick();
+        find("浅色模式").performClick();
         measurePage(320);
         assertEquals("kept",app.code.getText().toString());
-        assertTrue(find("浅色模式").isShown());
-        find("游戏资源库").performClick();
+        assertTrue(find("深色模式").isShown());
+        find("游戏库").performClick();
         measurePage(320);
         assertTrue(find("返回解压").isShown());
         find("返回解压").performClick();
@@ -111,7 +111,7 @@ public class PublicUiTest {
 
     @Test public void libraryShowsGamesBeforeSettingsAndNavigatesInPlace() throws Exception {
         launcher("com.siglus.first","星河");
-        find("游戏资源库").performClick();
+        find("游戏库").performClick();
         find("扫描已安装游戏").performClick();idle();
         measurePage(360);
         int[] game=new int[2],settings=new int[2];
@@ -127,7 +127,7 @@ public class PublicUiTest {
     }
 
     @Test public void nightToolButtonsAndChecksUseTheSameTheme() {
-        find("深色模式").performClick();
+        assertTrue(find("浅色模式").isShown());
         measurePage(360);
         for(String label:new String[]{"高级设置","整理与历史","完整性检测","本地密码本"}) {
             Button button=(Button)find(label);
@@ -154,26 +154,77 @@ public class PublicUiTest {
             assertEquals(label,app.MUTED,check.getCurrentTextColor());
         }
     }
+    @Test public void rapidNavigationKeepsHomeUsable() throws Exception {
+        app.code.setText("retained");
+        for(int i=0;i<3;i++) {
+            find("游戏库").performClick();
+            assertTrue(find("游戏库").isSelected());
+            find("首页").performClick();
+        }
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(450,TimeUnit.MILLISECONDS);
+        View home=(View)field("home");
+        assertTrue(home.isShown());
+        assertTrue(find("首页").isSelected());
+        assertFalse(find("游戏库").isSelected());
+        assertEquals(0f,home.getTranslationY(),.01f);
+        assertEquals(1f,home.getAlpha(),.01f);
+        assertEquals("retained",app.code.getText().toString());
+        find("视频封装").performClick();
+        ((EditText)field("packCode")).setText("fixture");
+        dialog().dismiss();
+        idle();
+        assertNull(field("movieArt"));
+        assertEquals("",((EditText)field("packCode")).getText().toString());
+        assertTrue(find("首页").isShown());
+    }
+
     @Test public void home() {
         assertEquals("cn.directunzip.publicapp",app.getPackageName());
         app.code.setText("kept");
-        assertTrue(find("游戏资源库").performClick());
+        assertTrue(find("游戏库").performClick());
         find("添加游戏文件夹");
         assertFalse(find("打开压缩包").isShown());
         find("返回解压").performClick();
         assertTrue(find("打开压缩包").isShown());
         assertEquals("kept",app.code.getText().toString());
-        assertTrue(find("工具与外观").performClick());
+        assertTrue(find("设置").performClick());
         AlertDialog tools=ShadowAlertDialog.getLatestAlertDialog();
-        assertEquals(9,tools.getListView().getAdapter().getCount());
+        assertEquals(10,tools.getListView().getAdapter().getCount());
         tools.dismiss();
-        assertTrue(find("封装成视频").performClick());
+        assertTrue(find("视频封装").performClick());
         AlertDialog video=ShadowAlertDialog.getLatestAlertDialog();
         assertTrue(((CheckBox)search(video.getWindow().getDecorView(),"完成后自动校验")).isChecked());
         assertFalse(((CheckBox)search(video.getWindow().getDecorView(),"断点续传（关闭更快，中断后需重来）")).isChecked());
         assertNotNull(search(video.getWindow().getDecorView(),"估算大小与时间"));
         video.dismiss();
     }
+    @Test public void sceneOptInAndSourceIsolation() throws Exception {
+        assertEquals("",prefs.getString("dailyScene",""));
+        assertEquals(-1,SceneGallery.index("",0,20400));
+        assertEquals(-1,SceneGallery.index("unknown",0,20400));
+        for(String mode:new String[]{"art","photo"}) {
+            Set<Integer> seen=new HashSet<>();
+            for(int slot=0;slot<7;slot++){
+                int index=SceneGallery.index(mode,slot,20400);
+                assertEquals("art".equals(mode),index<10);
+                assertNotEquals(index,SceneGallery.index(mode,slot,20401));
+                assertTrue(seen.add(index));
+                try(java.io.InputStream stream=app.getAssets().open("scene"+slot+".jpg")) {
+                    assertEquals(255,stream.read());
+                    assertEquals(216,stream.read());
+                }
+            }
+        }
+        find("设置").performClick();
+        Shadows.shadowOf(dialog()).clickOnItem(9);
+        idle();
+        dialog().getListView().setItemChecked(1,true);
+        dialog().getButton(-1).performClick();idle();
+        assertTrue(Shadows.shadowOf(dialog()).getMessage().toString().contains("gakaisozai.up.seesaa.net"));
+        dialog().getButton(-2).performClick();
+        assertEquals("",prefs.getString("dailyScene",""));
+    }
+
     static class Docs extends ContentProvider {
         File root;
         @Override public boolean onCreate(){return true;}
@@ -260,10 +311,10 @@ public class PublicUiTest {
         assertTrue(prefs.getStringSet("games",Collections.emptySet()).contains(tree("game").toString()));
         app.onBackPressed();
         app.code.setText("test");
-        find("深色模式").performClick();
+        find("浅色模式").performClick();
         assertEquals("test",app.code.getText().toString());
-        assertTrue(prefs.getBoolean("dark",false));
-        find("工具与外观").performClick();
+        assertFalse(prefs.getBoolean("dark",true));
+        find("设置").performClick();
         Shadows.shadowOf(ShadowAlertDialog.getLatestAlertDialog()).clickOnItem(3);
         Shadows.shadowOf(ShadowAlertDialog.getLatestAlertDialog()).clickOnItem(1);
         assertEquals(0xff2457ab,prefs.getInt("accent",0));
@@ -273,7 +324,7 @@ public class PublicUiTest {
         File unrelated=new File(app.getCacheDir(),"unrelated.tmp");
         File part=ResumeOutput.location(TransferPolicy.directory(app),"fixture");
         part.getParentFile().mkdirs(); part.createNewFile(); junk.createNewFile(); unrelated.createNewFile();
-        find("工具与外观").performClick();
+        find("设置").performClick();
         Shadows.shadowOf(ShadowAlertDialog.getLatestAlertDialog()).clickOnItem(7);
         ShadowAlertDialog.getLatestAlertDialog().getButton(-1).performClick();
         idle();
@@ -296,7 +347,7 @@ public class PublicUiTest {
         assertEquals(View.GONE,overlay.getVisibility());
         idle();
         assertEquals(View.GONE,overlay.getVisibility());
-        find("工具与外观").performClick();
+        find("设置").performClick();
         Shadows.shadowOf(ShadowAlertDialog.getLatestAlertDialog()).clickOnItem(6);
         app.beginTransfer("关闭浮条",task -> ()->{});
         assertEquals(View.GONE,overlay.getVisibility());
@@ -311,7 +362,7 @@ public class PublicUiTest {
         java.nio.file.Files.write(file("cover.mp4").toPath(),cover);
         java.nio.file.Files.write(file("readme.txt").toPath(),payload);
         file("movie.mp4").createNewFile();
-        find("封装成视频").performClick();
+        find("视频封装").performClick();
         AlertDialog dlg=ShadowAlertDialog.getLatestAlertDialog();
         pick(3,doc("readme.txt"));pick(4,doc("cover.mp4"));
         search(dlg.getWindow().getDecorView(),"估算大小与时间").performClick();
@@ -406,7 +457,7 @@ public class PublicUiTest {
         fixture("game/Audio.dat");
         fixture("game/Game.exe");
         file("out").mkdirs();
-        find("工具与外观").performClick();
+        find("设置").performClick();
         Shadows.shadowOf(dialog()).clickOnItem(8);
         pick(46,tree("game"));idle();
         Shadows.shadowOf(dialog()).clickOnItem(0);
@@ -627,7 +678,7 @@ public class PublicUiTest {
         pick(48,tree("out"));idle();
         assertEquals(tree("out").toString(),prefs.getString("auto:"+game,""));
         prefs.edit().putString("playing",game.toString()).putLong("started",System.currentTimeMillis()-65000).apply();
-        find("返回解压").performClick();find("游戏资源库").performClick();
+        find("返回解压").performClick();find("游戏库").performClick();
         search(app.getWindow().getDecorView(),"结束游玩 · game").performClick();
         dialog().getButton(-1).performClick();idle();
         assertFalse(prefs.contains("playing"));
@@ -687,7 +738,7 @@ public class PublicUiTest {
         launcher("example.off","停用",ApplicationInfo.CATEGORY_GAME,ApplicationInfo.FLAG_SUSPENDED,".Play",true);
         launcher("example.private","隐藏",ApplicationInfo.CATEGORY_GAME,0,".Play",false);
         launcher(app.getPackageName(),"解读",ApplicationInfo.CATEGORY_GAME,0,".Test",true);
-        find("游戏资源库").performClick();
+        find("游戏库").performClick();
         assertFalse(((CheckBox)find("进入游戏库时自动扫描")).isChecked());
         assertTrue(libraryKeys().isEmpty());
         find("扫描已安装游戏").performClick();idle();
@@ -702,7 +753,7 @@ public class PublicUiTest {
     @Test public void installedGameCanRenameLaunchAndFinishWithoutTree() throws Exception {
         ComponentName component=launcher("com.siglus.sayagatari1","咲夜叙");
         String key=InstalledGames.key(component.getPackageName());
-        find("游戏资源库").performClick();
+        find("游戏库").performClick();
         find("进入游戏库时自动扫描").performClick();idle();
         assertEquals(Collections.singleton(key),libraryKeys());
         find("管理").performClick();
@@ -711,7 +762,7 @@ public class PublicUiTest {
         ((EditText)search(dialog().getWindow().getDecorView(),"咲夜叙")).setText("妖刀");
         dialog().getButton(-1).performClick();idle();
         find("返回解压").performClick();
-        find("游戏资源库").performClick();idle();
+        find("游戏库").performClick();idle();
         find("妖刀");
         find("启动").performClick();
         Intent opened=Shadows.shadowOf(app).getNextStartedActivity();
@@ -720,7 +771,7 @@ public class PublicUiTest {
         assertNull(opened.getData());
         assertEquals(key,prefs.getString("playing",""));
         prefs.edit().putLong("started",System.currentTimeMillis()-60000).apply();
-        find("游戏资源库").performClick();idle();
+        find("游戏库").performClick();idle();
         find("结束游玩 · 妖刀").performClick();
         dialog().getButton(-1).performClick();idle();
         assertTrue(prefs.getLong("played:"+key,0)>=60000);
@@ -728,14 +779,14 @@ public class PublicUiTest {
 
     @Test public void scanOnOpenHonorsRemovalAndManualRestore() throws Exception {
         launcher("com.siglus.first","第一章");
-        find("游戏资源库").performClick();
+        find("游戏库").performClick();
         find("进入游戏库时自动扫描").performClick();idle();
         find("管理").performClick();
         Shadows.shadowOf(dialog()).clickOnItem(2);
         assertTrue(libraryKeys().isEmpty());
         launcher("com.siglus.second","第二章");
         find("返回解压").performClick();
-        find("游戏资源库").performClick();idle();
+        find("游戏库").performClick();idle();
         assertEquals(Collections.singleton("package:com.siglus.second"),libraryKeys());
         find("从应用补充").performClick();idle();
         ListView options=dialog().getListView();
@@ -750,14 +801,14 @@ public class PublicUiTest {
         find("进入游戏库时自动扫描").performClick();
         launcher("com.siglus.third","第三章");
         find("返回解压").performClick();
-        find("游戏资源库").performClick();idle();
+        find("游戏库").performClick();idle();
         assertEquals(2,libraryKeys().size());
     }
 
     @Test public void folderAndInstalledGameMergeInBothDirections() throws Exception {
         launcher("com.siglus.first","第一章");
         file("第一章").mkdirs();
-        find("游戏资源库").performClick();
+        find("游戏库").performClick();
         find("扫描已安装游戏").performClick();idle();
         android.graphics.Bitmap pic=android.graphics.Bitmap.createBitmap(24,18,android.graphics.Bitmap.Config.ARGB_8888);
         try(FileOutputStream image=new FileOutputStream(file("image.png"))) {
@@ -787,7 +838,7 @@ public class PublicUiTest {
         prefs.edit().putStringSet("games",Collections.singleton(key))
              .putString("game:"+key,"旧游戏").putString("app:"+key,"example.missing/.Old")
              .putLong("played:"+key,65000).apply();
-        find("游戏资源库").performClick();
+        find("游戏库").performClick();
         find("扫描已安装游戏").performClick();idle();
         assertFalse(prefs.contains("app:"+key));
         find("启动").performClick();idle();
@@ -804,7 +855,7 @@ public class PublicUiTest {
         ComponentName expected=launcher("example.sakuya","咲夜叙 - 妖刀的约定");
         String name="【安卓直装】咲夜叙-妖刀的约定";
         file(name).mkdirs();
-        find("游戏资源库").performClick();
+        find("游戏库").performClick();
         View panel=app.getWindow().getDecorView();
         search(panel,"添加后立即启动").performClick();
         search(panel,"添加游戏文件夹").performClick();
@@ -886,7 +937,7 @@ public class PublicUiTest {
         dialog().getButton(-1).performClick();idle();
         find("咲夜 · 收藏");
         app.onBackPressed();
-        find("游戏资源库").performClick();
+        find("游戏库").performClick();
         find("咲夜 · 收藏");
         find("管理").performClick();
         Shadows.shadowOf(dialog()).clickOnItem(8);idle();
@@ -950,7 +1001,7 @@ public class PublicUiTest {
         ComponentName expected=launcher("example.rain","雨之歌");
         prefs.edit().putStringSet("games",Collections.singleton(game.toString()))
                 .putString("game:"+game,"雨之歌").apply();
-        find("游戏资源库").performClick();
+        find("游戏库").performClick();
         search(app.getWindow().getDecorView(),"启动").performClick();idle();
         assertEquals(expected,Shadows.shadowOf(app).getNextStartedActivity().getComponent());
     }
@@ -999,7 +1050,7 @@ public class PublicUiTest {
             assertNotNull(button.getStateListAnimator());
             assertTrue(text,button.isClickable());
         }
-        assertTrue(search(root,"启动").getTop()>=search(root,"管理").getBottom());
+        assertTrue(search(root,"管理").getTop()>=search(root,"启动").getBottom());
         search(root,"管理").performClick();
         assertEquals(10,dialog().getListView().getCount());
     }
@@ -1076,14 +1127,14 @@ public class PublicUiTest {
         assertTrue(prefs.getBoolean("autoClock",false));
         assertEquals(10,PlayClock.minutes(prefs));
         dialog().dismiss();
-        find("游戏资源库").performClick();
+        find("游戏库").performClick();
         search(app.getWindow().getDecorView(),"启动").performClick();
         assertFalse(prefs.contains("playing"));
         dialog().getButton(-3).performClick();idle();
         assertTrue(prefs.contains("playing"));
         assertFalse(prefs.contains("playToken"));
         GameLibrary.finish(prefs,game,System.currentTimeMillis(),false);
-        find("游戏资源库").performClick();
+        find("游戏库").performClick();
         search(app.getWindow().getDecorView(),"游戏计时 · 自动 · 10 分钟").performClick();
         Shadows.shadowOf(dialog()).clickOnItem(0);
         assertFalse(prefs.getBoolean("autoClock",true));
@@ -1141,7 +1192,7 @@ public class PublicUiTest {
         fixture("shared/第二章/save/two.sav");
         fixture("shared/com.siglus.first/files/saves/private.txt");
         file("out").mkdirs();
-        find("游戏资源库").performClick();
+        find("游戏库").performClick();
         find("扫描已安装游戏").performClick();idle();
         find("批量存档备份").performClick();
         dialog().getButton(-1).performClick();idle();
@@ -1165,7 +1216,7 @@ public class PublicUiTest {
         String name=first?"one.sav":"two.sav";
         java.nio.file.Files.write(file(first?"shared/com.siglus.first/files/saves/one.sav":
                 "shared/第二章/save/two.sav").toPath(),new byte[]{7});
-        find("游戏资源库").performClick();
+        find("游戏库").performClick();
         find("结束游玩 · "+GameLibrary.title(prefs,key)).performClick();
         dialog().getButton(-1).performClick();idle();
         assertFalse(prefs.contains("manualBase"));
@@ -1330,7 +1381,7 @@ public class PublicUiTest {
             assertTrue(pic.compress(android.graphics.Bitmap.CompressFormat.PNG,100,image));
         }
         pick(42,doc("sample.png"));idle();
-        FrameLayout container=(FrameLayout)((ViewGroup)app.findViewById(android.R.id.content)).getChildAt(0);
+        FrameLayout container=(FrameLayout)field("stage");
         assertTrue(container.getChildAt(0) instanceof ImageView);
         assertNotNull(((ImageView)container.getChildAt(0)).getDrawable());
         pick(40,tree("game"));idle();
@@ -1342,11 +1393,11 @@ public class PublicUiTest {
         assertTrue(status().getText().toString(),Shadows.shadowOf(dialog()).getMessage().toString().contains("已保存 1"));
         dialog().dismiss();
         java.nio.file.Files.write(file("game/data").toPath(),new byte[]{1,2});
-        find("游戏资源库").performClick();
+        find("游戏库").performClick();
         gameAction(4);idle();
         assertTrue(Shadows.shadowOf(dialog()).getMessage().toString().contains("变化 1"));
         dialog().dismiss();
-        find("游戏资源库").performClick();gameAction(2);
+        find("游戏库").performClick();gameAction(2);
         assertTrue(file("game/data").exists());
         assertTrue(prefs.getStringSet("games",Collections.emptySet()).isEmpty());
         dialog().dismiss();

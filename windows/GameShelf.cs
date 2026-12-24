@@ -267,8 +267,9 @@ namespace DirectUnzip
         void FitLibrary()
         {
             shelf.Columns[0].Width=Math.Max(80,shelf.ClientSize.Width-2);
-            if(shelf.IsHandleCreated && shelf.Items.Count>0 && shelf.Items[0].Bounds.Top>0)
-                shelf.TopItem=shelf.Items[0];
+            if(shelf.IsHandleCreated && shelf.Visible && shelf.ClientSize.Height>0 && shelf.Items.Count>0 &&
+                shelf.TopItem!=null && shelf.Items[0].Bounds.Top>0)
+                shelf.Items[0].EnsureVisible();
         }
 
         void DrawGame(object sender,DrawListViewItemEventArgs e)

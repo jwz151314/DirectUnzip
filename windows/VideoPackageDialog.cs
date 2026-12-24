@@ -41,6 +41,14 @@ namespace DirectUnzip
         private readonly ComboBox split = new ThemeComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 155 };
         private readonly Button estimate = new ActionButton { Text = "估算大小与时间", Width = 132, Height = 32 };
 
+        internal bool Busy {get{return operation!=null;}}
+
+        // Navigation keeps the draft in memory. Explicit Close still discards it.
+        internal void HideDraft()
+        {
+            showPassword.Checked=false;
+            Hide();
+        }
         internal VideoPackageDialog(string initialSource, string initialVideo)
         {
             Text = "封装成视频";
@@ -63,7 +71,16 @@ namespace DirectUnzip
             frame.RowStyles.Add(new RowStyle(SizeType.Absolute, 86));
             frame.RowStyles.Add(new RowStyle(SizeType.Absolute, 12));
             frame.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            frame.Controls.Add(AppTheme.Banner("封装成视频", "用 MP4 保留封面画面和声音，封装文件或整份文件夹"), 0, 0);
+            var art=new ScenePanel(6) {Padding=new Padding(26,10,14,10)};
+            var title=AppTheme.Label("封装成视频");
+            title.Font=new Font(Font.FontFamily,18,FontStyle.Bold);
+            title.ForeColor=Color.White;
+            art.Controls.Add(title);
+            frame.Controls.Add(art,0,0);
+            frame.SizeChanged+=delegate {
+                int space=Math.Max(0,frame.Height-(int)(525*DeviceDpi/96f));
+                frame.RowStyles[0].Height=(int)(76*DeviceDpi/96f)+Math.Min(150,space);
+            };
             Controls.Add(frame);
 
             var layout = AppTheme.Grid(3, 9);

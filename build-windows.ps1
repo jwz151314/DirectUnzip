@@ -17,6 +17,9 @@ $resources = @(
     "/resource:$(Join-Path $kit 'windows-x86/7z.dll'),DirectUnzip.Engine.x86.7z.dll"
     "/resource:$(Join-Path $kit 'notices/ArchiveEngineSources.zip'),DirectUnzip.Engine.SourceAndLicenses.zip"
 )
+& "$PSScriptRoot/build/Prepare-Scenes.ps1"
+$resources+="/resource:$PSScriptRoot/scenes.txt,DirectUnzip.scenes"
+foreach($i in 0..6){ $resources+="/resource:$PSScriptRoot/.cache/illustrations/$i.jpg,DirectUnzip.scene$i.jpg" }
     $sourceFiles = @($sources | ForEach-Object FullName)
     & $compiler /nologo /target:winexe "/win32icon:$(Join-Path $PSScriptRoot 'windows/DirectUnzip.ico')" /optimize+ /platform:anycpu /codepage:65001 "/out:$Output" `
         /reference:System.Security.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.IO.Compression.dll `

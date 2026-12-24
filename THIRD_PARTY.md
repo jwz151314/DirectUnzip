@@ -12,3 +12,7 @@
 构建时把 7-Zip 上游源码、Termux 配方、补丁及第三方声明打入 ArchiveEngineSources.zip。Windows 资源名称为 DirectUnzip.Engine.SourceAndLicenses.zip，APK 位置为 assets/ArchiveEngineSources.zip。可用支持 ZIP 的工具读取 APK 内资源。源码与安装包需要一起保留相关许可。请注意 [7-Zip 许可](https://www.7-zip.org/license.txt) 中的 unRAR 限制。
 
 构建时依赖本机安装的 JDK、Android SDK、.NET Framework、7-Zip 和 PowerShell。仓库不分发这些工具的安装程序。RARLAB 工具仅用于预先生成个别合成测试资料，不包含在发布包内。
+
+## 2.0 界面背景
+
+内置及联网手绘背景来自 [彩 雅介 · きまぐれアフター](https://gakaisozai.seesaa.net/)，按[作者条款](https://gakaisozai.seesaa.net/article/202102article_1.html)用作软件背景并在界面裁切。原图版权归作者。构建时按 scenes.txt 核验并嵌入前七张背景，源代码仓库不另行分发原画。实景图按各自许可使用，见[逐图署名及许可](design/v2-preview/credits.html)。图片不属于本项目的代码许可。

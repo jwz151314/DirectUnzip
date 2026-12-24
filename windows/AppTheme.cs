@@ -12,9 +12,9 @@ namespace DirectUnzip
             Color.FromArgb(214,218,239), Color.FromArgb(35,38,73), Color.FromArgb(91,96,133),
             Color.FromArgb(84,75,194), Color.FromArgb(236,233,255), Color.FromArgb(173,49,72) };
         private static readonly Color[] DarkPalette = {
-            Color.FromArgb(19,22,43), Color.FromArgb(31,35,63), Color.FromArgb(39,44,77),
-            Color.FromArgb(66,72,111), Color.FromArgb(244,243,255), Color.FromArgb(190,195,228),
-            Color.FromArgb(101,88,208), Color.FromArgb(54,52,104), Color.FromArgb(255,159,167) };
+            Color.FromArgb(16,18,36), Color.FromArgb(30,33,57), Color.FromArgb(24,27,48),
+            Color.FromArgb(57,61,90), Color.FromArgb(244,243,255), Color.FromArgb(184,189,218),
+            Color.FromArgb(108,90,215), Color.FromArgb(49,46,89), Color.FromArgb(255,159,167) };
         internal static bool Dark = ReadTheme();
         static AppTheme()
         {
@@ -45,11 +45,9 @@ namespace DirectUnzip
             {
                 object saved = Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\DirectUnzip", "Dark", null);
                 if (saved != null) return Convert.ToInt32(saved) != 0;
-                object system = Microsoft.Win32.Registry.GetValue(
-                    @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1);
-                return system != null && Convert.ToInt32(system) == 0;
+                return true;
             }
-            catch (Exception) { return false; }
+            catch (Exception) { return true; }
         }
 
         internal static void Toggle(Control window)
@@ -263,6 +261,8 @@ namespace DirectUnzip
             using(var brush=new SolidBrush(Surface)) g.FillRectangle(brush,child.ClientRectangle);
         }
 
+        static Image bannerArt=GameTools.Picture(GameTools.Get("BannerScene"),1920);
+        internal static void ReloadBanner() { var old=bannerArt; bannerArt=GameTools.Picture(GameTools.Get("BannerScene"),1920); if(old!=null) old.Dispose(); }
         private sealed class RoundedPanel : Panel
         {
             private readonly bool gradient,hasActions;
@@ -279,6 +279,13 @@ namespace DirectUnzip
             internal void DrawSky(Graphics g)
             {
                 g.InterpolationMode=InterpolationMode.HighQualityBicubic;
+                if(bannerArt!=null) {
+                    float scale=Math.Max(Width/(float)bannerArt.Width,Height/(float)bannerArt.Height);
+                    float w=bannerArt.Width*scale, h=bannerArt.Height*scale;
+                    g.DrawImage(bannerArt,(Width-w)/2,(Height-h)/2,w,h);
+                    using(var shade=new SolidBrush(Color.FromArgb(110,0,0,0))) g.FillRectangle(shade,ClientRectangle);
+                    return;
+                }
                 float centre=Width*(hasActions ? .446f : .78f);
                 float width=Height*Night.Width/(float)Night.Height;
                 g.DrawImage(Night,centre-width/2,0,width,Height);

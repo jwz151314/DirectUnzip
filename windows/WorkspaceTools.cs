@@ -32,6 +32,7 @@ namespace DirectUnzip
             var old = BackgroundImage;
             BackgroundImage = GameTools.Picture(GameTools.Get("Wallpaper"),1920);
             BackgroundImageLayout = ImageLayout.Stretch;
+            ReloadArt(this);
             if (old != null) old.Dispose();
         }
         Control extractionPage;
@@ -41,8 +42,8 @@ namespace DirectUnzip
         {
             if(games && (gamePage==null || gamePage.IsDisposed)) {
                 gamePage=new GameShelf(result);
-                gamePage.ReturnRequested+=delegate {SwitchPage(false);};
-                Controls.Add(gamePage);
+                gamePage.ReturnRequested+=delegate {Navigate(1);};
+                pages.Controls.Add(gamePage);
             }
             if(games) gamePage.Tag=result;
             AllowDrop=!games;
@@ -55,6 +56,7 @@ namespace DirectUnzip
 
         protected override bool ProcessCmdKey(ref Message msg,Keys keyData)
         {
+            if(keyData==Keys.Escape && movie!=null && movie.Visible) {movie.Close();return true;}
             if(keyData==Keys.Escape && gamePage!=null && gamePage.Visible) {
                 if(!gamePage.CancelNameEdit()) gamePage.ReturnHome();
                 return true;
@@ -81,7 +83,7 @@ namespace DirectUnzip
                 theme.Text=AppTheme.Dark ? "浅色模式" : "深色模式";
                 UpdateControls();
             };
-            library.Click += delegate { SwitchPage(true); };
+            library.Click += delegate { Navigate(2); };
             tools.Click += delegate { ToolsMenu(); };
             FormClosed += delegate { if (BackgroundImage!=null) BackgroundImage.Dispose(); };
             return row;
@@ -92,6 +94,7 @@ namespace DirectUnzip
             Action<string,Action> add=(label,act)=>menu.Items.Add(label,null,delegate {
                 try { act(); } catch(Exception e) { SetStatus(e.Message,true); }
             });
+            add("每日换图…",SceneMenu);
             menu.Items.Add("恢复可读文件…",null,async delegate { await Recover(); }).Enabled=archive!=null && !archive.Unsupported && archive.NativeFormat==null;
             menu.Items.Add("合并 MP4 分卷…",null,async delegate { await JoinMovie(); });
             menu.Items.Add("扫描解压结果 · Microsoft Defender",null,async delegate {
