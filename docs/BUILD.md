@@ -51,3 +51,9 @@ $env:ANDROID_HOME = 'C:\Android\Sdk'
 ## 发布检查
 
 确认工作区无未提交修改，使用 `git archive --format=zip --prefix=DirectUnzip/ -o ../DirectUnzip-source.zip HEAD` 导出已提交源码。在空目录解压并再构建一次。检查许可证、两端版本、签名、安装包离线属性与摘要，随发行物提供相应源码和许可。
+
+将下载文件放在同一个版本目录，命名为 `DirectUnzip-版本号-windows.exe`、`DirectUnzip-版本号-android.apk`、`DirectUnzip-版本号-source.zip` 和 `SHA256SUMS.txt`。源码包顶层目录为 `DirectUnzip/`。校验清单每行写小写 SHA-256、两个空格和一个文件名。旧版本和设计预览分开归档，不随新版上传。
+
+```powershell
+./tests/Test-ReleaseFolder.ps1 -Folder ./.cache/release-2.0.3 -Version 2.0.3 -BuildToolsDir "$env:ANDROID_HOME/build-tools/35.0.0"
+```
