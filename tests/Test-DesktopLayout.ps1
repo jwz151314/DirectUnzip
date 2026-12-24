@@ -789,16 +789,25 @@ try {
                 Assert-ControlsFit $dialog @('自动校验','断点续传','估算大小与时间')
                 Assert-ControlsFit $dialog $dialogControls
             } finally { $dialog.Dispose() }
-            $batchType = $app.GetType('DirectUnzip.BatchDialog', $true)
-            $batch = $batchType.GetConstructor($windowFlags, $null, [type[]]@([string[]], [string]), $null).Invoke(
-                @([string[]]@($zip), [IO.Path]::GetTempPath()))
+            $nav=$formType.GetField('navigation',$windowFlags).GetValue($form)
+            $nav[4].PerformClick()
+            $batch=$formType.GetField('batch',$windowFlags).GetValue($form)
+            $batchType=$batch.GetType()
+            if($batch -is [Windows.Forms.Form] -or $batch.Parent -ne $formType.GetField('pages',$windowFlags).GetValue($form)){throw 'Detached queue window'}
+            $oldSize=$form.Size
             try {
-                $batch.StartPosition = 'Manual'
-                $batch.Location = $form.Location
-                $batch.Show($form)
-                $batch.Size = $batch.MinimumSize
-                Assert-ControlsFit $batch @('批量解压', '选择目录…', '开始解压', '输入解压码…', '关闭', '多层解压','添加文件','上移','下移','移除','暂停')
-                $batchType.GetMethod('Append',$windowFlags).Invoke($batch,(,[string[]]@($zip,'queue-second.zip')))
+                $form.Size=$form.MinimumSize
+                Assert-ControlsFit $form @('选择目录…','开始解压','解压所选','清空列表','多层解压','添加文件','上移','下移','移除','暂停')
+                Save-Preview $form 'windows-tasks.png'
+                $batchType.GetMethod('Append',$windowFlags).Invoke($batch,(,[string[]]@($zip,$zip,'queue-second.zip')))
+                $nav[5].PerformClick()
+                $settings=$formType.GetField('settingsPage',$windowFlags).GetValue($form)
+                if($batch.Visible -or !$settings.Visible -or $settings.Parent -ne $batch.Parent){throw 'Settings are not in the shell'}
+                Assert-ControlsFit $form @('主题颜色','内置手绘','每日手绘','每日实景','选择背景图片…','清理临时文件和断点','添加当前用户右键解压','合并 MP4 分卷','扫描解压结果')
+                Save-Preview $form 'windows-settings.png'
+                $nav[4].PerformClick()
+                Assert-ControlsFit $form @('上移','清空列表')
+                if($settings.Visible -or !$batch.Visible){throw 'Queue disappeared'}
                 $rows = $batchType.GetField('list',$windowFlags).GetValue($batch)
                 if ($rows.Items.Count -ne 2) {throw 'Queue did not deduplicate pending jobs'}
                 $rows.Items[1].Selected = $true
@@ -806,7 +815,9 @@ try {
                 if ($rows.Items[0].Text -cne 'queue-second.zip') {throw 'Pending task failed to move'}
                 (Get-Controls $batch | Where-Object Text -CEQ '移除').PerformClick()
                 if ($rows.Items.Count -ne 1) {throw 'Pending task failed to leave queue'}
-            } finally { $batch.Dispose() }
+                (Get-Controls $batch | Where-Object Text -CEQ '清空列表').PerformClick()
+                if($rows.Items.Count){throw 'Queue not cleared'}
+            } finally { $form.Size=$oldSize; $nav[1].PerformClick() }
             Assert-WorkspaceTools $app $form $zip $windowFlags
         } finally { $form.Dispose() }
     }

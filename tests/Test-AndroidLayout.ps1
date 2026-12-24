@@ -82,6 +82,13 @@ try {
         throw 'Unexpected edition badge on Android.'
     }
     Save-Preview 'android-public.png'
+    Tap-Label $screen '任务中心'
+    $tasks=Find-Labels (Read-Screen) @('任务队列','当前进度','添加文件','设置','首页')
+    Save-Preview 'android-tasks.png'
+    Tap-Label $tasks '设置'
+    $prefs=Find-Labels (Read-Screen) @('应用设置','主题颜色','背景与每日换图','游戏库')
+    Save-Preview 'android-settings.png'
+    $screen=Find-Labels $prefs @('存档管理','解压与存储','清理临时文件和断点','游戏库')
     Tap-Label $screen '游戏库'
     $library=Read-Screen
     $library=Find-Labels $library @('游戏资源库','更换图片','返回解压','首页')

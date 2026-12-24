@@ -10,7 +10,7 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("解读")]
 [assembly: System.Reflection.AssemblyDescription("在 Windows 上解压 ZIP、RAR、7z 和 MP4 内嵌 ZIP")]
-[assembly: System.Reflection.AssemblyVersion("2.0.2.0")]
+[assembly: System.Reflection.AssemblyVersion("2.0.3.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2")]
 
 namespace DirectUnzip
@@ -446,16 +446,21 @@ namespace DirectUnzip
 
         private void OpenQueue(string[] paths)
         {
+            EnsureQueue(paths);
+            Navigate(4);
+        }
+
+        private void EnsureQueue(string[] paths)
+        {
             if (batch == null || batch.IsDisposed)
             {
                 string output = Directory.Exists(destination.Text) ? destination.Text :
                     paths.Length > 0 ? Path.GetDirectoryName(paths[0]) : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
                 batch = new BatchDialog(paths, output);
-                batch.Show();
+                batch.Visible=false;
+                pages.Controls.Add(batch);
             }
-            else batch.Append(paths);
-            batch.WindowState = FormWindowState.Normal;
-            batch.Activate();
+            else if(paths.Length>0) batch.Append(paths);
         }
 
         private void ShowVault()
@@ -750,6 +755,7 @@ namespace DirectUnzip
         private void UpdateControls()
         {
             bool ready = operation == null;
+            RefreshSettings();
             foreach(var shortcut in navigation) shortcut.Enabled=ready;
             browse.Enabled = ready;
             pickMembers.Enabled = ready && archive != null && !archive.Unsupported;
@@ -775,6 +781,7 @@ namespace DirectUnzip
             status.Text = message;
             status.ForeColor = error ? AppTheme.Error : AppTheme.Muted;
             status.AccessibleDescription = message;
+            if(settingsNote!=null) {settingsNote.Text=message;settingsNote.ForeColor=status.ForeColor;}
             if (floating != null && !floating.IsDisposed) { miniText.Text=message; miniBar.Value=progress.Value; }
         }
 

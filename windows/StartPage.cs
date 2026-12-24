@@ -186,14 +186,7 @@ namespace DirectUnzip
             for(int i=0;i<keys.Length;i++) {
                 int id=i;
                 var item=new ToolStripMenuItem(names[i]) {Checked=SceneGallery.Source==keys[i]};
-                item.Click+=delegate {
-                    if(id!=0 && MessageBox.Show(this,"每天按需加载背景。图源 "+(id==1?"gakaisozai.up.seesaa.net":"thumb.wikimedia.org")+
-                        " 可见 IP 地址。文件、游戏信息和自选图片留在本机。是否开启？","每日换图",MessageBoxButtons.YesNo)!=DialogResult.Yes) return;
-                    GameTools.Set("DailyScene",keys[id]);
-                    ReloadArt(this);
-                    UpdateSourceLabel();
-                };
-                menu.Items.Add(item);
+                item.Click+=delegate {SelectScene(keys[id]);};
             }
             menu.Items.Add(new ToolStripSeparator());
             AddArtMenu(menu,"首页图片",PageArtwork.Home);
@@ -202,6 +195,16 @@ namespace DirectUnzip
             AddArtMenu(menu,"共用横幅图片","BannerScene");
             menu.Closed+=delegate {BeginInvoke((Action)menu.Dispose);};
             menu.Show(Cursor.Position);
+        }
+        void SelectScene(string key)
+        {
+            if(SceneGallery.Source==key)return;
+            if(key!="" && MessageBox.Show(this,"每天按需加载背景。图源 "+(key=="art"?"gakaisozai.up.seesaa.net":"thumb.wikimedia.org")+
+                " 可见 IP 地址。文件、游戏信息和自选图片留在本机。是否开启？","每日换图",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
+            GameTools.Set("DailyScene",key);
+            ReloadArt(this);
+            UpdateSourceLabel();
+            RefreshSettings();
         }
         void UpdateSourceLabel()
         {
@@ -214,11 +217,8 @@ namespace DirectUnzip
             if(gamePage!=null && gamePage.Visible && !gamePage.CanLeave)return;
             if(gamePage!=null && gamePage.Visible && target!=2)gamePage.CancelNameEdit();
             if(movie!=null && !movie.IsDisposed && movie.Visible && target!=3)movie.HideDraft();
-            if(target==4 || target==5) {
-                Navigate(1);
-                if(target==4)queue.PerformClick();else ToolsMenu();
-                return;
-            }
+            if(batch!=null)batch.Visible=target==4;
+            if(settingsPage!=null)settingsPage.Visible=target==5;
             if(target==2 && section==2){gamePage.Overview();pages.Reveal();return;}
             if(target==3 && section==3)return;
             bool changed=section!=-1 && section!=target;
@@ -257,6 +257,19 @@ namespace DirectUnzip
                 }
                 movie.Show();
                 movie.BringToFront();
+            }
+            else if(target==4) {
+                EnsureQueue(new string[0]);
+                batch.Visible=true;
+                batch.BringToFront();
+            }
+            else if(target==5) {
+                if(settingsPage==null) {
+                    settingsPage=BuildPreferences();
+                    pages.Controls.Add(settingsPage);
+                }
+                RefreshSettings();
+                settingsPage.BringToFront();
             }
             if(changed)pages.Reveal();
         }

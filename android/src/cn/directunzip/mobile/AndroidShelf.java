@@ -798,36 +798,48 @@ final class AndroidShelf {
         });
     }
 
-    void tools() {
-        boolean floating=prefs.getBoolean("float",true);
-        new AlertDialog.Builder(app).setTitle("工具与外观").setItems(new String[]{
-                "恢复可读文件 · ZIP / MP4","备份存档","恢复存档到新目录","主题颜色","选择背景图片","清除背景",
-                (floating?"关闭":"开启")+"应用内悬浮进度","清理临时文件和断点","自动识别存档","每日换图"},(d,i)->{
-            switch(i) {
-                case 9: app.sceneSettings(); break;
-                case 0: app.recover(); break;
-                case 1: case 2:
-                    new AlertDialog.Builder(app).setTitle(i==1?"选择游戏存档文件夹":"选择备份文件夹")
-                            .setMessage("接着选择保存位置。将创建新目录，不覆盖现有文件。")
-                            .setPositiveButton("选择来源",(a,b)->pick(i==1?BACKUP:RESTORE,false)).setNegativeButton("取消",null).show();
-                    break;
-                case 3:
-                    new AlertDialog.Builder(app).setTitle("主题颜色").setItems(new String[]{"青绿","海蓝","藤紫","秋枫","星夜"},(a,b)->{
-                        prefs.edit().putInt("accent",new int[]{0xff0c6c5e,0xff2457ab,0xff6b41a3,0xffa4431c,0xff544bc2}[b]).apply();
-                        app.redraw();
-                    }).show(); break;
-                case 4: pick(WALL,true); break;
-                case 5: prefs.edit().remove("wall").apply(); app.redraw(); break;
-                case 6: prefs.edit().putBoolean("float",!floating).apply(); app.setStatus("下次任务生效。",false); break;
-                case 8: pick(SEARCH,false); break;
-                case 7:
+    void settings(LinearLayout body) {
+        LinearLayout colors=app.section(body,"主题颜色");
+        String[] names={"青绿","海蓝","藤紫","秋枫","星夜"};
+        int[] palette={0xff0c6c5e,0xff2457ab,0xff6b41a3,0xffa4431c,0xff544bc2};
+        Button[] shades=new Button[palette.length];
+        for(int i=0;i<palette.length;i++){
+            int color=palette[i];
+            shades[i]=app.action(names[i],()->{
+                prefs.edit().putInt("accent",color).apply();
+                app.redraw();
+            },prefs.getInt("accent",0xff544bc2)==color);
+        }
+        app.actions(colors,shades[0],shades[1],shades[2]);
+        app.actions(colors,shades[3],shades[4],app.action("切换明暗",app::switchTheme,false));
+        LinearLayout art=app.section(body,"背景与每日换图");
+        String mode=prefs.getString("dailyScene","");
+        app.actions(art,app.action("选择背景图片",()->pick(WALL,true),false),
+                app.action("清除背景",()->{prefs.edit().remove("wall").apply();app.redraw();},false));
+        app.actions(art,app.action("内置手绘 · 不联网",()->app.selectScene(""),mode.isEmpty()));
+        app.actions(art,app.action("每日手绘 · 彩 雅介",()->app.selectScene("art"),mode.equals("art")));
+        app.actions(art,app.action("每日实景 · 维基共享资源",()->app.selectScene("photo"),mode.equals("photo")));
+        LinearLayout saves=app.section(body,"存档管理");
+        saves.addView(app.text("先选择来源，再选择保存位置。恢复时会新建目录。",13,app.MUTED),app.spaced(5));
+        app.actions(saves,app.action("自动识别存档",()->pick(SEARCH,false),false));
+        app.actions(saves,app.action("备份存档",()->pick(BACKUP,false),false),
+                app.action("恢复存档到新目录",()->pick(RESTORE,false),false));
+        LinearLayout maintenance=app.section(body,"解压与存储");
+        CheckBox floating=new CheckBox(app);
+        app.checkStyle(floating);
+        floating.setText("应用内悬浮进度");
+        floating.setMinHeight(app.dp(48));
+        floating.setChecked(prefs.getBoolean("float",true));
+        floating.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("float",on).apply());
+        maintenance.addView(floating,MainActivity.wide());
+        app.actions(maintenance,app.action("恢复可读文件 · ZIP / MP4",app::recover,false));
+        app.actions(maintenance,app.action("清理临时文件和断点",()->{
                     new AlertDialog.Builder(app).setMessage("删除本应用临时文件和断点？断点无法恢复。")
                         .setPositiveButton("清理",(a,b)->app.begin("清理缓存…",task -> {
                             boolean done=clean(app.getCacheDir()) & TransferPolicy.clear(app);
                             return ()->app.setStatus(done?"已清理临时文件和断点。":"部分缓存未能清理。",!done);
                         })).setNegativeButton("取消",null).show();
-            }
-        }).show();
+        },false));
     }
 
     private static boolean clean(File cache) throws IOException {

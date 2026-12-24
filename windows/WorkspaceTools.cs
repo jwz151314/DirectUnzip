@@ -56,6 +56,7 @@ namespace DirectUnzip
 
         protected override bool ProcessCmdKey(ref Message msg,Keys keyData)
         {
+            if(keyData==Keys.Escape && (section==4 || section==5)) {Navigate(0);return true;}
             if(keyData==Keys.Escape && movie!=null && movie.Visible) {movie.Close();return true;}
             if(keyData==Keys.Escape && gamePage!=null && gamePage.Visible) {
                 if(!gamePage.CancelNameEdit()) gamePage.ReturnHome();
@@ -84,20 +85,93 @@ namespace DirectUnzip
                 UpdateControls();
             };
             library.Click += delegate { Navigate(2); };
-            tools.Click += delegate { ToolsMenu(); };
+            tools.Click += delegate { Navigate(5); };
             FormClosed += delegate { if (BackgroundImage!=null) BackgroundImage.Dispose(); };
             return row;
         }
-        void ToolsMenu()
+        Control settingsPage,settingsBody;
+        Label settingsNote;
+        Button recoverAction,scanAction,floatAction,cleanupAction;
+        Button[] sceneChoices,shadeChoices;
+        readonly string[] sceneKeys={"","art","photo"};
+
+        void RefreshSettings()
         {
-            var menu=new ContextMenuStrip();
-            Action<string,Action> add=(label,act)=>menu.Items.Add(label,null,delegate {
-                try { act(); } catch(Exception e) { SetStatus(e.Message,true); }
+            if(settingsPage==null)return;
+            settingsBody.Enabled=operation==null;
+            cleanupAction.Enabled=operation==null;
+            for(int i=0;i<sceneKeys.Length;i++)
+                AppTheme.StyleButton(sceneChoices[i],false,SceneGallery.Source==sceneKeys[i]);
+            string shade=GameTools.Get("Shade");
+            foreach(var choice in shadeChoices)AppTheme.StyleButton(choice,false,choice.Text==(string.IsNullOrEmpty(shade)?"星夜":shade));
+            recoverAction.Enabled=archive!=null && !archive.Unsupported && archive.NativeFormat==null;
+            scanAction.Enabled=result!=null;
+            floatAction.Text=GameTools.Get("Float")=="1"?"关闭悬浮进度":"开启悬浮进度";
+        }
+
+        Button Preference(string label,Action act)
+        {
+            return LinkButton(label,()=> {
+                try {act();} catch(Exception ex){SetStatus(ex.Message,true);}
             });
-            add("每日换图…",SceneMenu);
-            menu.Items.Add("恢复可读文件…",null,async delegate { await Recover(); }).Enabled=archive!=null && !archive.Unsupported && archive.NativeFormat==null;
-            menu.Items.Add("合并 MP4 分卷…",null,async delegate { await JoinMovie(); });
-            menu.Items.Add("扫描解压结果 · Microsoft Defender",null,async delegate {
+        }
+
+        Control SettingGroup(string name,params Control[] actions)
+        {
+            var line=AppTheme.Grid(actions.Length+1,1);
+            line.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,116));
+            line.Controls.Add(AppTheme.Label(name,true),0,0);
+            for(int i=0;i<actions.Length;i++) {
+                line.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100f/actions.Length));
+                line.Controls.Add(actions[i],i+1,0);
+            }
+            var card=AppTheme.Card(line,new Padding(15,7,10,7));
+            card.Margin=new Padding(0,4,0,4);
+            return card;
+        }
+
+        Control BuildPreferences()
+        {
+            var page=Rows(82,0,54);
+            page.Padding=new Padding(22,16,22,16);
+            page.Controls.Add(AppTheme.Banner("设置","外观、系统集成与文件维护"),0,0);
+            var body=Rows(66,66,66,66,66,66,0);
+            body.AutoScroll=true;
+            settingsBody=body;
+            page.Controls.Add(body,0,1);
+            shadeChoices=new[]{"星夜","青","蓝","紫","秋"}.Select(shade=>Preference(shade,()=>{
+                GameTools.Set("Shade",shade);
+                RefreshSettings();
+                SetStatus("已保存「"+shade+"」，下次启动时生效。");
+            })).ToArray();
+            body.Controls.Add(SettingGroup("主题颜色",shadeChoices),0,0);
+            sceneChoices=new[]{
+                Preference("内置手绘",()=>SelectScene("")),
+                Preference("每日手绘",()=>SelectScene("art")),
+                Preference("每日实景",()=>SelectScene("photo"))
+            };
+            body.Controls.Add(SettingGroup("换图方式",sceneChoices),0,1);
+            body.Controls.Add(SettingGroup("窗口背景",
+                Preference("选择背景图片…",()=>{
+                using (var d=new OpenFileDialog {Filter="背景图片|*.jpg;*.jpeg;*.png"}) {
+                    if (d.ShowDialog(this)!=DialogResult.OK) return;
+                    using (var pic=GameTools.Picture(d.FileName,256)) if (pic==null) throw new IOException("图片过大或无法读取。");
+                    GameTools.Set("Wallpaper",d.FileName); SetWallpaper();
+                }
+                }),Preference("清除背景",()=>{GameTools.Set("Wallpaper","");SetWallpaper();})),0,2);
+            floatAction=Preference("",()=>{
+                GameTools.Set("Float",GameTools.Get("Float")=="1"?"0":"1");
+                RefreshSettings();
+                SetStatus("下次单包解压时生效。");
+            });
+            body.Controls.Add(SettingGroup("使用偏好",floatAction,Preference("切换明暗",()=>{
+                AppTheme.Toggle(this);UpdateControls();
+            })),0,3);
+            body.Controls.Add(SettingGroup("右键菜单",
+                Preference("添加当前用户右键解压",()=>{GameTools.ShellMenu(true);SetStatus("已添加右键菜单。移动软件后请重新添加。");}),
+                Preference("移除右键解压",()=>{GameTools.ShellMenu(false);SetStatus("已移除右键菜单。");})),0,4);
+            recoverAction=Preference("恢复可读文件",async ()=>{Navigate(1);await Recover();});
+            scanAction=Preference("扫描解压结果",async ()=>{
                 string path=result;
                 if (MessageBox.Show(this,"让 Microsoft Defender 扫描此目录？它可能按系统策略处置威胁。\n"+path,"扫描结果目录",MessageBoxButtons.OKCancel)!=DialogResult.OK) return;
                 var current=BeginWork("正在等待系统扫描完成…",true);
@@ -107,37 +181,25 @@ namespace DirectUnzip
                     SetStatus("扫描结束，返回码 "+code+"。请在 Windows 安全中心查看保护历史。",code!=0);
                 } catch(Exception ex) { SetStatus(ex.Message,true); }
                 finally { EndWork(current); }
-            }).Enabled=result!=null;
-            add("清理临时文件和断点…",()=> {
+            });
+            body.Controls.Add(SettingGroup("文件维护",recoverAction,
+                Preference("合并 MP4 分卷",async ()=>{Navigate(1);await JoinMovie();}),scanAction),0,5);
+            var bottom=AppTheme.Grid(2,1);
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,188));
+            settingsNote=AppTheme.Label("恢复和扫描需要先选择压缩包或完成解压。");
+            settingsNote.UseMnemonic=false;
+            bottom.Controls.Add(settingsNote,0,0);
+            cleanupAction=Preference("清理临时文件和断点",()=>{
                 if (batch!=null && !batch.IsDisposed && batch.Busy) throw new IOException("请等待队列结束。");
                 if (MessageBox.Show(this,"清理本应用的断点和过期的引擎临时文件？断点无法恢复。","清理缓存",MessageBoxButtons.OKCancel)!=DialogResult.OK) return;
                 PublicTransfers.Clear();
                 GameTools.ClearEngines(Path.GetTempPath());
                 SetStatus("已清理断点和可删除的过期引擎文件。");
             });
-            menu.Items.Add(new ToolStripSeparator());
-            bool enabled=GameTools.Get("Float")=="1";
-            add(enabled?"关闭悬浮进度":"开启悬浮进度",()=>{GameTools.Set("Float",enabled?"0":"1");SetStatus("下次单包解压时生效。");});
-            add("选择背景图片…",()=>{
-                using (var d=new OpenFileDialog {Filter="背景图片|*.jpg;*.jpeg;*.png"}) {
-                    if (d.ShowDialog(this)!=DialogResult.OK) return;
-                    using (var pic=GameTools.Picture(d.FileName,256)) if (pic==null) throw new IOException("图片过大或无法读取。");
-                    GameTools.Set("Wallpaper",d.FileName); SetWallpaper();
-                }
-            });
-            add("清除背景",()=>{GameTools.Set("Wallpaper","");SetWallpaper();});
-            var colors=new ToolStripMenuItem("主题颜色");
-            foreach (string shade in new[]{"星夜","青","蓝","紫","秋"})
-                colors.DropDownItems.Add(shade,null,delegate {
-                    try { GameTools.Set("Shade",shade); SetStatus("主题已保存，下次启动时生效。"); }
-                    catch (Exception e) { SetStatus(e.Message,true); }
-                });
-            menu.Items.Add(colors);
-            menu.Items.Add(new ToolStripSeparator());
-            add("添加当前用户右键解压",()=>{GameTools.ShellMenu(true); SetStatus("已添加右键菜单。移动软件后请重新添加。");});
-            add("移除右键解压",()=>{GameTools.ShellMenu(false); SetStatus("已移除右键菜单。");});
-            menu.Closed += delegate { if (IsHandleCreated) BeginInvoke((Action)menu.Dispose); };
-            menu.Show(tools,new Point(0,tools.Height));
+            bottom.Controls.Add(cleanupAction,1,0);
+            page.Controls.Add(bottom,0,2);
+            return page;
         }
         async Task Recover()
         {

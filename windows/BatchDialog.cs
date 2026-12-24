@@ -8,7 +8,7 @@ using System.Windows.Forms;
 
 namespace DirectUnzip
 {
-    internal sealed class BatchDialog : Form
+    internal sealed class BatchDialog : UserControl
     {
         private enum State { Pending, NeedsCode, Completed, Failed }
 
@@ -53,7 +53,8 @@ namespace DirectUnzip
         private readonly ShellProgress shell = new ShellProgress();
         private Item running;
         private int lastProgress;
-        private bool closeAfterOperation;
+        private readonly TextBox code = new TextBox { UseSystemPasswordChar=true, AccessibleName="所选任务的解压码" };
+        private readonly ThemeProgress meter = new ThemeProgress {Dock=DockStyle.Fill};
         internal bool Busy { get { return operation != null; } }
 
         internal void Append(string[] paths)
@@ -80,25 +81,24 @@ namespace DirectUnzip
 
         internal BatchDialog(string[] paths, string output)
         {
-            Text = "批量解压";
+            Text = "任务中心";
+            Dock=DockStyle.Fill;
+            Margin=Padding.Empty;
             Font = new Font("Microsoft YaHei UI", 9);
             ForeColor = AppTheme.Ink;
             BackColor = AppTheme.Canvas;
-            ClientSize = new Size(694, 437);
-            MinimumSize = new Size(545, 410);
-            AutoScaleMode = AutoScaleMode.Dpi;
-            StartPosition = FormStartPosition.CenterParent;
-            MinimizeBox = true;
-            ShowInTaskbar = true;
+            AutoScaleMode = AutoScaleMode.Inherit;
             destination.Text = output;
 
-            var layout = AppTheme.Grid(1, 6);
+            var layout = AppTheme.Grid(1, 8);
             layout.Padding = new Padding(16);
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 80));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 43));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 8));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
             layout.Controls.Add(AppTheme.Banner(Text, "每个压缩包解到独立文件夹，加密项可稍后输入解压码"), 0, 0);
             Controls.Add(layout);
@@ -148,18 +148,34 @@ namespace DirectUnzip
             pause.Click += delegate {
                 gate.Set(!gate.Paused);
                 pause.Text = gate.Paused ? "继续" : "暂停";
-                shell.Show(this,lastProgress,gate.Paused);
+                shell.Show(FindForm(),lastProgress,gate.Paused);
                 status.Text = gate.Paused ? "队列已暂停" : "正在继续…";
             };
             status.ForeColor = AppTheme.Muted;
-            layout.Controls.Add(status, 0, 4);
+            layout.Controls.Add(meter,0,4);
+            layout.Controls.Add(status,0,5);
+            var unlock=AppTheme.Grid(3,1);
+            unlock.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,150));
+            unlock.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+            unlock.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,118));
+            unlock.Controls.Add(AppTheme.Label("所选任务的解压码"),0,0);
+            AppTheme.StyleField(code);
+            code.Anchor=AnchorStyles.Left | AnchorStyles.Right;
+            unlock.Controls.Add(code,1,0);
+            retry.Text="解压所选";
+            retry.Dock=DockStyle.Fill;
+            AppTheme.StyleButton(retry,tinted:true);
+            unlock.Controls.Add(retry,2,0);
+            layout.Controls.Add(unlock,0,6);
+            code.KeyDown+=async (s,e)=>{if(e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;await RetrySelected();}};
+            VisibleChanged+=delegate {if(!Visible)code.Clear();};
 
             var actions = new FlowLayoutPanel
             {
                 Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft,
                 WrapContents = false, Margin = new Padding(0)
             };
-            foreach (Button button in new[] { start, retry, close })
+            foreach (Button button in new[] { start, close })
             {
                 AppTheme.StyleButton(button, primary: button == start);
                 button.Height = 35;
@@ -167,10 +183,7 @@ namespace DirectUnzip
                 actions.Controls.Add(button);
             }
             actions.Controls.Add(nested);
-            layout.Controls.Add(actions, 0, 5);
-            AcceptButton = start;
-            CancelButton = close;
-            close.DialogResult = DialogResult.None;
+            layout.Controls.Add(actions, 0, 7);
 
             folder.Click += delegate
             {
@@ -183,14 +196,10 @@ namespace DirectUnzip
             };
             retry.Click += async delegate { await RetrySelected(); };
             list.DoubleClick += async delegate { await RetrySelected(); };
-            list.SelectedIndexChanged += delegate { UpdateControls(); };
-            close.Click += delegate { if (operation == null) Close(); else operation.Cancel(); };
-            FormClosing += delegate(object sender, FormClosingEventArgs e)
-            {
-                if (operation == null) return;
-                e.Cancel = true;
-                closeAfterOperation = true;
-                operation.Cancel();
+            list.SelectedIndexChanged += delegate { code.Clear(); UpdateControls(); };
+            close.Click += delegate {
+                if(operation!=null)operation.Cancel();
+                else {list.Items.Clear();code.Clear();meter.Value=0;UpdateControls();}
             };
             UpdateControls();
         }
@@ -201,36 +210,10 @@ namespace DirectUnzip
         {
             Item item = Selected;
             if (operation != null || item == null || item.State != State.NeedsCode) return;
-            using (var prompt = new Form
-            {
-                Text = "输入解压码", ClientSize = new Size(388, 120), Font = Font, BackColor = AppTheme.Canvas,
-                StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog,
-                MaximizeBox = false, MinimizeBox = false, ShowInTaskbar = false
-            })
-            {
-                var name = AppTheme.Label(item.Text);
-                name.Dock = DockStyle.None;
-                name.SetBounds(14, 10, 360, 25);
-                var code = new TextBox { UseSystemPasswordChar = true, AccessibleName = "解压码" };
-                AppTheme.StyleField(code);
-                code.SetBounds(14, 38, 360, 25);
-                var confirm = new ActionButton { Text = "解压", DialogResult = DialogResult.OK };
-                AppTheme.StyleButton(confirm, primary: true);
-                confirm.SetBounds(280, 76, 94, 30);
-                var dismiss = new ActionButton { Text = "取消", DialogResult = DialogResult.Cancel };
-                AppTheme.StyleButton(dismiss);
-                dismiss.SetBounds(177, 76, 94, 30);
-                prompt.Controls.AddRange(new Control[] { name, code, confirm, dismiss });
-                prompt.AcceptButton = confirm;
-                prompt.CancelButton = dismiss;
-                prompt.ActiveControl = code;
-                if (prompt.ShowDialog(this) == DialogResult.OK && code.TextLength != 0)
-                {
-                    string entered = code.Text;
-                    code.Clear();
-                    await Run(new[] { item }, entered);
-                }
-            }
+            if(code.TextLength==0){code.Focus();return;}
+            string entered=code.Text;
+            code.Clear();
+            await Run(new[]{item},entered);
         }
 
         private async Task Run(Item[] items, string password)
@@ -253,8 +236,8 @@ namespace DirectUnzip
                     Item item = items == null ? list.Items.Cast<Item>().FirstOrDefault(i => i.State == State.Pending) : items[0];
                     if (item == null) break;
                     running = item;
-                    lastProgress = 0;
-                    shell.Show(this, 0);
+                    meter.Value = lastProgress = 0;
+                    shell.Show(FindForm(), 0);
                     UpdateControls();
                     item.SubItems[1].Text = "正在解压";
                     status.Text = "正在读取或解压 " + item.Text;
@@ -262,8 +245,8 @@ namespace DirectUnzip
                     var updates = new TransferProgress((value, detail) =>
                     {
                         if (running != item || token.IsCancellationRequested || gate.Paused || value >= 100) return;
-                        lastProgress = value;
-                        shell.Show(this,value);
+                        meter.Value = lastProgress = value;
+                        shell.Show(FindForm(),value);
                         status.Text = detail + "  " + item.Text;
                     }) { Gate = gate };
                     try
@@ -294,11 +277,11 @@ namespace DirectUnzip
                 running = null;
                 gate.Set(false);
                 pause.Text = "暂停";
-                shell.Show(this, -1);
+                shell.Show(FindForm(), -1);
                 operation.Dispose();
                 operation = null;
                 UpdateControls();
-                if (closeAfterOperation) Close();
+                meter.Value=token.IsCancellationRequested ? 0 : 100;
             }
         }
 
@@ -313,8 +296,11 @@ namespace DirectUnzip
             up.Enabled = down.Enabled = remove.Enabled && Selected.State == State.Pending;
             folder.Enabled = idle;
             nested.Enabled = idle;
-            close.Text = idle ? "关闭" : "取消批次";
-            if (idle) status.Text = string.Format("已解压 {0} 项  ·  等待解压码 {1} 项  ·  失败 {2} 项",
+            code.Enabled=retry.Enabled;
+            close.Text = idle ? "清空列表" : "取消批次";
+            close.Enabled=!idle || items.Length>0;
+            if(idle && items.Length==0) {status.Text="暂无任务，点击「添加文件」创建批量解压任务。";meter.Value=0;}
+            else if (idle) status.Text = string.Format("待处理 "+items.Count(item=>item.State==State.Pending)+" 项  ·  已解压 {0} 项  ·  等待解压码 {1} 项  ·  失败 {2} 项",
                 items.Count(item => item.State == State.Completed), items.Count(item => item.State == State.NeedsCode),
                 items.Count(item => item.State == State.Failed));
         }

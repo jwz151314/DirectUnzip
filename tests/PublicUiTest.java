@@ -196,9 +196,9 @@ public class PublicUiTest {
         assertTrue(find("打开压缩包").isShown());
         assertEquals("kept",app.code.getText().toString());
         assertTrue(find("设置").performClick());
-        AlertDialog tools=ShadowAlertDialog.getLatestAlertDialog();
-        assertEquals(10,tools.getListView().getAdapter().getCount());
-        tools.dismiss();
+        for(String name:new String[]{"主题颜色","选择背景图片","清除背景","应用内悬浮进度","清理临时文件和断点",
+                "自动识别存档","备份存档","恢复存档到新目录","恢复可读文件 · ZIP / MP4","背景与每日换图"})
+            assertTrue(name,find(name).isShown());
         assertTrue(find("视频封装").performClick());
         AlertDialog video=ShadowAlertDialog.getLatestAlertDialog();
         assertTrue(((CheckBox)search(video.getWindow().getDecorView(),"完成后自动校验")).isChecked());
@@ -224,10 +224,7 @@ public class PublicUiTest {
             }
         }
         find("设置").performClick();
-        Shadows.shadowOf(dialog()).clickOnItem(9);
-        idle();
-        dialog().getListView().setItemChecked(1,true);
-        dialog().getButton(-1).performClick();idle();
+        find("每日手绘 · 彩 雅介").performClick();idle();
         assertTrue(Shadows.shadowOf(dialog()).getMessage().toString().contains("gakaisozai.up.seesaa.net"));
         dialog().getButton(-2).performClick();
         assertEquals("",prefs.getString("dailyScene",""));
@@ -323,8 +320,8 @@ public class PublicUiTest {
         assertEquals("test",app.code.getText().toString());
         assertFalse(prefs.getBoolean("dark",true));
         find("设置").performClick();
-        Shadows.shadowOf(ShadowAlertDialog.getLatestAlertDialog()).clickOnItem(3);
-        Shadows.shadowOf(ShadowAlertDialog.getLatestAlertDialog()).clickOnItem(1);
+        find("海蓝").performClick();
+        assertTrue(find("设置").isSelected());
         assertEquals(0xff2457ab,prefs.getInt("accent",0));
     }
     @Test public void cleanup() throws Exception {
@@ -333,7 +330,7 @@ public class PublicUiTest {
         File part=ResumeOutput.location(TransferPolicy.directory(app),"fixture");
         part.getParentFile().mkdirs(); part.createNewFile(); junk.createNewFile(); unrelated.createNewFile();
         find("设置").performClick();
-        Shadows.shadowOf(ShadowAlertDialog.getLatestAlertDialog()).clickOnItem(7);
+        find("清理临时文件和断点").performClick();
         ShadowAlertDialog.getLatestAlertDialog().getButton(-1).performClick();
         idle();
         assertFalse("junk "+status().getText(),junk.exists()); assertFalse("part "+status().getText(),part.exists()); assertTrue(unrelated.exists());
@@ -343,6 +340,90 @@ public class PublicUiTest {
         f.setAccessible(true);
         return f.get(app);
     }
+    @Test public void inlineQueueAndSettingsRetainWorkAcrossTabs() throws Exception {
+        app.code.setText("kept");
+        find("任务中心").performClick();
+        measurePage(320);
+        assertTrue(find("任务中心").isSelected());
+        assertTrue(find("添加文件").isShown());
+        assertFalse(find("开始解压").isShown());
+        assertNull(ShadowAlertDialog.getLatestAlertDialog());
+        assertNull(Shadows.shadowOf(app).getNextStartedActivity());
+        fixture("one.zip");fixture("two.zip");
+        pick(7,doc("one.zip"));pick(7,doc("two.zip"));pick(7,doc("one.zip"));
+        assertTrue(find("批量解压  ·  待处理 2 项").isShown());
+        find("下移").performClick();
+        find("设置").performClick();
+        measurePage(320);
+        assertTrue(find("设置").isSelected());
+        assertFalse(find("任务中心").isSelected());
+        assertTrue(find("背景与每日换图").isShown());
+        assertNull(ShadowAlertDialog.getLatestAlertDialog());
+        find("海蓝").performClick();
+        assertTrue(find("设置").isSelected());
+        find("游戏库").performClick();
+        assertTrue(find("游戏资源库").isShown());
+        assertFalse(find("设置").isSelected());
+        find("任务中心").performClick();
+        find("移除").performClick();
+        assertTrue(find("one.zip").isShown());
+        find("清空列表").performClick();
+        assertTrue(find("暂无任务，添加压缩包后即可开始。").isShown());
+        app.onBackPressed();
+        assertTrue(find("首页").isSelected());
+        assertEquals("kept",app.code.getText().toString());
+    }
+
+    @Test public void taskPageRunsZipQueueInPlace() throws Exception {
+        assertTrue(file("results").mkdir());
+        try(java.util.zip.ZipOutputStream zip=new java.util.zip.ZipOutputStream(new FileOutputStream(file("story.zip")))) {
+            zip.putNextEntry(new java.util.zip.ZipEntry("note.txt"));
+            zip.write(new byte[]{1,2,3});
+            zip.closeEntry();
+        }
+        find("批量解压").performClick();
+        pick(7,doc("story.zip"));
+        // Model a recognized local downloads volume so the production space check runs.
+        String downloads="com.android.providers.downloads.documents";
+        Docs volume=new Docs();
+        volume.root=root;
+        android.content.pm.ProviderInfo providerInfo=new android.content.pm.ProviderInfo();
+        providerInfo.authority=downloads;
+        volume.attachInfo(app,providerInfo);
+        ShadowContentResolver.registerProviderInternal(downloads,volume);
+        pick(2,DocumentsContract.buildTreeDocumentUri(downloads,"results"));
+        assertTrue(find("开始批量解压").performClick());
+        idle();
+        assertTrue(find("任务中心").isSelected());
+        ViewGroup taskBody=(ViewGroup)field("utilityBody");
+        ViewGroup row=(ViewGroup)taskBody.getChildAt(1);
+        assertTrue(((TextView)row.getChildAt(1)).getText().toString(),status().getText().toString().contains("已解压 1"));
+        assertArrayEquals(new byte[]{1,2,3},java.nio.file.Files.readAllBytes(file("results/story/note.txt").toPath()));
+        assertFalse(find("开始批量解压").isEnabled());
+        assertTrue(find("清空列表").isEnabled());
+        assertNull(ShadowAlertDialog.getLatestAlertDialog());
+    }
+
+    @Test public void taskPageFollowsRunningJobAndControls() throws Exception {
+        CountDownLatch release=new CountDownLatch(1);
+        try {
+            app.beginTransfer("任务测试",job->{release.await(10,TimeUnit.SECONDS);return ()->{};});
+            find("任务中心").performClick();
+            assertTrue(find("暂停任务").isEnabled());
+            find("暂停任务").performClick();
+            assertTrue(find("继续任务").isShown());
+            find("首页").performClick();
+            find("任务中心").performClick();
+            find("继续任务").performClick();
+            assertTrue(find("暂停任务").isShown());
+            find("取消任务").performClick();
+            assertFalse(find("取消任务").isEnabled());
+        } finally { release.countDown(); }
+        idle();
+        assertTrue(find("添加文件").isEnabled());
+        assertFalse(find("暂停任务").isEnabled());
+    }
+
     @Test public void progress() throws Exception {
         TextView overlay=(TextView)field("overlay");
         app.beginTransfer("运行测试",task -> {
@@ -356,7 +437,7 @@ public class PublicUiTest {
         idle();
         assertEquals(View.GONE,overlay.getVisibility());
         find("设置").performClick();
-        Shadows.shadowOf(ShadowAlertDialog.getLatestAlertDialog()).clickOnItem(6);
+        find("应用内悬浮进度").performClick();
         app.beginTransfer("关闭浮条",task -> ()->{});
         assertEquals(View.GONE,overlay.getVisibility());
         idle();
@@ -466,7 +547,7 @@ public class PublicUiTest {
         fixture("game/Game.exe");
         file("out").mkdirs();
         find("设置").performClick();
-        Shadows.shadowOf(dialog()).clickOnItem(8);
+        find("自动识别存档").performClick();
         pick(46,tree("game"));idle();
         Shadows.shadowOf(dialog()).clickOnItem(0);
         String confirmation=Shadows.shadowOf(dialog()).getMessage().toString();

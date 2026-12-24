@@ -12,6 +12,7 @@ final class TaskQueue<T> {
         if (i >= 0 && i+step >= 0 && i+step < pending.size()) Collections.swap(pending,i,i+step);
     }
     synchronized boolean remove(T value) { return pending.remove(value); }
+    synchronized void clear() { pending.clear(); }
     synchronized int size() { return pending.size(); }
     synchronized List<T> snapshot() { return new ArrayList<>(pending); }
 }

@@ -37,6 +37,9 @@ public final class MainActivity extends Activity {
     void background(Runnable action) { worker.execute(action); }
 
     void redraw() {
+        boolean settings=utility!=null && tools.isSelected();
+        int scrollY=settings?utility.getScrollY():0;
+        leaveUtility();
         String secret = code.getText().toString();
         CharSequence summary = preview.getText(), message = status.getText();
         boolean recursive = nested.isChecked();
@@ -46,6 +49,11 @@ public final class MainActivity extends Activity {
         if (selected != null) selectedName.setText(selectedLabel);
         preview.setText(summary);
         status.setText(message);
+        if(settings) {
+            openUtility(false);
+            ScrollView restored=utility;
+            restored.post(()->restored.scrollTo(0,scrollY));
+        }
     }
 
     void recover() {
@@ -185,6 +193,7 @@ public final class MainActivity extends Activity {
                 if (active != this || cancelled || paused) return;
                 progress.setIndeterminate(false);
                 progress.setProgress(overall);
+                syncTaskProgress();
                 if (overlay.getVisibility()==View.VISIBLE) overlay.setText(operation + " " + overall + "%");
                 TransferService.update(this,null,overall);
             });
@@ -254,6 +263,102 @@ public final class MainActivity extends Activity {
         }
         recent.setText(summary.length()==0?"暂无解压记录":summary);
     }
+    private ScrollView utility;
+    private Button tasks,taskPause,taskStop;
+    private TextView utilityStatus;
+    private LinearLayout utilityBody;
+    private ProgressBar taskProgress;
+
+    // Drop the views when leaving. The queue and the active job outlive their page.
+    private boolean leaveUtility() {
+        if(utility==null)return false;
+        ScrollView old=utility;
+        utility=null;
+        utilityBody=null;
+        utilityStatus=null;
+        taskProgress=null;
+        taskPause=taskStop=null;
+        tasks.setSelected(false);
+        tools.setSelected(false);
+        showHome(old);
+        return true;
+    }
+
+    Button action(String name,Runnable work,boolean primary) {
+        Button b=button(name,primary);
+        b.setOnClickListener(v->work.run());
+        return b;
+    }
+
+    void actions(LinearLayout parent,Button... buttons) {
+        LinearLayout line=row();
+        for(int i=0;i<buttons.length;i++) {
+            LinearLayout.LayoutParams cell=weighted();
+            if(i>0)cell.leftMargin=dp(7);
+            line.addView(buttons[i],cell);
+        }
+        parent.addView(line,spaced(8));
+    }
+
+    private void openUtility(boolean queue) {
+        shelf.hide();
+        leaveUtility();
+        utility=page();
+        LinearLayout body=column();
+        body.setPadding(dp(16),dp(16),dp(16),dp(24));
+        utility.addView(body);
+        body.addView(heading(queue?"任务队列":"应用设置",23,INK),wide());
+        LinearLayout card=section(body,queue?"当前进度":"偏好与工具");
+        utilityStatus=text("",14,MUTED);
+        card.addView(utilityStatus,spaced(5));
+        if(queue) {
+            taskProgress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+            taskProgress.setProgressTintList(ColorStateList.valueOf(ACCENT));
+            card.addView(taskProgress,spaced(8));
+            taskPause=action("暂停任务",()->{if(active!=null)active.toggle();},false);
+            taskStop=action("取消任务",()->{if(active!=null)active.stopWork();},false);
+            actions(card,taskPause,taskStop);
+        } else {
+            utilityStatus.setText("自选图片优先显示，文件处理始终在本机完成。");
+        }
+        utilityBody=column();
+        body.addView(utilityBody,wide());
+        home.animate().cancel();
+        home.setVisibility(View.GONE);
+        homeTab.setSelected(false);
+        (queue?tasks:tools).setSelected(true);
+        stage.addView(utility,stage.indexOfChild(overlay),new FrameLayout.LayoutParams(-1,-1));
+        if(queue) {
+            if(batch==null)batch=new BatchDialog(this,new ArrayList<>());
+            refreshTasks();
+        } else shelf.settings(utilityBody);
+        reveal(utility);
+    }
+
+    void refreshTasks() {
+        if(utility==null || !tasks.isSelected())return;
+        syncTaskProgress();
+        utilityBody.removeAllViews();
+        batch.render(utilityBody,active==null,outputName.getText());
+    }
+
+    private void syncTaskProgress() {
+        if(taskProgress==null)return;
+        utilityStatus.setText(status.getText());
+        utilityStatus.setTextColor(status.getCurrentTextColor());
+        taskProgress.setIndeterminate(progress.isIndeterminate());
+        taskProgress.setProgress(progress.getProgress());
+        boolean canStop=active!=null && !active.cancelled;
+        taskPause.setEnabled(canStop && active.foreground);
+        taskPause.setText(active!=null && active.paused?"继续任务":"暂停任务");
+        taskStop.setEnabled(canStop);
+    }
+
+    void showTasks() {
+        if(utility!=null && tasks.isSelected())refreshTasks();
+        else openUtility(true);
+    }
+
     private ScrollView home;
     private FrameLayout stage;
 
@@ -266,6 +371,7 @@ public final class MainActivity extends Activity {
     }
 
     void showLibrary(ScrollView library) {
+        leaveUtility();
         home.animate().cancel();
         home.setVisibility(View.GONE);
         stage.addView(library,stage.indexOfChild(overlay),new FrameLayout.LayoutParams(-1,-1));
@@ -333,15 +439,15 @@ public final class MainActivity extends Activity {
         tools=button("设置",false);
         homeTab=button("首页",false);
         homeTab.setSelected(true);
-        homeTab.setOnClickListener(v->{shelf.hide();home.smoothScrollTo(0,0);});
+        homeTab.setOnClickListener(v->{shelf.hide();leaveUtility();home.smoothScrollTo(0,0);});
         games.setOnClickListener(v->{if(!games.isSelected())shelf.open();});
-        tools.setOnClickListener(v->{shelf.hide();shelf.tools();});
+        tools.setOnClickListener(v->{if(!tools.isSelected())openUtility(false);});
         pack=button("视频封装",false);
         LinearLayout nav=row();
         nav.setPadding(dp(6),dp(5),dp(6),dp(6));
         nav.setBackgroundColor(dark?0xff1b1e36:Color.WHITE);
-        Button tasks=button("任务中心",false);
-        tasks.setOnClickListener(v->{shelf.hide();if(active!=null)home.smoothScrollTo(0,body.getBottom());else batchButton.performClick();});
+        tasks=button("任务中心",false);
+        tasks.setOnClickListener(v->{if(!tasks.isSelected())showTasks();});
         Button[] tabs={homeTab,games,pack,tasks,tools};
         ActionIcon.Kind[] symbols={ActionIcon.Kind.HOME,ActionIcon.Kind.LIBRARY,ActionIcon.Kind.VIDEO,ActionIcon.Kind.LAYERS,ActionIcon.Kind.TOOLS};
         for(int i=0;i<tabs.length;i++) {
@@ -488,10 +594,7 @@ public final class MainActivity extends Activity {
         body.removeView(history);
         body.addView(history,3);
         choose.setOnClickListener(view -> openFile(OPEN));
-        batchButton.setOnClickListener(view -> {
-            if (batch == null) pickBatch();
-            else batch.show();
-        });
+        batchButton.setOnClickListener(view -> showTasks());
         folder.setOnClickListener(view -> chooseFolder(null));
         unpack.setOnClickListener(view -> extract());
         pack.setOnClickListener(view -> packaging());
@@ -545,6 +648,8 @@ public final class MainActivity extends Activity {
         body.addView(section, spaced(10));
         return section;
     }
+
+    void switchTheme() {theme.performClick();}
 
     private LinearLayout banner() {
         LinearLayout banner=row();
@@ -609,26 +714,18 @@ public final class MainActivity extends Activity {
         return hero;
     }
     void cover(ImageView image,int slot) {scenes.bind(image,slot);}
-    void sceneSettings() {
-        String[] sources={"","art","photo"};
-        String mode=config.getString("dailyScene","");
-        int selected="art".equals(mode)?1:"photo".equals(mode)?2:0;
-        new AlertDialog.Builder(this).setTitle("每日换图")
-            .setSingleChoiceItems(new String[]{"内置手绘 · 不联网","每日手绘 · 彩 雅介","每日实景 · 维基共享资源"},selected,null)
-            .setNegativeButton("取消",null).setPositiveButton("应用",(d,i)->{
-                int choice=((AlertDialog)d).getListView().getCheckedItemPosition();
-                Runnable save=()->{
-                    config.edit().putString("dailyScene",sources[choice]).apply();
-                    scenes.refresh(true);
-                    shelf.hide();
-                    redraw();
-                };
-                if(choice==0){save.run();return;}
-                String site=choice==1?"gakaisozai.up.seesaa.net":"thumb.wikimedia.org";
-                new AlertDialog.Builder(this).setTitle("开启每日换图？")
-                    .setMessage("每天按需加载背景。"+site+" 可见 IP 地址。文件、游戏信息和自选图片留在本机。")
-                    .setNegativeButton("取消",null).setPositiveButton("开启",(a,b)->save.run()).show();
-            }).show();
+    void selectScene(String mode) {
+        if(mode.equals(config.getString("dailyScene","")))return;
+        Runnable save=()->{
+            config.edit().putString("dailyScene",mode).apply();
+            scenes.refresh(true);
+            redraw();
+        };
+        if(mode.isEmpty()){save.run();return;}
+        String site="art".equals(mode)?"gakaisozai.up.seesaa.net":"thumb.wikimedia.org";
+        new AlertDialog.Builder(this).setTitle("开启每日换图？")
+            .setMessage("每天按需加载背景。"+site+" 可见 IP 地址。文件、游戏信息和自选图片留在本机。")
+            .setNegativeButton("取消",null).setPositiveButton("开启",(a,b)->save.run()).show();
     }
 
     void checkStyle(CheckBox check) {
@@ -731,6 +828,11 @@ public final class MainActivity extends Activity {
         status.setText(message);
         if (overlay != null && overlay.getVisibility()==View.VISIBLE) overlay.setText(message);
         status.setTextColor(error ? ERROR : MUTED);
+        if(utilityStatus!=null) {
+            utilityStatus.setText(message);
+            utilityStatus.setTextColor(status.getCurrentTextColor());
+            syncTaskProgress();
+        }
     }
 
     private void updateControls() {
@@ -761,6 +863,9 @@ public final class MainActivity extends Activity {
         show.setEnabled(code.isEnabled());
         stop.setEnabled(!idle && !active.cancelled);
         stop.setVisibility(idle ? View.GONE : View.VISIBLE);
+        if(utility!=null && tools.isSelected()) {
+            if(!idle)showTasks();
+        } else refreshTasks();
     }
 
     void begin(String message, Work work) { startWork(message,work,false); }
@@ -799,7 +904,7 @@ public final class MainActivity extends Activity {
             Runnable complete = result;
             runOnUiThread(() -> {
                 if (task.foreground) TransferService.finish(task);
-                if (batch != null && batch.running) batch.running = false;
+                if (batch != null && batch.running) batch.finished();
                 if (isDestroyed() || active != task) return;
                 active = null;
                 progress.setIndeterminate(false);
@@ -875,7 +980,7 @@ public final class MainActivity extends Activity {
             } else if (!sources.isEmpty()) {
                 if (batch == null) batch = new BatchDialog(this, sources);
                 else batch.append(sources);
-                batch.show();
+                showTasks();
             }
             return;
         }
@@ -896,6 +1001,7 @@ public final class MainActivity extends Activity {
                 outputTree = uri;
                 config.edit().putString("output", uri.toString()).apply();
                 showOutput();
+                refreshTasks();
                 Runnable action = afterFolder;
                 afterFolder = null;
                 if (action != null) action.run();
@@ -1643,7 +1749,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if(shelf.hide()) return;
+        if(leaveUtility() || shelf.hide()) return;
         if (active != null && active.foreground) moveTaskToBack(true);
         else super.onBackPressed();
     }
