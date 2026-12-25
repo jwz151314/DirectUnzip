@@ -33,7 +33,7 @@ namespace DirectUnzip
             bool busy = Style == ProgressBarStyle.Marquee;
             animation.Enabled = busy && Visible;
             var g = e.Graphics;
-            AppTheme.PaintUnder(this, g);
+            AppTheme.PaintUnder(this,g,InvokePaintBackground);
             if (Width < Height || Height < 2) return;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             var track = new RectangleF(0, 0, Width-1, Height-1);

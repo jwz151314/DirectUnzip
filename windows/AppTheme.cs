@@ -233,32 +233,26 @@ namespace DirectUnzip
             return path;
         }
 
-        // Opaque controls have to replace every pixel, including the corners exposed
-        // while pressing. Transparent layout grids do not own a backing colour.
-        internal static void PaintUnder(Control child,Graphics g)
+        // Owner-drawn controls expose the parent at the rounded corners and on press.
+        // Paint just that part of the parent, with the same coordinates as the page.
+        internal static void PaintUnder(Control child,Graphics g,Action<Control,PaintEventArgs> paintBackground)
         {
-            int x=child.Left,y=child.Top;
-            for(Control parent=child.Parent;parent!=null;parent=parent.Parent) {
-                var panel=parent as RoundedPanel;
-                if(panel!=null) {
-                    using(var brush=new SolidBrush(panel.IsBanner?Navy:Surface))
-                        g.FillRectangle(brush,child.ClientRectangle);
-                    if(panel.IsBanner) {
-                        var saved=g.Save();
-                        g.TranslateTransform(-x,-y);
-                        panel.DrawSky(g);
-                        g.Restore(saved);
-                    }
-                    return;
-                }
-                if(parent.BackColor.A==255) {
-                    using(var brush=new SolidBrush(parent.BackColor)) g.FillRectangle(brush,child.ClientRectangle);
-                    return;
-                }
-                x+=parent.Left;
-                y+=parent.Top;
+            Control parent=child.Parent;
+            Rectangle bounds=child.Bounds;
+            while(parent is TableLayoutPanel && parent.BackColor.A==0) {
+                bounds.Offset(parent.Location);
+                parent=parent.Parent;
             }
-            using(var brush=new SolidBrush(Surface)) g.FillRectangle(brush,child.ClientRectangle);
+            if(parent==null || parent.IsDisposed) {
+                using(var brush=new SolidBrush(Surface))g.FillRectangle(brush,child.ClientRectangle);
+                return;
+            }
+            var state=g.Save();
+            try {
+                g.TranslateTransform(-bounds.Left,-bounds.Top);
+                g.SetClip(bounds,CombineMode.Intersect);
+                using(var args=new PaintEventArgs(g,bounds))paintBackground(parent,args);
+            } finally {g.Restore(state);}
         }
 
         static Image bannerArt=GameTools.Picture(GameTools.Get("BannerScene"),1920);
@@ -275,8 +269,7 @@ namespace DirectUnzip
                 SetStyle(ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer, true);
             }
 
-            internal bool IsBanner {get {return gradient;}}
-            internal void DrawSky(Graphics g)
+            void DrawSky(Graphics g)
             {
                 g.InterpolationMode=InterpolationMode.HighQualityBicubic;
                 if(bannerArt!=null) {

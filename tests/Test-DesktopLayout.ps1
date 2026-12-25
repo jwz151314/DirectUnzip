@@ -274,6 +274,88 @@ function Assert-WallpaperAndCrop($App,$Form) {
     }
 }
 
+# Compare exposed button and card pixels to the background at the same coordinates.
+# A solid theme swatch would miss a misplaced image or a stale wallpaper.
+function Assert-ImageCorners($App,$Form) {
+    $static=[Reflection.BindingFlags]'Static,NonPublic'
+    $palette=$App.GetType('DirectUnzip.AppTheme',$true)
+    $theme=$palette.GetMethod('ApplyMode',$static)
+    $dark=$palette.GetField('Dark',$static).GetValue($null)
+    $pages=$Form.GetType().GetField('pages',$windowFlags).GetValue($Form)
+    $wall=$pages.GetType().GetField('Wallpaper',$windowFlags)
+    $original=$wall.GetValue($pages)
+    $page=$Form.GetType().GetField('startPage',$windowFlags).GetValue($Form)
+    $controls=@(Get-Controls $page)
+    $hero=$controls | Where-Object {$_.GetType().Name -eq 'ScenePanel'} | Select-Object -First 1
+    $remote=$hero.GetType().GetField('remote',$windowFlags)
+    $previous=$remote.GetValue($hero)
+    $paper=[Drawing.Bitmap]::new(480,320)
+    $clean=[Drawing.Bitmap]::new($pages.Width,$pages.Height)
+    $card=[Drawing.Bitmap]::new($hero.Width,$hero.Height)
+    $buttons=@($controls | Where-Object {$_.Text -in @('选择文件','批量解压','查看全部','更换图片','切换明暗')})
+    if($buttons.Count -ne 5){throw 'Missing home buttons for corner checks'}
+    function Assert-Corners($control,$area,$reference,$label) {
+        $at=$area.PointToClient($control.PointToScreen([Drawing.Point]::Empty))
+        $shot=[Drawing.Bitmap]::new($control.Width,$control.Height)
+        try {
+            $control.DrawToBitmap($shot,$control.ClientRectangle)
+            foreach($x in 0,($shot.Width-1)){
+                foreach($y in 0,($shot.Height-1)){
+                    $expected=$reference.GetPixel(($at.X+$x),($at.Y+$y))
+                    $pixel=$shot.GetPixel($x,$y)
+                    if([Math]::Abs($expected.R-$pixel.R) -gt 3 -or [Math]::Abs($expected.G-$pixel.G) -gt 3 -or
+                       [Math]::Abs($expected.B-$pixel.B) -gt 3) {
+                        throw "$label corner ($x,$y) is $pixel instead of $expected"
+                    }
+                }
+            }
+        } finally {$shot.Dispose()}
+    }
+    try {
+        $wall.SetValue($pages,$paper)
+        $remote.SetValue($hero,$paper)
+        foreach($night in $false,$true) {
+            $theme.Invoke($null,@($Form,$night))
+            $g=[Drawing.Graphics]::FromImage($paper)
+            $gradient=[Drawing.Drawing2D.LinearGradientBrush]::new([Drawing.Rectangle]::new(0,0,480,320),
+                [Drawing.Color]::LightSeaGreen,[Drawing.Color]::LightPink,[single]27)
+            try {$g.FillRectangle($gradient,0,0,480,320)} finally {$gradient.Dispose();$g.Dispose()}
+            $paper.Tag=if($night){[Activator]::CreateInstance($App.GetType('DirectUnzip.PictureStyle',$true),$true)}else{$null}
+            foreach($pair in @(@($pages,$clean),@($hero,$card))) {
+                $parent=$pair[0]
+                $g=[Drawing.Graphics]::FromImage($pair[1])
+                $argsPaint=[Windows.Forms.PaintEventArgs]::new($g,$parent.ClientRectangle)
+                try {$parent.GetType().GetMethod('OnPaintBackground',$windowFlags).Invoke($parent,@($argsPaint))}
+                finally {$argsPaint.Dispose();$g.Dispose()}
+            }
+            Assert-Corners $hero $pages $clean 'Home banner'
+            foreach($tile in $controls | Where-Object {$_.GetType().Name -eq 'RoundedPanel'}) {
+                Assert-Corners $tile $pages $clean 'Home card'
+            }
+            foreach($button in $buttons) {
+                $enabled=$button.Enabled
+                $animate=$button.GetType().GetMethod('Animate',$windowFlags)
+                try {
+                    foreach($state in 'normal','hover','pressed','disabled') {
+                        $button.Enabled=$state -ne 'disabled'
+                        if($button.Enabled){$animate.Invoke($button,@(($state -ne 'normal'),($state -eq 'pressed')))}
+                        $label="$($button.Text) $state"
+                        if($hero.Contains($button)){Assert-Corners $button $hero $card $label}
+                        else {Assert-Corners $button $pages $clean $label}
+                    }
+                } finally {$button.Enabled=$enabled}
+            }
+        }
+    } finally {
+        $wall.SetValue($pages,$original)
+        $remote.SetValue($hero,$previous)
+        $theme.Invoke($null,@($Form,$dark))
+        $pages.Invalidate($true)
+        $paper.Dispose();$clean.Dispose();$card.Dispose()
+    }
+    'Light and dark home buttons, banner and cards match their wallpaper at all corners.'
+}
+
 function Assert-SceneRefresh($App, $Owner) {
     # Only inject local fixture paths. Do not change the user's wallpaper preferences.
     $type=$App.GetType('DirectUnzip.ScenePanel',$true)
@@ -711,6 +793,7 @@ try {
             Save-Preview $form 'windows-start.png'
             Assert-PageArtwork $app
             Assert-WallpaperAndCrop $app $form
+            Assert-ImageCorners $app $form
             Assert-SceneRefresh $app $form
             $nav=$formType.GetField('navigation',$windowFlags).GetValue($form)
             $nav[3].PerformClick()

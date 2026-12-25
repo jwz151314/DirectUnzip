@@ -100,7 +100,7 @@ namespace DirectUnzip
         protected override void OnPaint(PaintEventArgs e)
         {
             var g=e.Graphics;
-            AppTheme.PaintUnder(this,g);
+            AppTheme.PaintUnder(this,g,InvokePaintBackground);
             if (Width<12 || Height<12) return;
             g.SmoothingMode=SmoothingMode.AntiAlias;
             float scale=DeviceDpi/96f;

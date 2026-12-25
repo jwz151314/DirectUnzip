@@ -102,7 +102,7 @@ namespace DirectUnzip
             ResizeRedraw=true;
             Dock=DockStyle.Fill;
             Margin=Padding.Empty;
-            BackColor=AppTheme.Canvas;
+            BackColor=Color.Transparent;
             VisibleChanged+=delegate {RefreshScene();};
             HandleCreated+=delegate {RefreshScene();};
         }

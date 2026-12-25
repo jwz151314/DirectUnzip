@@ -33,7 +33,7 @@ namespace DirectUnzip
         protected override void OnPaint(PaintEventArgs e)
         {
             var g=e.Graphics;
-            AppTheme.PaintUnder(this,g);
+            AppTheme.PaintUnder(this,g,InvokePaintBackground);
             g.SmoothingMode=SmoothingMode.AntiAlias;
             using(var shape=AppTheme.RoundRectangle(new RectangleF(.5f,.5f,Width-1,Height-1),6))
             using(var brush=new SolidBrush(AppTheme.Field))
