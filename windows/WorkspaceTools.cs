@@ -32,7 +32,7 @@ namespace DirectUnzip
             if(image==null || area.Width<1 || area.Height<1)return;
             var crop=PictureCrop.Crop(image.Width,image.Height,area.Width/(float)area.Height,1,.5f,.5f);
             var bounds=new RectangleF(0,0,area.Width,area.Height);
-            graphics.DrawImage(image,bounds,crop,GraphicsUnit.Pixel);
+            if(!PictureStyle.Display(graphics,image,new Rectangle(Point.Empty,area)))graphics.DrawImage(image,bounds,crop,GraphicsUnit.Pixel);
             using(var tint=new SolidBrush(Color.FromArgb(104,AppTheme.Canvas)))graphics.FillRectangle(tint,bounds);
         }
         internal Image Wallpaper {get{return pages.Wallpaper;}}
@@ -162,6 +162,11 @@ namespace DirectUnzip
             body.Controls.Add(SettingGroup("换图方式",sceneChoices),0,1);
             body.Controls.Add(SettingGroup("窗口背景",
                 Preference("选择背景图片…",()=>ChooseArt("Wallpaper")),
+                Preference("调整当前背景",()=>{
+                    string file=GameTools.Get("Wallpaper");
+                    if(string.IsNullOrEmpty(file) || !File.Exists(file)) {SetStatus("请先选择背景图片。",false);return;}
+                    SetArt("Wallpaper",file,true);
+                }),
                 Preference("清除背景",()=>SetArt("Wallpaper",""))),0,2);
             floatAction=Preference("",()=>{
                 GameTools.Set("Float",GameTools.Get("Float")=="1"?"0":"1");

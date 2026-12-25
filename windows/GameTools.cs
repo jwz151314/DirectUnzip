@@ -32,6 +32,15 @@ namespace DirectUnzip
                 using (var image = Image.FromFile(path))
                 {
                     if ((long)image.Width * image.Height > 32000000) return null;
+                    if(string.Equals(Path.GetDirectoryName(path),PageArtwork.DirectoryPath,StringComparison.OrdinalIgnoreCase)) {
+                        var setting=Get("ArtStyle."+Path.GetFileNameWithoutExtension(path));
+                        var bounds=setting==""?PictureStyle.LegacyBounds((Bitmap)image):new Rectangle(0,0,image.Width,image.Height);
+                        double fit=Math.Min(1,max/(double)Math.Max(bounds.Width,bounds.Height));
+                        var saved=new Bitmap(Math.Max(1,(int)(bounds.Width*fit)),Math.Max(1,(int)(bounds.Height*fit)));
+                        using(var g=Graphics.FromImage(saved))g.DrawImage(image,new Rectangle(0,0,saved.Width,saved.Height),bounds,GraphicsUnit.Pixel);
+                        saved.Tag=PictureStyle.Parse(setting);
+                        return saved;
+                    }
                     double scale = Math.Min(1, max / (double)Math.Max(image.Width,image.Height));
                     return new Bitmap(image,Math.Max(1,(int)(image.Width*scale)),Math.Max(1,(int)(image.Height*scale)));
                 }

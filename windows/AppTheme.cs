@@ -282,8 +282,8 @@ namespace DirectUnzip
                 if(bannerArt!=null) {
                     float scale=Math.Max(Width/(float)bannerArt.Width,Height/(float)bannerArt.Height);
                     float w=bannerArt.Width*scale, h=bannerArt.Height*scale;
-                    g.DrawImage(bannerArt,(Width-w)/2,(Height-h)/2,w,h);
-                    using(var shade=new SolidBrush(Color.FromArgb(110,0,0,0))) g.FillRectangle(shade,ClientRectangle);
+                    if(!PictureStyle.Display(g,bannerArt,ClientRectangle))g.DrawImage(bannerArt,(Width-w)/2,(Height-h)/2,w,h);
+                    PictureStyle.Shade(g,ClientRectangle);
                     return;
                 }
                 float centre=Width*(hasActions ? .446f : .78f);

@@ -174,7 +174,16 @@ namespace DirectUnzip
                 int action=i;
                 var b=commands[i]=new ActionButton {Text=actions[i],Dock=DockStyle.Fill};
                 AppTheme.StyleButton(b,i==11 || i==0,i==10 || i==12 || i==14);
-                b.Click+=delegate {RunAction(action);};
+                b.Click+=delegate {
+                    if(action==1 && Index>=0 && File.Exists(covers[Index]) &&
+                        string.Equals(Path.GetDirectoryName(covers[Index]),PageArtwork.DirectoryPath,StringComparison.OrdinalIgnoreCase)) {
+                        var menu=new ContextMenuStrip();
+                        menu.Items.Add("选择新封面…",null,delegate {RunAction(1);});
+                        menu.Items.Add("调整当前图片…",null,delegate {RunAction(16);});
+                        menu.Closed+=delegate {menu.Dispose();};
+                        menu.Show(b,new Point(0,b.Height));
+                    } else RunAction(action);
+                };
             }
             var body=AppTheme.Grid(3,3);
             body.Padding=new Padding(14);
@@ -341,6 +350,11 @@ namespace DirectUnzip
                         GameLibrary.Validate(paths[i],exe);
                         using (var icon=Icon.ExtractAssociatedIcon(exe)) if (icon!=null) cover=icon.ToBitmap();
                     } catch (Exception) { }
+                }
+                if(cover!=null && cover.Tag is PictureStyle) {
+                    var tile=new Bitmap(128,128);
+                    using(var g=Graphics.FromImage(tile))PictureStyle.Display(g,cover,new Rectangle(0,0,128,128));
+                    cover.Dispose();cover=tile;
                 }
                 images.Images.Add(cover ?? SystemIcons.Application.ToBitmap());
                 shelf.Items.Add(new ListViewItem(GameLibrary.Title(paths[i]),i) { ToolTipText=paths[i] });
@@ -523,17 +537,21 @@ namespace DirectUnzip
                 info.Text=paths[i];
                 MessageBox.Show(this,report,"文件完整性");
             }
-            else if (action==1)
+            else if (action==1 || action==16)
             {
                 using (var d=new OpenFileDialog { Filter="封面|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif" })
                 {
-                    if (d.ShowDialog(this)!=DialogResult.OK) return;
-                    using(var pic=GameTools.Picture(d.FileName,1280)) {
-                        if(pic==null)throw new IOException(PageArtwork.ReadError(d.FileName));
-                        using(var crop=PictureCrop.Edit(this,pic,1f)) {
+                    if (action==1 && d.ShowDialog(this)!=DialogResult.OK) return;
+                    string path=action==16?covers[i]:d.FileName;
+                    string key=!string.IsNullOrWhiteSpace(covers[i]) && string.Equals(Path.GetDirectoryName(covers[i]),PageArtwork.DirectoryPath,StringComparison.OrdinalIgnoreCase)
+                        && System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileNameWithoutExtension(covers[i]),@"\ACover-[a-f0-9]{32}\z")
+                        ?Path.GetFileNameWithoutExtension(covers[i]):"Cover-"+Guid.NewGuid().ToString("N");
+                    using(var pic=GameTools.Picture(path,1280)) {
+                        if(pic==null)throw new IOException(PageArtwork.ReadError(path));
+                        using(var crop=PictureCrop.Edit(this,pic,1.4f,key,action==16)) {
                             if(crop==null)return;
-                            string key="Cover-"+Guid.NewGuid().ToString("N");
                             PageArtwork.Store(PageArtwork.DirectoryPath,key,crop);
+                            GameTools.Set("ArtStyle."+key,((PictureStyle)crop.Tag).Encode());
                             covers[i]=PageArtwork.FileFor(PageArtwork.DirectoryPath,key);
                             RefreshShelf(true); SelectGame(i);
                         }

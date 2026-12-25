@@ -148,11 +148,66 @@ function Assert-SelectionAndWebP($App) {
         $wheel.Invoke($widget,@([Windows.Forms.MouseEventArgs]::new([Windows.Forms.MouseButtons]::None,0,300,430,-120)))
         Assert-Edges $l $t $r $b
         if([Math]::Abs($src.GetValue($widget).Width-$before.Width) -gt .01){throw 'Zoom out failed'}
+        $styleType=$App.GetType('DirectUnzip.PictureStyle',$true)
+        $opts=$type.GetField('style',$windowFlags).GetValue($widget)
+        $mode=$styleType.GetField('Mode',$windowFlags)
+        $soft=$styleType.GetField('Soft',$windowFlags)
+        $light=$styleType.GetField('Light',$windowFlags)
+        if($mode.GetValue($opts) -ne 0 -or !$soft.GetValue($opts)){throw 'Blur and feather must be on by default'}
+        $colors=@()
+        foreach($m in 0,1,2,3) {
+            $mode.SetValue($opts,[int]$m)
+            $out=$type.GetMethod('Result',$windowFlags).Invoke($widget,$null)
+            try {
+                $sample=$out.GetPixel(5,3)
+                $colors+=$sample
+                "Mode $m : $sample"
+                if([Math]::Abs($out.Width-2*$out.Height) -gt 1 -or
+                    $out.GetPixel(5,45).R -lt 245 -or $out.GetPixel(5,$out.Height-46).B -lt 245){throw "Unexpected crop in mode $m"}
+            } finally {$out.Dispose()}
+        }
+        if($colors[0].R -lt 120 -or $colors[0].R -ge $colors[1].R -or $colors[2].R -le 70 -or $colors[3].R -ne 10){
+            throw "Extension modes did not match their intended output: $colors"
+        }
+        $mode.SetValue($opts,0)
+        $light.SetValue($opts,25)
         $out=$type.GetMethod('Result',$windowFlags).Invoke($widget,$null)
+        try {if($out.GetPixel(5,3).R -gt 80 -or $out.GetPixel(5,45).R -lt 245){throw 'Foreground brightness changed'}}
+        finally {$out.Dispose()}
+        $light.SetValue($opts,72)
+        $blur=$styleType.GetField('Blur',$windowFlags)
+        $probe=[Drawing.Bitmap]::new(320,160)
+        $canvas=[Drawing.Graphics]::FromImage($probe)
+        $paintMethod=$styleType.GetMethod('Paint',$windowFlags)
+        $area=[Drawing.RectangleF]::new(0,0,400,800)
+        $target=[Drawing.RectangleF]::new(0,0,320,160)
         try {
-            if([Math]::Abs($out.Width-2*$out.Height) -gt 1 -or $out.GetPixel(5,2).R -gt 100 -or
-                $out.GetPixel(5,35).R -lt 245 -or $out.GetPixel(5,$out.Height-36).B -lt 245){throw 'Free crop was stretched or clipped'}
-        } finally {$out.Dispose()}
+            $blur.SetValue($opts,0)
+            $paintMethod.Invoke($opts,@($canvas,$pic,$area,$target))
+            $sharp=$probe.GetPixel(10,65)
+            $edge=$probe.GetPixel(122,40)
+            $blur.SetValue($opts,95)
+            $soft.SetValue($opts,$false)
+            $paintMethod.Invoke($opts,@($canvas,$pic,$area,$target))
+            if($probe.GetPixel(10,65).B -le $sharp.B+10){throw 'Blur control had no effect on the backdrop'}
+            if($probe.GetPixel(122,40).R -le $edge.R+20){throw 'Feather toggle had no effect on the join'}
+            $styleType.GetMethod('Shade',$staticFlags).Invoke($null,@($canvas,[Drawing.Rectangle]::new(0,0,320,160)))
+            if($probe.GetPixel(12,20).R -ge $probe.GetPixel(308,20).R){throw 'No gradient behind header text'}
+        } finally { $canvas.Dispose();$probe.Dispose() }
+        $blur.SetValue($opts,55);$soft.SetValue($opts,$true)
+        $encoded=$styleType.GetMethod('Encode',$windowFlags).Invoke($opts,$null)
+        $readStyle=$styleType.GetMethod('Parse',$staticFlags).Invoke($null,@($encoded))
+        if($styleType.GetMethod('Encode',$windowFlags).Invoke($readStyle,$null) -cne $encoded){throw 'Style roundtrip failed'}
+        $old=[Drawing.Bitmap]::new(80,60)
+        $paint=[Drawing.Graphics]::FromImage($old)
+        try {
+            $paint.Clear([Drawing.Color]::FromArgb(10,11,15))
+            $paint.FillRectangle([Drawing.Brushes]::White,10,0,60,60)
+            $bounds=$styleType.GetMethod('LegacyBounds',$staticFlags)
+            if($bounds.Invoke($null,@($old)).Width -ne 60){throw 'Paired legacy bars not detected'}
+            $paint.FillRectangle([Drawing.Brushes]::Red,3,0,1,1)
+            if($bounds.Invoke($null,@($old)).Width -ne 80){throw 'Non-uniform edge was removed'}
+        } finally {$paint.Dispose();$old.Dispose()}
         Invoke-SelectionDrag $l 430 ($r+100) 430
         if($frame.GetValue($widget).Width -lt 31 -or [Math]::Abs($frame.GetValue($widget).Right-$r) -gt .02){throw 'Edge crossed its opposite'}
         $type.GetMethod('Center',$windowFlags).Invoke($widget,@($false))
@@ -169,7 +224,7 @@ function Assert-SelectionAndWebP($App) {
         $out=$type.GetMethod('Result',$windowFlags).Invoke($widget,$null)
         try {
             if($out.Width -ne 1600 -or $out.Height -ne 800 -or $out.GetPixel(800,20).R -lt 245 -or
-               $out.GetPixel(800,780).B -lt 245 -or $out.GetPixel(40,20).R -gt 175){throw 'Fit or backdrop mismatch'}
+               $out.GetPixel(800,780).B -lt 245 -or $out.GetPixel(40,20).R -lt 115){throw 'Fit or backdrop mismatch'}
         } finally {$out.Dispose()}
         Invoke-SelectionDrag 300 430 330 430
         if($src.GetValue($widget).Left -ge -600){throw 'Zoomed out image moved against the pointer'}
@@ -946,7 +1001,7 @@ try {
                 $nav[5].PerformClick()
                 $settings=$formType.GetField('settingsPage',$windowFlags).GetValue($form)
                 if($batch.Visible -or !$settings.Visible -or $settings.Parent -ne $batch.Parent){throw 'Settings are not in the shell'}
-                Assert-ControlsFit $form @('主题颜色','内置手绘','每日手绘','每日实景','选择背景图片…','清理临时文件和断点','添加当前用户右键解压','合并 MP4 分卷','扫描解压结果')
+                Assert-ControlsFit $form @('主题颜色','内置手绘','每日手绘','每日实景','选择背景图片…','调整当前背景','清理临时文件和断点','添加当前用户右键解压','合并 MP4 分卷','扫描解压结果')
                 Save-Preview $form 'windows-settings.png'
                 $nav[4].PerformClick()
                 Assert-ControlsFit $form @('上移','清空列表')

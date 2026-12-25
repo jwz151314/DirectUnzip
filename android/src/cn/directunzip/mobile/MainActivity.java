@@ -433,7 +433,7 @@ public final class MainActivity extends Activity {
         stage=new FrameLayout(this);
         stage.setBackgroundColor(CANVAS);
         if (config.contains("wall")) {
-            ImageView wallpaper=new ImageView(this);
+            ImageView wallpaper=new PictureStyle.Photo(this);
             wallpaper.setScaleType(ImageView.ScaleType.CENTER_CROP);
             wallpaper.setAlpha(0.68f);
             stage.addView(wallpaper,new FrameLayout.LayoutParams(-1,-1));

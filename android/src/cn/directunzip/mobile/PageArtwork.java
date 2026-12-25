@@ -34,7 +34,9 @@ final class PageArtwork {
         String title=slot==0?"首页图片":"游戏库图片";
         change.setContentDescription("更换"+title);
         change.setOnClickListener(v->new AlertDialog.Builder(app).setTitle(title)
-                .setItems(new String[]{"选择图片","恢复默认"},(dialog,choice)->{
+                .setItems(files[slot].getBaseFile().exists()?new String[]{"选择图片","恢复默认","调整当前图片"}:
+                        new String[]{"选择图片","恢复默认"},(dialog,choice)->{
+                    if(choice==2) {editHeader(slot,null);return;}
                     if(choice==1) {update(slot,null);return;}
                     Intent select=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*")
                             .addCategory(Intent.CATEGORY_OPENABLE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -43,14 +45,22 @@ final class PageArtwork {
         return change;
     }
 
+    private static String key(int slot) {return slot==0?"home":"library";}
+    PictureStyle style(String key) {return PictureStyle.parse(prefs.getString("style:"+key,""));}
+    Bitmap managed(Bitmap image,String key) {
+        return image!=null && !prefs.contains("style:"+key)?PictureStyle.legacy(image):image;
+    }
+    private Bitmap headerImage(int slot) {
+        try(InputStream in=files[slot].openRead()) {
+            return managed(BitmapFactory.decodeStream(in),key(slot));
+        } catch(IOException | RuntimeException ignored) {return null;}
+    }
+
     void bind(NightHeader target,int slot) {
         if(slot==0)home=new WeakReference<>(target);
         else library=new WeakReference<>(target);
         app.background(()->{
-            Bitmap image=null;
-            try(InputStream in=files[slot].openRead()) {
-                image=BitmapFactory.decodeStream(in);
-            } catch(IOException | RuntimeException ignored) {}
+            Bitmap image=headerImage(slot);
             if(image==null && slot==0 && !prefs.getBoolean("homeSceneReset",false))
                 image=shelf.read(prefs.getString("wall",""),1280);
             display(slot,image,null);
@@ -63,7 +73,7 @@ final class PageArtwork {
             NightHeader target=(slot==0?home:library).get();
             if(target!=null) {
                 app.scenes.unbind(target);
-                target.picture(image);
+                target.picture(image,image==null?null:style(key(slot)));
                 if(image==null)app.scenes.bind(target,slot);
             }
             if(note!=null)Toast.makeText(app,note,Toast.LENGTH_SHORT).show();
@@ -71,27 +81,30 @@ final class PageArtwork {
     }
 
     // Save only a confirmed crop. Opening or cancelling the editor never touches existing artwork.
+    private void editHeader(int slot,Uri source) {
+        NightHeader header=(slot==0?home:library).get();
+        float ratio=header!=null && header.getWidth()>0 && header.getHeight()>0?
+                (float)header.getWidth()/header.getHeight():(slot==0?1.55f:1.8f);
+        edit(key(slot),source,ratio,slot,(image,style)->{
+            write(files[slot],image);
+            prefs.edit().putString("style:"+key(slot),style.encode()).apply();
+            display(slot,image,"已保存图片，不参与每日换图");
+        });
+    }
+
     void update(int slot,Uri source) {
-        if(source!=null) {
-            NightHeader header=(slot==0?home:library).get();
-            float ratio=header!=null && header.getWidth()>0 && header.getHeight()>0?
-                    (float)header.getWidth()/header.getHeight():(slot==0?1.55f:1.8f);
-            edit(source,ratio,(image)->{
-                write(files[slot],image);
-                display(slot,image,"已保存图片，不参与每日换图");
-            });
-            return;
-        }
+        if(source!=null) {editHeader(slot,source);return;}
         app.background(()->{
             AtomicFile file=files[slot];
             file.delete();
             if(file.getBaseFile().exists()){failed();return;}
+            prefs.edit().remove("style:"+key(slot)).apply();
             if(slot==0)prefs.edit().putBoolean("homeSceneReset",true).apply();
             display(slot,null,"已恢复默认图片");
         });
     }
 
-    private interface Save {void store(Bitmap image) throws IOException;}
+    private interface Save {void store(Bitmap image,PictureStyle style) throws IOException;}
 
     private void failed() {
         app.runOnUiThread(()->{
@@ -99,14 +112,22 @@ final class PageArtwork {
         });
     }
 
-    private void edit(Uri uri,float aspect,Save save) {
+    private Bitmap currentImage(String key) {
+        String name=prefs.getString(key,"");
+        Bitmap image=shelf.read(name,1600);
+        return local(name)!=null?managed(image,key):image;
+    }
+
+    private void edit(String key,Uri uri,float aspect,int slot,Save save) {
         app.background(()->{
-            Bitmap source=shelf.read(uri.toString(),1600);
+            Bitmap source=uri!=null?shelf.read(uri.toString(),1600):slot>=0?headerImage(slot):
+                    currentImage(key);
+            PictureStyle options=style(key);
             if(source==null){failed();return;}
             app.runOnUiThread(()->{
                 if(app.isDestroyed() || app.isFinishing())return;
-                PictureCrop.edit(app,source,aspect,r->app.background(()->{
-                    try {save.store(PictureCrop.result(source,r,aspect));}
+                PictureCrop.edit(app,source,aspect,key,uri==null,options,r->app.background(()->{
+                    try {save.store(options.selection(source,r),options);}
                     catch(IOException | RuntimeException error){failed();}
                 }));
             });
@@ -129,16 +150,17 @@ final class PageArtwork {
     }
 
     void forget(String key) {
+        prefs.edit().remove("style:"+key).apply();
         File old=local(prefs.getString(key,""));
         if(old!=null)new AtomicFile(old).delete();
     }
 
     void customize(String key,Uri uri,float aspect) {
-        edit(uri,aspect,image->{
+        edit(key,uri,aspect,-1,(image,style)->{
             String previous=prefs.getString(key,"");
             String id=local(previous)!=null?previous:"art-"+java.util.UUID.randomUUID()+".png";
             write(new AtomicFile(local(id)),image);
-            SharedPreferences.Editor change=prefs.edit().putString(key,id);
+            SharedPreferences.Editor change=prefs.edit().putString(key,id).putString("style:"+key,style.encode());
             if("wall".equals(key))change.putBoolean("homeSceneReset",true);
             change.apply();
             app.runOnUiThread(()->{

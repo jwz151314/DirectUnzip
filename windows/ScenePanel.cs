@@ -163,11 +163,12 @@ namespace DirectUnzip
             var save=g.Save();
             float scale=Math.Max((float)Width/image.Width,(float)Height/image.Height);
             using(var path=AppTheme.RoundRectangle(ClientRectangle,16*DeviceDpi/96f))
-            using(var shade=new LinearGradientBrush(ClientRectangle,Color.FromArgb(232,13,15,39),Color.FromArgb(15,22,24,48),0f)) {
+            {
                 g.SetClip(path,CombineMode.Intersect);
                 g.InterpolationMode=InterpolationMode.HighQualityBilinear;
-                g.DrawImage(image,(Width-image.Width*scale)/2,(Height-image.Height*scale)*.45f,image.Width*scale,image.Height*scale);
-                g.FillRectangle(shade,ClientRectangle);
+                if(!PictureStyle.Display(g,image,ClientRectangle))
+                    g.DrawImage(image,(Width-image.Width*scale)/2,(Height-image.Height*scale)*.45f,image.Width*scale,image.Height*scale);
+                if(PageKey!=null || VideoHeader)PictureStyle.Shade(g,ClientRectangle);
             }
             g.Restore(save);
         }

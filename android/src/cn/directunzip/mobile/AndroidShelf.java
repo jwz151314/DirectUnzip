@@ -67,8 +67,14 @@ final class AndroidShelf {
         String uri=prefs.getString(key,"");
         if (uri.isEmpty()) return;
         app.background(() -> {
-            Bitmap bmp=read(uri,limit);
-            if (bmp!=null) app.runOnUiThread(() -> { if (!app.isDestroyed()) view.setImageBitmap(bmp); });
+            Bitmap raw=read(uri,limit);
+            Bitmap bmp=pictures.local(uri)!=null?pictures.managed(raw,key):raw;
+            PictureStyle style=pictures.style(key);
+            if (bmp!=null) app.runOnUiThread(() -> {
+                if(app.isDestroyed())return;
+                if(view instanceof PictureStyle.Photo)((PictureStyle.Photo)view).show(bmp,style);
+                else view.setImageBitmap(bmp);
+            });
         });
     }
 
@@ -258,7 +264,7 @@ final class AndroidShelf {
             row.setOrientation(LinearLayout.VERTICAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(0,0,0,app.dp(8));
-            ImageView art=new ImageView(app);
+            ImageView art=new PictureStyle.Photo(app);
             art.setScaleType(ImageView.ScaleType.CENTER_CROP);
             if(prefs.contains("art:"+key)) image(art,"art:"+key,512);
             else app.cover(art,slot);
@@ -278,7 +284,8 @@ final class AndroidShelf {
                 if(art.getHeight()>0 && art.getWidth()>0)coverAspect=art.getWidth()/(float)art.getHeight();
                 if(InstalledGames.isApp(game)) {manageInstalled(game);return;}
                 new AlertDialog.Builder(app).setTitle("游戏管理").setItems(
-                        new String[]{"打开游戏目录","选择封面","移出资源库（保留文件）","保存文件清单","核对文件","自动识别存档","关联已安装游戏","结束游玩时备份","重新识别启动程序","自定义名称"},(d,i)->{
+                        coverChoices(game,"打开游戏目录","选择封面","移出资源库（保留文件）","保存文件清单","核对文件","自动识别存档","关联已安装游戏","结束游玩时备份","重新识别启动程序","自定义名称"),(d,i)->{
+                    if(i==10) {adjustCover(game);return;}
                     if(i==9) {rename(game);return;}
                     hide();
                     if (i==0) {
@@ -350,9 +357,27 @@ final class AndroidShelf {
         show();
     }
 
+    private String[] coverChoices(Uri game,String... choices) {
+        if(!prefs.contains("art:"+game))return choices;
+        String[] more=Arrays.copyOf(choices,choices.length+1);
+        more[choices.length]="调整当前封面";
+        return more;
+    }
+
+    private void adjustCover(Uri game) {
+        String key="art:"+game;
+        if(!prefs.contains(key)) {
+            Toast.makeText(app,"请先选择游戏封面",Toast.LENGTH_SHORT).show();
+            return;
+        }
+        hide();
+        pictures.customize(key,null,coverAspect);
+    }
+
     private void manageInstalled(Uri game) {
         new AlertDialog.Builder(app).setTitle("游戏管理")
-            .setItems(new String[]{"自定义名称","选择封面","移出资源库（不会卸载）"},(d,i)->{
+            .setItems(coverChoices(game,"自定义名称","选择封面","移出资源库（不会卸载）"),(d,i)->{
+                if(i==3){adjustCover(game);return;}
                 if(i==0) rename(game);
                 else if(i==1) {hide();pick(COVER,true);}
                 else removeGame(game);
@@ -825,6 +850,8 @@ final class AndroidShelf {
         String mode=prefs.getString("dailyScene","");
         app.actions(art,app.action("选择背景图片",()->pick(WALL,true),false),
                 app.action("清除背景",()->{pictures.forget("wall");prefs.edit().remove("wall").apply();app.redraw();},false));
+        if(prefs.contains("wall")) app.actions(art,app.action("调整当前背景",()->
+                pictures.customize("wall",null,app.wallpaperAspect()),false));
         app.actions(art,app.action("内置手绘 · 不联网",()->app.selectScene(""),mode.isEmpty()));
         app.actions(art,app.action("每日手绘 · 彩 雅介",()->app.selectScene("art"),mode.equals("art")));
         app.actions(art,app.action("每日实景 · 维基共享资源",()->app.selectScene("photo"),mode.equals("photo")));

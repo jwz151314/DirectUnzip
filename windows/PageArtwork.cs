@@ -73,6 +73,8 @@ namespace DirectUnzip
         void FillPictureMenu(ToolStripItemCollection items,string key)
         {
             items.Add("选择图片…",null,delegate {ChooseArt(key);});
+            string path=PageArtwork.FileFor(PageArtwork.DirectoryPath,key);
+            if(File.Exists(path))items.Add("调整当前图片…",null,delegate {SetArt(key,path,true);});
             items.Add("恢复默认",null,delegate {SetArt(key,"");});
         }
 
@@ -107,14 +109,15 @@ namespace DirectUnzip
             }
         }
 
-        void SetArt(string key,string path)
+        void SetArt(string key,string path,bool current=false)
         {
             try {
                 using(Image source=GameTools.Picture(path,1920)) {
                     if(path!="" && source==null)throw new IOException(PageArtwork.ReadError(path));
-                    using(var picture=source==null?null:PictureCrop.Edit(this,source,PictureAspect(key))) {
+                    using(var picture=source==null?null:PictureCrop.Edit(this,source,PictureAspect(key),key,current)) {
                         if(source!=null && picture==null)return;
                         PageArtwork.Store(PageArtwork.DirectoryPath,key,picture);
+                        GameTools.Set("ArtStyle."+key,picture==null?"":((PictureStyle)picture.Tag).Encode());
                         if(key==PageArtwork.Home || key==PageArtwork.Library) {
                             if(key==PageArtwork.Home && picture==null)GameTools.Set("HomeSceneReset","1");
                             ReloadArt(this,key);

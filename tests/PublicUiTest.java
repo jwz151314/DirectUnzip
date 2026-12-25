@@ -1484,8 +1484,7 @@ public class PublicUiTest {
         try(FileOutputStream image=new FileOutputStream(file(name))) {
             assertTrue(pic.compress(android.graphics.Bitmap.CompressFormat.PNG,100,image));
         }
-        float ratio=header.getWidth()>0 && header.getHeight()>0?(float)header.getWidth()/header.getHeight():(code==52?1.55f:1.8f);
-        int cropped=Math.min(width,Math.round(18*ratio));
+        int cropped=width; // The default keeps the complete source and fits it at draw time.
         pick(code,doc(name));idle();applyCrop();
         assertTrue(file(name).delete());
         assertEquals(cropped,headerImage(header).getWidth());
@@ -1650,6 +1649,75 @@ public class PublicUiTest {
         assertTrue(new File(app.getFilesDir(),prefs.getString("wall","missing")).isFile());
     }
 
+    private View artControl(View v,String label) {
+        if(label.equals(v.getContentDescription()))return v;
+        if(v instanceof ViewGroup) {
+            ViewGroup group=(ViewGroup)v;
+            for(int i=0;i<group.getChildCount();i++) {
+                View child=artControl(group.getChildAt(i),label);
+                if(child!=null)return child;
+            }
+        }
+        return null;
+    }
+    @Test public void displayStyleIsLocalAndOnlyAppliedOnConfirm() throws Exception {
+        android.graphics.Bitmap b=android.graphics.Bitmap.createBitmap(48,90,android.graphics.Bitmap.Config.ARGB_8888);
+        try(FileOutputStream out=new FileOutputStream(file("style.png"))) {
+            assertTrue(b.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out));
+        }
+        pick(52,doc("style.png"));idle();
+        View body=dialog().getWindow().getDecorView();
+        Spinner mode=(Spinner)artControl(body,"显示模式");
+        assertEquals(4,mode.getCount());
+        assertEquals(0,mode.getSelectedItemPosition());
+        CheckBox soft=(CheckBox)search(body,"边缘柔化");
+        assertTrue(soft.isChecked());
+        SeekBar blur=(SeekBar)artControl(body,"模糊程度");
+        SeekBar light=(SeekBar)artControl(body,"背景亮度");
+        blur.setProgress(32);light.setProgress(87);
+        soft.performClick();
+        mode.setSelection(2);
+        idle();
+        assertNotNull(artControl(body,"图片显示效果"));
+        applyCrop();
+        String home=prefs.getString("style:home","");
+        assertTrue(home,home.startsWith("2|32|87|0|"));
+        pick(53,doc("style.png"));idle();applyCrop();
+        assertTrue(prefs.getString("style:library","").startsWith("0|55|72|1|"));
+        View top=(View)find("开始解压").getParent();
+        search(top,"更换图片").performClick();
+        Shadows.shadowOf(dialog()).clickOnItem(2);idle();
+        mode=(Spinner)artControl(dialog().getWindow().getDecorView(),"显示模式");
+        assertEquals(2,mode.getSelectedItemPosition());
+        mode.setSelection(1);
+        dialog().getButton(-2).performClick();idle();
+        assertEquals(home,prefs.getString("style:home",""));
+        pick(42,doc("style.png"));idle();applyCrop();
+        assertTrue(prefs.getString("style:wall","").startsWith("0|55|72|1|"));
+        assertEquals(home,prefs.getString("style:home",""));
+    }
+
+    @Test public void artStyleFramingAndLegacyBounds() {
+        android.graphics.Bitmap b=android.graphics.Bitmap.createBitmap(80,60,android.graphics.Bitmap.Config.ARGB_8888);
+        int[] row=new int[80];
+        Arrays.fill(row,0xff0a0b0f);
+        Arrays.fill(row,10,70,0xfff08080);
+        for(int y=0;y<60;y++)b.setPixels(row,0,80,0,y,80,1);
+        assertEquals(60,PictureStyle.legacy(b).getWidth());
+        b.setPixel(3,4,0xff000000);
+        assertEquals(80,PictureStyle.legacy(b).getWidth());
+        PictureStyle s=PictureStyle.parse("invalid");
+        assertTrue(s.soft);assertEquals(0,s.mode);
+        android.graphics.RectF r=new android.graphics.RectF(-10,0,90,60);
+        android.graphics.Bitmap clean=s.selection(b,r);
+        assertEquals(80,clean.getWidth());
+        assertCropBox(r,PictureStyle.parse(s.encode()).region(clean));
+        for(int i=0;i<4;i++) {
+            s.mode=i;
+            s.paint(new android.graphics.Canvas(b),clean,r,new android.graphics.RectF(0,0,80,60));
+        }
+    }
+
     @Test public void adjustmentBoundsAndCancellation() throws Exception {
         assertEquals(new android.graphics.RectF(600,0,800,200),PictureCrop.crop(800,400,1f,2f,4f,-1f));
         assertEquals(new android.graphics.RectF(0,300,400,500),PictureCrop.crop(400,800,2f,1f,.5f,.5f));
@@ -1709,6 +1777,11 @@ public class PublicUiTest {
         ViewGroup row=(ViewGroup)search(app.getWindow().getDecorView(),"game").getParent();
         assertTrue(((ImageView)row.getChildAt(0)).getDrawable().getIntrinsicWidth()>0);
         assertTrue(prefs.getString("art:"+tree("game"),"").startsWith("art-"));
+        gameAction(10);idle();
+        Spinner mode=(Spinner)artControl(dialog().getWindow().getDecorView(),"显示模式");
+        mode.setSelection(3);applyCrop();
+        assertTrue(prefs.getString("style:art:"+tree("game"),"").startsWith("3|"));
+        assertTrue(prefs.getString("style:wall","").startsWith("0|"));
         gameAction(3);
         dialog().getButton(-1).performClick();idle();
         assertTrue(status().getText().toString(),Shadows.shadowOf(dialog()).getMessage().toString().contains("已保存 1"));

@@ -222,48 +222,118 @@ namespace DirectUnzip
                 }
             }
         }
+        PictureStyle style=new PictureStyle();
         internal Bitmap Result()
         {
-            // Keep the whole selection visible in fixed-aspect banners without stretching it.
-            RectangleF r=Source;
+            var r=Source;
             float w=Math.Max(r.Width,r.Height*aspect),h=w/aspect;
             float s=Math.Min(1,1920/Math.Max(w,h));
             var result=new Bitmap(Math.Max(1,(int)Math.Round(w*s)),Math.Max(1,(int)Math.Round(h*s)));
-            using(var g=Graphics.FromImage(result)) {
-                g.Clear(BackColor);
-                float scale=Math.Min(result.Width/r.Width,result.Height/r.Height);
-                float cw=r.Width*scale,ch=r.Height*scale;
-                Draw(g,new RectangleF((result.Width-cw)/2,(result.Height-ch)/2,cw,ch));
-            }
+            using(var g=Graphics.FromImage(result))style.Paint(g,source,r,new RectangleF(0,0,result.Width,result.Height));
             return result;
         }
-        internal static Bitmap Edit(IWin32Window owner,Image source,float aspect)
+        sealed class Sample : Panel
         {
+            internal Sample() {DoubleBuffered=true;ResizeRedraw=true;Dock=DockStyle.Fill;}
+        }
+        internal static Bitmap Edit(IWin32Window owner,Image source,float aspect,string key,bool current=false)
+        {
+            var options=PictureStyle.Parse(GameTools.Get("ArtStyle."+key));
             using(var form=new Form {Text="调整图片",StartPosition=FormStartPosition.CenterParent,
                 ShowInTaskbar=false,BackColor=AppTheme.Canvas,ForeColor=AppTheme.Ink,
                 Font=new Font("Microsoft YaHei UI",9),AutoScaleMode=AutoScaleMode.Dpi,
-                ClientSize=new Size(760,620),MinimumSize=new Size(472,380)}) {
-                var layout=MainForm.Rows(48,0,52);
-                layout.Padding=new Padding(16,4,16,12);
+                ClientSize=new Size(908,570),MinimumSize=new Size(710,490)}) {
+                var layout=MainForm.Rows(42,0,52);
+                layout.Padding=new Padding(14,4,14,12);
                 form.Controls.Add(layout);
                 var note=AppTheme.Label("");
                 var crop=new PictureCrop(source,aspect);
+                crop.style=options;
+                Action all=delegate {
+                    crop.box=new RectangleF(0,0,source.Width,source.Height);
+                    crop.percent=100;
+                    crop.Place(0,0);
+                    crop.changed(100);
+                };
+                var split=AppTheme.Grid(2,1);
+                split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+                split.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,294));
+                var side=MainForm.Rows(30,current?4:0,37,24,35,24,35,34,current?0:38);
+                side.Padding=new Padding(10,0,0,0);
+                split.Controls.Add(crop,0,0);
+                split.Controls.Add(side,1,0);
+                var sample=new Sample {BackColor=AppTheme.Field};
+                string title=key==PageArtwork.Home?"拖入文件，开始解压":key==PageArtwork.Library?"继续游玩":
+                    key=="VideoScene"?"视频封装":key=="BannerScene"?"解读":"";
+                side.Controls.Add(AppTheme.Label("实时预览"),0,0);
+                side.Controls.Add(sample,0,1);
+                var modes=new ComboBox {Dock=DockStyle.Fill,DropDownStyle=ComboBoxStyle.DropDownList,
+                    AccessibleName="显示模式",FlatStyle=FlatStyle.Flat,BackColor=AppTheme.Field,ForeColor=AppTheme.Ink};
+                modes.Items.AddRange(PictureStyle.Names);
+                modes.SelectedIndex=options.Mode;
+                var blur=new TrackBar {Dock=DockStyle.Fill,BackColor=AppTheme.Canvas,Maximum=100,Value=options.Blur,TickStyle=TickStyle.None,AccessibleName="模糊程度"};
+                var light=new TrackBar {Dock=DockStyle.Fill,BackColor=AppTheme.Canvas,Maximum=100,Value=options.Light,TickStyle=TickStyle.None,AccessibleName="背景亮度"};
+                var soft=new CheckBox {Dock=DockStyle.Fill,Text="边缘柔化",ForeColor=AppTheme.Ink,Checked=options.Soft};
+                var blurLabel=AppTheme.Label("");
+                var lightLabel=AppTheme.Label("");
+                var tip=AppTheme.Label("");
+                tip.ForeColor=AppTheme.Muted;
+                tip.TextAlign=ContentAlignment.TopLeft;
+                side.Controls.Add(tip,0,8);
+                side.Controls.Add(modes,0,2);side.Controls.Add(blurLabel,0,3);side.Controls.Add(blur,0,4);
+                side.Controls.Add(lightLabel,0,5);side.Controls.Add(light,0,6);side.Controls.Add(soft,0,7);
+                Func<RectangleF> region=()=>current?options.Region(source):crop.Source;
+                sample.Paint+=(sender,e)=>{
+                    int w=Math.Max(1,Math.Min(sample.Width,(int)(sample.Height*aspect))),h=Math.Max(1,(int)(w/aspect));
+                    var dest=new Rectangle((sample.Width-w)/2,(sample.Height-h)/2,w,h);
+                    options.Paint(e.Graphics,source,region(),dest);
+                    if(title.Length>0) {
+                        PictureStyle.Shade(e.Graphics,dest);
+                        TextRenderer.DrawText(e.Graphics,title,form.Font,Rectangle.Inflate(dest,-6,0),Color.White,
+                            TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis);
+                    } else if(key=="Wallpaper")using(var tint=new SolidBrush(Color.FromArgb(104,AppTheme.Canvas)))e.Graphics.FillRectangle(tint,dest);
+                };
+                Action refresh=delegate {
+                    options.Mode=modes.SelectedIndex;
+                    tip.Text=new[]{"用模糊画面填满空白","铺满区域，裁掉超出部分","从边缘取色生成渐变","保留选区，空白处加深色边"}[options.Mode];
+                    options.Blur=blur.Value;options.Light=light.Value;options.Soft=soft.Checked;
+                    blur.Enabled=options.Mode==0;
+                    light.Enabled=soft.Enabled=options.Mode==0 || options.Mode==2;
+                    blurLabel.Text="模糊程度   "+options.Blur+"%";
+                    lightLabel.Text="背景亮度   "+options.Light+"%";
+                    sample.Invalidate();
+                };
+                modes.SelectedIndexChanged+=delegate {refresh();};
+                blur.ValueChanged+=delegate {refresh();};
+                light.ValueChanged+=delegate {refresh();};
+                soft.CheckedChanged+=delegate {refresh();};
+                crop.Invalidated+=delegate {sample.Invalidate();};
                 crop.changed=value=>note.Text=value+"%   ·   拖动白边裁剪，滚轮缩放，右键拖动图片";
-                crop.changed(100);
+                all();refresh();
+                if(current) {
+                    split.Controls.Remove(crop);
+                    crop.Dispose();
+                    side.Controls.Remove(sample);
+                    split.Controls.Add(sample,0,0);
+                    side.GetControlFromPosition(0,0).Text="显示模式";
+                    note.Text="调整当前图片   ·   应用后只更新显示设置";
+                }
                 var actions=AppTheme.Grid(4,1);
                 for(int i=0;i<4;i++)actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,25));
                 var cancel=MainForm.LinkButton("取消",()=>form.DialogResult=DialogResult.Cancel);
                 var apply=MainForm.LinkButton("应用图片",()=>form.DialogResult=DialogResult.OK,true);
-                actions.Controls.Add(MainForm.LinkButton("显示全图",()=>crop.Center(true)),0,0);
-                actions.Controls.Add(MainForm.LinkButton("重置",()=>crop.Center(false)),1,0);
+                if(!current) {
+                    actions.Controls.Add(MainForm.LinkButton("显示全图",all),0,0);
+                    actions.Controls.Add(MainForm.LinkButton("重置选框",()=>crop.Center(false)),1,0);
+                }
                 actions.Controls.Add(cancel,2,0);
                 actions.Controls.Add(apply,3,0);
-                form.AcceptButton=apply;
-                form.CancelButton=cancel;
-                layout.Controls.Add(note,0,0);
-                layout.Controls.Add(crop,0,1);
-                layout.Controls.Add(actions,0,2);
-                return form.ShowDialog(owner)==DialogResult.OK?crop.Result():null;
+                form.AcceptButton=apply;form.CancelButton=cancel;
+                layout.Controls.Add(note,0,0);layout.Controls.Add(split,0,1);layout.Controls.Add(actions,0,2);
+                try {
+                    if(form.ShowDialog(owner)!=DialogResult.OK)return null;
+                    return options.Selection(source,region());
+                } finally {options.DropCache();}
             }
         }
     }

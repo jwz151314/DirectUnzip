@@ -6,6 +6,7 @@ import android.widget.LinearLayout;
 // Keep the image behind the controls and crop to the current aspect ratio.
 final class NightHeader extends LinearLayout {
     private Bitmap image;
+    private PictureStyle style;
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
     private final Path clip=new Path();
     private final float radius;
@@ -23,7 +24,9 @@ final class NightHeader extends LinearLayout {
         setElevation(app.dp(3));
     }
 
-    void picture(Bitmap next) {
+    void picture(Bitmap next) {picture(next,null);}
+    void picture(Bitmap next,PictureStyle options) {
+        style=options;
         image=next;
         invalidate();
     }
@@ -32,7 +35,7 @@ final class NightHeader extends LinearLayout {
         super.onSizeChanged(w,h,oldW,oldH);
         clip.reset();
         clip.addRoundRect(0,0,w,h,radius,radius,Path.Direction.CW);
-        shade.setShader(new LinearGradient(0,h,Math.max(1,w),0,0xef0d1029,0x14191b3e,Shader.TileMode.CLAMP));
+        shade.setShader(PictureStyle.shade(0,w));
     }
 
     @Override protected void onDraw(Canvas canvas) {
@@ -43,7 +46,8 @@ final class NightHeader extends LinearLayout {
         float scale=Math.max(getWidth()/(float)image.getWidth(),getHeight()/(float)image.getHeight());
         float x=(getWidth()-scale*image.getWidth())/2,y=(getHeight()-scale*image.getHeight())*.44f;
         target.set(x,y,x+scale*image.getWidth(),y+scale*image.getHeight());
-        canvas.drawBitmap(image,null,target,paint);
+        if(style==null)canvas.drawBitmap(image,null,target,paint);
+        else style.paint(canvas,image,style.region(image),new RectF(0,0,getWidth(),getHeight()));
         canvas.drawPath(clip,shade);
         canvas.restoreToCount(save);
     }
