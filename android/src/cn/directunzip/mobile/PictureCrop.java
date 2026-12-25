@@ -10,34 +10,24 @@ final class PictureCrop extends View {
     private final Bitmap image;
     private final float aspect,density;
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
-    private float x=.5f,y=.5f;
+    // Box coordinates are independent of the photo transform.
+    private final RectF box=new RectF(),initial=new RectF();
+    private final PointF origin=new PointF(),oldOrigin=new PointF();
     private int percent=100;
     private Consumer<Integer> changed;
-    private float startX,startY,anchorX,anchorY,dragScale,pointerX,pointerY;
-    private RectF initial;
-    private boolean sizing;
-    private final ScaleGestureDetector pinch;
+    private static final int LEFT=1,RIGHT=2,TOP=4,BOTTOM=8,MOVE=16,NEW=32;
+    private int mode;
+    private float startX,startY,span,focusX,focusY;
+    private int startPercent;
 
     PictureCrop(MainActivity app,Bitmap image,float aspect) {
         super(app);
         this.image=image;
         this.aspect=Math.max(.01f,aspect);
         density=getResources().getDisplayMetrics().density;
-        setBackgroundColor(app.FIELD);
-        setContentDescription("拖动选框移动，拖动四角或双指缩放，框外拖动重新框选");
-        pinch=new ScaleGestureDetector(app,new ScaleGestureDetector.SimpleOnScaleGestureListener() {
-            float scale;
-            @Override public boolean onScaleBegin(ScaleGestureDetector detector) {
-                scale=percent;
-                return true;
-            }
-            @Override public boolean onScale(ScaleGestureDetector detector) {
-                scale=Math.max(5,Math.min(800,scale*detector.getScaleFactor()));
-                setZoom(Math.round(scale));
-                return true;
-            }
-        });
-        pinch.setQuickScaleEnabled(false);
+        setBackgroundColor(0xff0a0b0f);
+        setContentDescription("拖动白边单独裁剪，双指缩放或移动图片");
+        center(false);
     }
 
     private static float clamp(float a) {return Math.max(0,Math.min(1,a));}
@@ -49,48 +39,45 @@ final class PictureCrop extends View {
         return new RectF(left,top,left+cw,top+ch);
     }
 
-    RectF region() {return crop(image.getWidth(),image.getHeight(),aspect,percent/100f,x,y);}
-    private float baseWidth() {return Math.min(image.getWidth(),image.getHeight()*aspect);}
+    private float zoom() {return percent/100f;}
+    RectF region() {
+        float z=zoom();
+        return new RectF((box.left-origin.x)/z,(box.top-origin.y)/z,
+                (box.right-origin.x)/z,(box.bottom-origin.y)/z);
+    }
     private float scaleFactor() {
-        RectF r=region();
-        return Math.min(Math.max(1,getWidth()-24*density)/Math.max(image.getWidth(),r.width()),
-                Math.max(1,getHeight()-24*density)/Math.max(image.getHeight(),r.height()));
+        return Math.min(Math.max(1,getWidth()-32*density)/image.getWidth(),
+                Math.max(1,getHeight()-32*density)/image.getHeight());
     }
-
-    private RectF original() {
-        float s=scaleFactor(),w=image.getWidth()*s,h=image.getHeight()*s;
-        RectF r=region();
-        float left=(getWidth()-w)/2+Math.max(0,r.width()*s-w)*(x-.5f);
-        float top=(getHeight()-h)/2+Math.max(0,r.height()*s-h)*(y-.5f);
-        return new RectF(left,top,left+w,top+h);
+    private float screenX() {return (getWidth()-image.getWidth()*scaleFactor())/2;}
+    private float screenY() {return (getHeight()-image.getHeight()*scaleFactor())/2;}
+    private RectF screen(RectF r) {
+        float s=scaleFactor(),x=screenX(),y=screenY();
+        return new RectF(x+r.left*s,y+r.top*s,x+r.right*s,y+r.bottom*s);
     }
-    RectF frame() {
-        RectF r=region(),o=original();
-        float s=scaleFactor();
-        return new RectF(o.left+r.left*s,o.top+r.top*s,o.left+r.right*s,o.top+r.bottom*s);
+    RectF frame() {return screen(box);}
+    private static float limit(float n,float a,float b) {
+        return Math.max(Math.min(a,b),Math.min(n,Math.max(a,b)));
     }
-
-    private void position(float left,float top) {
-        RectF r=region();
-        float dx=image.getWidth()-r.width(),dy=image.getHeight()-r.height();
-        x=Math.abs(dx)<.001f?.5f:clamp(left/dx);
-        y=Math.abs(dy)<.001f?.5f:clamp(top/dy);
+    private void place(float x,float y) {
+        origin.set(limit(x,box.left,box.right-image.getWidth()*zoom()),
+                limit(y,box.top,box.bottom-image.getHeight()*zoom()));
         invalidate();
     }
-
-    void setZoom(int value) {
-        if(percent==value)return;
-        RectF old=region();
-        percent=Math.min(800,Math.max(5,value));
-        RectF r=region();
-        position(old.centerX()-r.width()/2,old.centerY()-r.height()/2);
+    private void transform(int value,float x,float y,float photoX,float photoY) {
+        percent=Math.max(5,Math.min(800,value));
+        place(x-photoX*zoom(),y-photoY*zoom());
         if(changed!=null)changed.accept(percent);
     }
-
+    void setZoom(int value) {
+        RectF r=region();
+        transform(value,box.centerX(),box.centerY(),r.centerX(),r.centerY());
+    }
     void center(boolean fit) {
-        setZoom(fit?(int)Math.floor(100*baseWidth()/Math.max(image.getWidth(),image.getHeight()*aspect)):100);
-        x=y=.5f;
-        invalidate();
+        int w=image.getWidth(),h=image.getHeight();
+        box.set(crop(w,h,aspect,1,.5f,.5f));
+        int value=fit?(int)Math.floor(100*Math.min(box.width()/w,box.height()/h)):100;
+        transform(value,w/2f,h/2f,w/2f,h/2f);
     }
 
     // Use exactly the same image coordinates for the preview and saved PNG.
@@ -111,11 +98,17 @@ final class PictureCrop extends View {
         canvas.restoreToCount(save);
     }
 
-    static Bitmap result(Bitmap image,RectF r) {
-        float s=Math.min(1,1600/Math.max(r.width(),r.height()));
-        int w=Math.max(1,Math.round(r.width()*s)),h=Math.max(1,Math.round(r.height()*s));
+    static Bitmap result(Bitmap image,RectF r,float aspect) {
+        // Custom shapes fit inside their destination without losing another strip of pixels.
+        float width=Math.max(r.width(),r.height()*aspect),height=width/aspect;
+        float s=Math.min(1,1600/Math.max(width,height));
+        int w=Math.max(1,Math.round(width*s)),h=Math.max(1,Math.round(height*s));
         Bitmap output=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
-        render(new Canvas(output),image,r,new RectF(0,0,w,h),new Paint(Paint.FILTER_BITMAP_FLAG));
+        Canvas canvas=new Canvas(output);
+        canvas.drawColor(0xff0a0b0f);
+        float scale=Math.min(w/r.width(),h/r.height());
+        float dx=r.width()*scale/2,dy=r.height()*scale/2;
+        render(canvas,image,r,new RectF(w/2f-dx,h/2f-dy,w/2f+dx,h/2f+dy),new Paint(Paint.FILTER_BITMAP_FLAG));
         return output;
     }
 
@@ -123,71 +116,121 @@ final class PictureCrop extends View {
         RectF f=frame();
         paint.setColor(Color.WHITE);
         paint.setStyle(Paint.Style.FILL);
-        canvas.drawBitmap(image,null,original(),paint);
-        canvas.drawColor(0x910a0f1e);
+        RectF photo=new RectF(origin.x,origin.y,origin.x+image.getWidth()*zoom(),origin.y+image.getHeight()*zoom());
+        canvas.drawBitmap(image,null,screen(photo),paint);
+        canvas.drawColor(0xaf000000);
         render(canvas,image,region(),f,paint);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(density);
-        paint.setColor(0x69ffffff);
+        paint.setColor(0x55ffffff);
         for(int i=1;i<=2;i++) {
             float a=f.left+f.width()*i/3,b=f.top+f.height()*i/3;
             canvas.drawLine(a,f.top,a,f.bottom,paint);
             canvas.drawLine(f.left,b,f.right,b,paint);
         }
-        paint.setColor(0xff29d2b9);
-        paint.setStrokeWidth(2*density);
+        paint.setColor(0xddffffff);
         canvas.drawRect(f,paint);
-        for(float a:new float[]{f.left,f.right})for(float b:new float[]{f.top,f.bottom}) {
-            paint.setColor(Color.WHITE);
-            paint.setStyle(Paint.Style.FILL);
-            canvas.drawCircle(a,b,5*density,paint);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setColor(0xff29d2b9);
-            canvas.drawCircle(a,b,5*density,paint);
+        float cx=f.centerX(),cy=f.centerY();
+        float hx=Math.min(17*density,f.width()*.12f),hy=Math.min(17*density,f.height()*.12f);
+        paint.setStrokeCap(Paint.Cap.SQUARE);
+        for(int pass=0;pass<2;pass++) {
+            paint.setColor(pass==0?0x99000000:Color.WHITE);
+            paint.setStrokeWidth((pass==0?5:3)*density);
+            for(float x:new float[]{f.left,f.right}) {
+                canvas.drawLine(x,cy-hy,x,cy+hy,paint);
+                for(float y:new float[]{f.top,f.bottom}) {
+                    canvas.drawLine(x,y,x+(x<cx?hx:-hx),y,paint);
+                    canvas.drawLine(x,y,x,y+(y<cy?hy:-hy),paint);
+                }
+            }
+            for(float y:new float[]{f.top,f.bottom})canvas.drawLine(cx-hx,y,cx+hx,y,paint);
+        }
+        paint.setStrokeCap(Paint.Cap.BUTT);
+    }
+
+    private int hit(float x,float y) {
+        RectF f=frame();
+        float slop=20*density;
+        if(x<f.left-slop || x>f.right+slop || y<f.top-slop || y>f.bottom+slop)return NEW;
+        int edges=0;
+        if(Math.abs(x-f.centerX())>=f.width()*.2f) {
+            if(x<f.centerX() && Math.abs(x-f.left)<=slop)edges|=LEFT;
+            if(x>=f.centerX() && Math.abs(x-f.right)<=slop)edges|=RIGHT;
+        }
+        if(Math.abs(y-f.centerY())>=f.height()*.2f) {
+            if(y<f.centerY() && Math.abs(y-f.top)<=slop)edges|=TOP;
+            if(y>=f.centerY() && Math.abs(y-f.bottom)<=slop)edges|=BOTTOM;
+        }
+        return edges==0?MOVE:edges;
+    }
+
+    private void drag(float x,float y) {
+        float s=scaleFactor(),dx=(x-startX)/s,dy=(y-startY)/s;
+        float w=image.getWidth(),h=image.getHeight();
+        float minW=Math.min(48*density/s,initial.width()),minH=Math.min(48*density/s,initial.height());
+        if(mode==MOVE) {
+            float left=initial.width()<=w*zoom()?limit(initial.left+dx,0,w-initial.width()):initial.left;
+            float top=initial.height()<=h*zoom()?limit(initial.top+dy,0,h-initial.height()):initial.top;
+            box.set(initial);
+            box.offsetTo(left,top);
+            place(oldOrigin.x+(initial.width()>w*zoom()?dx:0),oldOrigin.y+(initial.height()>h*zoom()?dy:0));
+            return;
+        }
+        if(mode==NEW) {
+            float ax=limit((startX-screenX())/s,0,w),ay=limit((startY-screenY())/s,0,h);
+            float px=limit((x-screenX())/s,0,w),py=limit((y-screenY())/s,0,h);
+            if(Math.abs(px-ax)<minW || Math.abs(py-ay)<minH)return;
+            box.set(Math.min(ax,px),Math.min(ay,py),Math.max(ax,px),Math.max(ay,py));
+        } else {
+            box.set(initial);
+            if((mode&LEFT)!=0)box.left=limit(initial.left+dx,0,initial.right-minW);
+            if((mode&RIGHT)!=0)box.right=limit(initial.right+dx,initial.left+minW,w);
+            if((mode&TOP)!=0)box.top=limit(initial.top+dy,0,initial.bottom-minH);
+            if((mode&BOTTOM)!=0)box.bottom=limit(initial.bottom+dy,initial.top+minH,h);
+        }
+        place(oldOrigin.x,oldOrigin.y);
+    }
+
+    private void pinch(MotionEvent e,boolean begin) {
+        float x=e.getX(0),y=e.getY(0),a=e.getX(1),b=e.getY(1);
+        float distance=(float)Math.hypot(x-a,y-b);
+        float cx=((x+a)/2-screenX())/scaleFactor(),cy=((y+b)/2-screenY())/scaleFactor();
+        if(begin) {
+            startPercent=percent;
+            span=Math.max(1,distance);
+            focusX=(cx-origin.x)/zoom();
+            focusY=(cy-origin.y)/zoom();
+        } else if(span>0) {
+            transform(Math.round(startPercent*distance/span),cx,cy,focusX,focusY);
         }
     }
 
     @Override public boolean onTouchEvent(MotionEvent e) {
-        float px=e.getX(),py=e.getY();
-        pinch.onTouchEvent(e);
         switch(e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 if(getParent()!=null)getParent().requestDisallowInterceptTouchEvent(true);
-                startX=px;startY=py;
-                initial=region();
-                dragScale=scaleFactor();
-                RectF f=frame(),o=original();
-                boolean corner=Math.min(Math.abs(px-f.left),Math.abs(px-f.right))<18*density &&
-                        Math.min(Math.abs(py-f.top),Math.abs(py-f.bottom))<18*density &&
-                        (Math.abs(px-f.centerX())>f.width()*.2f || Math.abs(py-f.centerY())>f.height()*.2f);
-                sizing=corner || !f.contains(px,py);
-                pointerX=(px-o.left)/dragScale;
-                pointerY=(py-o.top)/dragScale;
-                anchorX=corner?(px<f.centerX()?initial.right:initial.left):pointerX;
-                anchorY=corner?(py<f.centerY()?initial.bottom:initial.top):pointerY;
-                break;
-            case MotionEvent.ACTION_MOVE:
-                if(initial==null || e.getPointerCount()!=1)break;
-                float dx=(px-startX)/dragScale,dy=(py-startY)/dragScale;
-                if(!sizing) {
-                    // Drag the photo itself on axes where the selection fills the viewport.
-                    position(initial.left+(initial.width()>image.getWidth()?-dx:dx),
-                            initial.top+(initial.height()>image.getHeight()?-dy:dy));
-                    break;
-                }
-                float a=pointerX+dx,b=pointerY+dy;
-                float width=Math.max(Math.abs(a-anchorX),Math.abs(b-anchorY)*aspect);
-                if(width*dragScale<2*density)break;
-                setZoom(Math.round(100*baseWidth()/width));
-                RectF r=region();
-                position(a<anchorX?anchorX-r.width():anchorX,b<anchorY?anchorY-r.height():anchorY);
+                startX=e.getX();startY=e.getY();
+                initial.set(box);
+                oldOrigin.set(origin.x,origin.y);
+                mode=hit(startX,startY);
+                span=0;
                 break;
             case MotionEvent.ACTION_POINTER_DOWN:
-                initial=null;
+                mode=0;
+                if(e.getPointerCount()==2)pinch(e,true);
+                else span=0;
+                break;
+            case MotionEvent.ACTION_MOVE:
+                if(e.getPointerCount()==2)pinch(e,false);
+                else if(e.getPointerCount()==1 && mode!=0)drag(e.getX(),e.getY());
+                break;
+            case MotionEvent.ACTION_POINTER_UP:
+                // Lifting a finger must not resume an old edge drag.
+                mode=0;span=0;
                 break;
             case MotionEvent.ACTION_CANCEL:
             case MotionEvent.ACTION_UP:
-                initial=null;
+                mode=0;span=0;
                 if(getParent()!=null)getParent().requestDisallowInterceptTouchEvent(false);
                 break;
         }
@@ -200,27 +243,12 @@ final class PictureCrop extends View {
         body.setPadding(app.dp(14),app.dp(4),app.dp(14),app.dp(8));
         ScrollView scroll=new ScrollView(app);
         scroll.addView(body);
-        int height=Math.max(165,Math.min(390,app.getResources().getConfiguration().screenHeightDp*2/5));
+        int height=Math.max(165,Math.min(580,app.getResources().getConfiguration().screenHeightDp*53/100));
         body.addView(preview,new LinearLayout.LayoutParams(-1,app.dp(height)));
         TextView note=app.text("",14,app.INK);
         body.addView(note,app.spaced(10));
-        SeekBar scale=new SeekBar(app);
-        scale.setContentDescription("缩放图片");
-        scale.setMin(5);
-        scale.setMax(800);
-        preview.changed=value->{
-            scale.setProgress(value);
-            note.setText(value+"%  ·  框内移动，四角或双指缩放，框外拖动重新框选");
-        };
+        preview.changed=value->note.setText(value+"%   ·   拖动白边裁剪，双指缩放或移动图片");
         preview.changed.accept(100);
-        scale.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
-            public void onProgressChanged(SeekBar bar,int value,boolean user) {
-                if(user)preview.setZoom(value);
-            }
-            public void onStartTrackingTouch(SeekBar bar){}
-            public void onStopTrackingTouch(SeekBar bar){}
-        });
-        body.addView(scale,new LinearLayout.LayoutParams(-1,app.dp(48)));
         Button fit=app.button("显示全图",false);
         fit.setOnClickListener(v->preview.center(true));
         body.addView(fit);

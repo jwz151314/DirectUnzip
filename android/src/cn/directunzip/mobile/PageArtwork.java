@@ -106,7 +106,7 @@ final class PageArtwork {
             app.runOnUiThread(()->{
                 if(app.isDestroyed() || app.isFinishing())return;
                 PictureCrop.edit(app,source,aspect,r->app.background(()->{
-                    try {save.store(PictureCrop.result(source,r));}
+                    try {save.store(PictureCrop.result(source,r,aspect));}
                     catch(IOException | RuntimeException error){failed();}
                 }));
             });

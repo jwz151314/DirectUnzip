@@ -1540,6 +1540,73 @@ public class PublicUiTest {
         }
     }
 
+    private void pinchEvent(PictureCrop crop,int action,long time,float x1,float x2,float y) {
+        MotionEvent.PointerProperties[] pointers=new MotionEvent.PointerProperties[2];
+        MotionEvent.PointerCoords[] coords=new MotionEvent.PointerCoords[2];
+        for(int n=0;n<2;n++) {
+            pointers[n]=new MotionEvent.PointerProperties();
+            pointers[n].id=n;
+            pointers[n].toolType=MotionEvent.TOOL_TYPE_FINGER;
+            coords[n]=new MotionEvent.PointerCoords();
+            coords[n].x=n==0?x1:x2;
+            coords[n].y=y;
+            coords[n].pressure=1;
+        }
+        MotionEvent e=MotionEvent.obtain(0,time,action,2,pointers,coords,0,0,1,1,0,0,InputDevice.SOURCE_TOUCHSCREEN,0);
+        try {assertTrue(crop.onTouchEvent(e));} finally {e.recycle();}
+    }
+
+    @Test public void eachEdgeIsIndependentAndPinchingKeepsFrameFixed() {
+        android.graphics.Bitmap b=android.graphics.Bitmap.createBitmap(600,600,android.graphics.Bitmap.Config.ARGB_8888);
+        PictureCrop c=new PictureCrop(app,b,1f);
+        c.layout(0,0,720,720);
+        android.graphics.RectF f=c.frame();
+        cropDrag(c,f.left,f.centerY(),f.left+73,f.centerY()+26);
+        f.left+=73;
+        assertCropBox(f,c.frame());
+        cropDrag(c,f.centerX(),f.top,f.centerX()-35,f.top+54);
+        f.top+=54;
+        assertCropBox(f,c.frame());
+        cropDrag(c,f.right,f.centerY(),f.right-45,f.centerY()-30);
+        f.right-=45;
+        assertCropBox(f,c.frame());
+        cropDrag(c,f.centerX(),f.bottom,f.centerX()+20,f.bottom-117);
+        f.bottom-=117;
+        assertCropBox(f,c.frame());
+        cropDrag(c,f.left,f.top,f.left+21,f.top+63);
+        f.left+=21;f.top+=63;
+        assertCropBox(f,c.frame());
+        android.graphics.RectF old=c.region();
+        assertTrue(Math.abs(old.width()-old.height())>20);
+        float x=f.centerX(),y=f.centerY();
+        MotionEvent down=MotionEvent.obtain(0,0,MotionEvent.ACTION_DOWN,x-50,y,0);
+        c.onTouchEvent(down);down.recycle();
+        pinchEvent(c,MotionEvent.ACTION_POINTER_DOWN|256,10,x-50,x+50,y);
+        pinchEvent(c,MotionEvent.ACTION_MOVE,20,x-100,x+100,y);
+        assertCropBox(f,c.frame());
+        assertEquals(old.width()/2,c.region().width(),.01f);
+        assertEquals(old.centerX(),c.region().centerX(),.01f);
+        pinchEvent(c,MotionEvent.ACTION_MOVE,30,x-70,x+70,y);
+        assertEquals(old.width()/1.4f,c.region().width(),.01f);
+        pinchEvent(c,MotionEvent.ACTION_POINTER_UP|256,40,x-70,x+70,y);
+        for(int a:new int[]{MotionEvent.ACTION_MOVE,MotionEvent.ACTION_UP}) {
+            MotionEvent e=MotionEvent.obtain(0,50,a,x+55,y+10,0);
+            c.onTouchEvent(e);e.recycle();
+        }
+        assertCropBox(f,c.frame());
+        assertEquals(old.width()/1.4f,c.region().width(),.01f);
+        cropDrag(c,f.left,f.centerY(),f.right+200,f.centerY());
+        assertTrue(c.frame().width()>0);
+        assertEquals(f.right,c.frame().right,.01f);
+    }
+
+    private static void assertCropBox(android.graphics.RectF expected,android.graphics.RectF actual) {
+        assertEquals(expected.left,actual.left,.01f);
+        assertEquals(expected.top,actual.top,.01f);
+        assertEquals(expected.right,actual.right,.01f);
+        assertEquals(expected.bottom,actual.bottom,.01f);
+    }
+
     @Test public void selectionCanMoveResizeAndIncludeTheWholePicture() {
         android.graphics.Bitmap b=android.graphics.Bitmap.createBitmap(400,800,android.graphics.Bitmap.Config.ARGB_8888);
         PictureCrop crop=new PictureCrop(app,b,2f);
@@ -1563,7 +1630,7 @@ public class PublicUiTest {
         assertTrue(crop.region().left < -600);
         crop.setZoom(1);
         assertEquals(8000,crop.region().width(),.1f);
-        android.graphics.Bitmap saved=PictureCrop.result(b,crop.region());
+        android.graphics.Bitmap saved=PictureCrop.result(b,crop.region(),2f);
         assertEquals(1600,saved.getWidth());
         assertEquals(800,saved.getHeight());
         crop.setZoom(900);

@@ -113,6 +113,49 @@ function Assert-SelectionAndWebP($App) {
         }
     }
     try {
+        function Assert-Edges([double]$l,[double]$t,[double]$r,[double]$b) {
+            $now=$frame.GetValue($widget)
+            if([Math]::Abs($now.Left-$l) -gt .02 -or [Math]::Abs($now.Right-$r) -gt .02 -or
+               [Math]::Abs($now.Top-$t) -gt .02 -or [Math]::Abs($now.Bottom-$b) -gt .02) {
+                throw "Expected edges [$l, $t, $r, $b], received $now"
+            }
+        }
+        $f=$frame.GetValue($widget)
+        $l=$f.Left;$t=$f.Top;$r=$f.Right;$b=$f.Bottom
+        Invoke-SelectionDrag $l 430 ($l+40) 450
+        $l+=40
+        Assert-Edges $l $t $r $b
+        Invoke-SelectionDrag 300 $t 320 ($t+24)
+        $t+=24
+        Assert-Edges $l $t $r $b
+        Invoke-SelectionDrag $r 430 ($r-64) 410
+        $r-=64
+        Assert-Edges $l $t $r $b
+        Invoke-SelectionDrag 300 $b 290 ($b-50)
+        $b-=50
+        Assert-Edges $l $t $r $b
+        Invoke-SelectionDrag $r $t ($r-27) ($t+16)
+        $r-=27;$t+=16
+        Assert-Edges $l $t $r $b
+        $before=$src.GetValue($widget)
+        $wheel=$type.GetMethod('OnMouseWheel',$windowFlags)
+        $wheel.Invoke($widget,@([Windows.Forms.MouseEventArgs]::new([Windows.Forms.MouseButtons]::None,0,300,430,120)))
+        Assert-Edges $l $t $r $b
+        $after=$src.GetValue($widget)
+        if($after.Width -ge $before.Width -or [Math]::Abs($after.Width*1.12-$before.Width) -gt .01){throw 'Zoom in failed'}
+        $fraction=(300-$l)/($r-$l)
+        if([Math]::Abs(($after.Left+$fraction*$after.Width)-($before.Left+$fraction*$before.Width)) -gt .01){throw 'Wheel anchor drifted'}
+        $wheel.Invoke($widget,@([Windows.Forms.MouseEventArgs]::new([Windows.Forms.MouseButtons]::None,0,300,430,-120)))
+        Assert-Edges $l $t $r $b
+        if([Math]::Abs($src.GetValue($widget).Width-$before.Width) -gt .01){throw 'Zoom out failed'}
+        $out=$type.GetMethod('Result',$windowFlags).Invoke($widget,$null)
+        try {
+            if([Math]::Abs($out.Width-2*$out.Height) -gt 1 -or $out.GetPixel(5,2).R -gt 100 -or
+                $out.GetPixel(5,35).R -lt 245 -or $out.GetPixel(5,$out.Height-36).B -lt 245){throw 'Free crop was stretched or clipped'}
+        } finally {$out.Dispose()}
+        Invoke-SelectionDrag $l 430 ($r+100) 430
+        if($frame.GetValue($widget).Width -lt 31 -or [Math]::Abs($frame.GetValue($widget).Right-$r) -gt .02){throw 'Edge crossed its opposite'}
+        $type.GetMethod('Center',$windowFlags).Invoke($widget,@($false))
         Invoke-SelectionDrag 300 430 300 340
         $initial=$src.GetValue($widget)
         if($initial.Top -ge 250){throw 'Selection did not move'}

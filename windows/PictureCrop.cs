@@ -9,13 +9,14 @@ namespace DirectUnzip
     {
         readonly Image source;
         readonly float aspect;
-        float x=.5f,y=.5f;
+        // The selection lives in the unzoomed workspace. Only the photo moves under it.
+        RectangleF box,initial;
         int percent=100;
-        Action<int> changed;
+        PointF origin,oldOrigin;
         Point start;
-        RectangleF initial;
-        float dragScale,anchorX,anchorY,pointerX,pointerY;
-        bool sizing,dragging;
+        Action<int> changed;
+        const int L=1,R=2,T=4,B=8,MoveBox=16,NewBox=32,Pan=64;
+        int mode;
 
         internal PictureCrop(Image source,float aspect)
         {
@@ -24,8 +25,9 @@ namespace DirectUnzip
             DoubleBuffered=true;
             ResizeRedraw=true;
             Dock=DockStyle.Fill;
-            BackColor=AppTheme.Field;
-            AccessibleName="拖动选框移动，拖动四角缩放，框外拖动重新框选";
+            BackColor=Color.FromArgb(10,11,15);
+            AccessibleName="拖动白边单独裁剪，滚轮缩放，右键拖动图片";
+            Center(false);
         }
 
         static float Clamp(float value) {return Math.Max(0,Math.Min(value,1));}
@@ -36,107 +38,138 @@ namespace DirectUnzip
             float h=w/aspect;
             return new RectangleF((width-w)*Clamp(x),(height-h)*Clamp(y),w,h);
         }
-        RectangleF Source {get{return Crop(source.Width,source.Height,aspect,percent/100f,x,y);}}
-        float BaseWidth {get{return Math.Min(source.Width,source.Height*aspect);}}
+        float Zoom {get{return percent/100f;}}
+        RectangleF Source {
+            get {return new RectangleF((box.Left-origin.X)/Zoom,(box.Top-origin.Y)/Zoom,
+                box.Width/Zoom,box.Height/Zoom);}
+        }
         float ScaleFactor {
-            get {
-                RectangleF r=Source;
-                return Math.Min(Math.Max(1,Width-28)/Math.Max(source.Width,r.Width),
-                    Math.Max(1,Height-28)/Math.Max(source.Height,r.Height));
-            }
+            get {return Math.Min(Math.Max(1,Width-32)/(float)source.Width,Math.Max(1,Height-32)/(float)source.Height);}
         }
-        RectangleF Original {
-            get {
-                float s=ScaleFactor,w=source.Width*s,h=source.Height*s;
-                return new RectangleF((Width-w)/2+Math.Max(0,Source.Width*s-w)*(x-.5f),
-                    (Height-h)/2+Math.Max(0,Source.Height*s-h)*(y-.5f),w,h);
-            }
-        }
+        float ScreenX {get{return (Width-source.Width*ScaleFactor)/2;}}
+        float ScreenY {get{return (Height-source.Height*ScaleFactor)/2;}}
         RectangleF Frame {
             get {
-                RectangleF r=Source,o=Original;
                 float s=ScaleFactor;
-                return new RectangleF(o.X+r.X*s,o.Y+r.Y*s,r.Width*s,r.Height*s);
+                return new RectangleF(ScreenX+box.X*s,ScreenY+box.Y*s,box.Width*s,box.Height*s);
             }
         }
-        void Position(float left,float top)
+        static float Limit(float n,float a,float b) {return Math.Max(Math.Min(a,b),Math.Min(n,Math.Max(a,b)));}
+        void Place(float x,float y)
         {
-            RectangleF r=Source;
-            float dx=source.Width-r.Width,dy=source.Height-r.Height;
-            x=Math.Abs(dx)<.001f?.5f:Clamp(left/dx);
-            y=Math.Abs(dy)<.001f?.5f:Clamp(top/dy);
+            origin.X=Limit(x,box.Left,box.Right-source.Width*Zoom);
+            origin.Y=Limit(y,box.Top,box.Bottom-source.Height*Zoom);
             Invalidate();
         }
-        void SetZoom(int value)
+        void ZoomAt(int value,float x,float y)
         {
-            if(percent==value)return;
-            RectangleF r=Source;
-            percent=Math.Max(5,Math.Min(800,value));
-            Position(r.X+(r.Width-Source.Width)/2,r.Y+(r.Height-Source.Height)/2);
+            int next=Math.Max(5,Math.Min(800,value));
+            float ratio=next/(float)percent;
+            percent=next;
+            Place(x-(x-origin.X)*ratio,y-(y-origin.Y)*ratio);
             if(changed!=null)changed(percent);
         }
+        void SetZoom(int value) {ZoomAt(value,box.X+box.Width/2,box.Y+box.Height/2);}
         void Center(bool fit)
         {
-            SetZoom(fit?(int)Math.Floor(100*BaseWidth/Math.Max(source.Width,source.Height*aspect)):100);
-            x=y=.5f;
-            Invalidate();
+            box=Crop(source.Width,source.Height,aspect,1,.5f,.5f);
+            percent=fit?Math.Max(5,(int)Math.Floor(100*Math.Min(box.Width/source.Width,box.Height/source.Height))):100;
+            Place(source.Width*(1-Zoom)/2,source.Height*(1-Zoom)/2);
+            if(changed!=null)changed(percent);
         }
-        static bool Corner(RectangleF f,Point p)
+        static int Hit(RectangleF f,Point p)
         {
-            return Math.Min(Math.Abs(p.X-f.Left),Math.Abs(p.X-f.Right))<12 &&
-                Math.Min(Math.Abs(p.Y-f.Top),Math.Abs(p.Y-f.Bottom))<12 &&
-                (Math.Abs(p.X-f.Left-f.Width/2)>f.Width*.2f || Math.Abs(p.Y-f.Top-f.Height/2)>f.Height*.2f);
+            const float slop=12;
+            if(p.X<f.Left-slop || p.X>f.Right+slop || p.Y<f.Top-slop || p.Y>f.Bottom+slop)return NewBox;
+            float mx=f.X+f.Width/2,my=f.Y+f.Height/2;
+            int horizontal=Math.Abs(p.X-mx)<f.Width*.20f?0:
+                Math.Abs(p.X-(p.X<mx?f.Left:f.Right))<=slop?(p.X<mx?L:R):0;
+            int vertical=Math.Abs(p.Y-my)<f.Height*.20f?0:
+                Math.Abs(p.Y-(p.Y<my?f.Top:f.Bottom))<=slop?(p.Y<my?T:B):0;
+            return (horizontal|vertical)==0?MoveBox:horizontal|vertical;
+        }
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            base.OnMouseEnter(e);
+            if(CanFocus && FindForm()!=null && FindForm().ContainsFocus)Focus();
         }
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
-            if(e.Button!=MouseButtons.Left)return;
+            if(e.Button!=MouseButtons.Left && e.Button!=MouseButtons.Right)return;
             Focus();
             start=e.Location;
-            initial=Source;
-            dragScale=ScaleFactor;
-            var f=Frame;
-            pointerX=(e.X-Original.X)/dragScale;
-            pointerY=(e.Y-Original.Y)/dragScale;
-            bool corner=Corner(f,start);
-            sizing=corner || !f.Contains(start);
-            anchorX=corner?(e.X<f.X+f.Width/2?initial.Right:initial.Left):pointerX;
-            anchorY=corner?(e.Y<f.Y+f.Height/2?initial.Bottom:initial.Top):pointerY;
-            Capture=dragging=true;
+            initial=box;
+            oldOrigin=origin;
+            mode=e.Button==MouseButtons.Right?Pan:Hit(Frame,start);
+            Capture=true;
         }
         protected override void OnMouseUp(MouseEventArgs e)
         {
-            dragging=false;
+            mode=0;
+            Capture=false;
             base.OnMouseUp(e);
         }
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             base.OnMouseWheel(e);
-            SetZoom(percent+Math.Sign(e.Delta)*(percent>100?10:2));
+            if(e.Delta==0 || mode!=0)return;
+            float x=Limit((e.X-ScreenX)/ScaleFactor,box.Left,box.Right);
+            float y=Limit((e.Y-ScreenY)/ScaleFactor,box.Top,box.Bottom);
+            int next=(int)Math.Round(percent*Math.Pow(1.12,Math.Max(-30,Math.Min(30,e.Delta/120.0))));
+            ZoomAt(next==percent?next+Math.Sign(e.Delta):next,x,y);
+        }
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if(e.KeyCode==Keys.Add || e.KeyCode==Keys.Oemplus)SetZoom(percent+5);
+            else if(e.KeyCode==Keys.Subtract || e.KeyCode==Keys.OemMinus)SetZoom(percent-5);
+            else return;
+            e.Handled=true;
         }
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
-            if(!dragging || !Capture || e.Button!=MouseButtons.Left) {
-                var box=Frame;
-                bool diagonal=(e.X<box.X+box.Width/2)==(e.Y<box.Y+box.Height/2);
-                Cursor=Corner(box,e.Location)?(diagonal?Cursors.SizeNWSE:Cursors.SizeNESW):
-                    box.Contains(e.Location)?Cursors.SizeAll:Cursors.Cross;
+            if(mode==0 || !Capture) {
+                mode=0;
+                switch(Hit(Frame,e.Location)) {
+                    case L:case R: Cursor=Cursors.SizeWE;break;
+                    case T:case B: Cursor=Cursors.SizeNS;break;
+                    case L|T:case R|B: Cursor=Cursors.SizeNWSE;break;
+                    case R|T:case L|B: Cursor=Cursors.SizeNESW;break;
+                    case MoveBox: Cursor=Cursors.SizeAll;break;
+                    default: Cursor=Cursors.Cross;break;
+                }
                 return;
             }
-            float dx=(e.X-start.X)/dragScale,dy=(e.Y-start.Y)/dragScale;
-            if(!sizing) {
-                // When the frame covers the viewport, drag the image instead.
-                Position(initial.X+(initial.Width>source.Width?-dx:dx),
-                    initial.Y+(initial.Height>source.Height?-dy:dy));
+            float s=ScaleFactor,dx=(e.X-start.X)/s,dy=(e.Y-start.Y)/s;
+            float w=source.Width,h=source.Height;
+            float minW=Math.Min(32/s,initial.Width),minH=Math.Min(32/s,initial.Height);
+            if(mode==Pan) {
+                Place(oldOrigin.X+dx,oldOrigin.Y+dy);
                 return;
             }
-            float px=pointerX+dx;
-            float py=pointerY+dy;
-            float width=Math.Max(Math.Abs(px-anchorX),Math.Abs(py-anchorY)*aspect);
-            if(width*dragScale<2)return;
-            SetZoom((int)Math.Round(100*BaseWidth/width));
-            Position(px<anchorX?anchorX-Source.Width:anchorX,py<anchorY?anchorY-Source.Height:anchorY);
+            if(mode==MoveBox) {
+                box=initial;
+                if(initial.Width<=w*Zoom)box.X=Limit(initial.X+dx,0,w-initial.Width);
+                if(initial.Height<=h*Zoom)box.Y=Limit(initial.Y+dy,0,h-initial.Height);
+                Place(oldOrigin.X+(initial.Width>w*Zoom?dx:0),oldOrigin.Y+(initial.Height>h*Zoom?dy:0));
+                return;
+            }
+            float l=initial.Left,r=initial.Right,t=initial.Top,b=initial.Bottom;
+            if(mode==NewBox) {
+                float x=Limit((start.X-ScreenX)/s,0,w),y=Limit((start.Y-ScreenY)/s,0,h);
+                float px=Limit((e.X-ScreenX)/s,0,w),py=Limit((e.Y-ScreenY)/s,0,h);
+                if(Math.Abs(px-x)<minW || Math.Abs(py-y)<minH)return;
+                l=Math.Min(x,px);r=Math.Max(x,px);t=Math.Min(y,py);b=Math.Max(y,py);
+            } else {
+                if((mode&L)!=0)l=Limit(l+dx,0,r-minW);
+                if((mode&R)!=0)r=Limit(r+dx,l+minW,w);
+                if((mode&T)!=0)t=Limit(t+dy,0,b-minH);
+                if((mode&B)!=0)b=Limit(b+dy,t+minH,h);
+            }
+            box=RectangleF.FromLTRB(l,t,r,b);
+            Place(oldOrigin.X,oldOrigin.Y);
         }
 
         void Draw(Graphics g,RectangleF target)
@@ -145,8 +178,8 @@ namespace DirectUnzip
             var state=g.Save();
             g.SetClip(target,CombineMode.Intersect);
             g.InterpolationMode=InterpolationMode.HighQualityBicubic;
-            if(percent<100) {
-                g.DrawImage(source,target,Crop(source.Width,source.Height,aspect,1,.5f,.5f),GraphicsUnit.Pixel);
+            if(r.X<-.001f || r.Y<-.001f || r.Right>source.Width+.001f || r.Bottom>source.Height+.001f) {
+                g.DrawImage(source,target,Crop(source.Width,source.Height,r.Width/r.Height,1,.5f,.5f),GraphicsUnit.Pixel);
                 using(var shade=new SolidBrush(Color.FromArgb(160,13,18,31)))g.FillRectangle(shade,target);
             }
             var visible=RectangleF.Intersect(r,new RectangleF(0,0,source.Width,source.Height));
@@ -160,30 +193,48 @@ namespace DirectUnzip
         {
             var g=e.Graphics;
             var f=Frame;
+            float s=ScaleFactor;
             g.InterpolationMode=InterpolationMode.HighQualityBilinear;
-            g.DrawImage(source,Original);
-            using(var shade=new SolidBrush(Color.FromArgb(145,10,15,30)))g.FillRectangle(shade,ClientRectangle);
+            g.DrawImage(source,ScreenX+origin.X*s,ScreenY+origin.Y*s,source.Width*Zoom*s,source.Height*Zoom*s);
+            using(var shade=new SolidBrush(Color.FromArgb(175,0,0,0)))g.FillRectangle(shade,ClientRectangle);
             Draw(g,f);
-            using(var grid=new Pen(Color.FromArgb(105,Color.White)))
-            using(var edge=new Pen(Color.FromArgb(41,210,185),2)) {
+            g.SmoothingMode=SmoothingMode.AntiAlias;
+            using(var grid=new Pen(Color.FromArgb(85,Color.White)))
+            using(var edge=new Pen(Color.FromArgb(210,Color.White)))
+            using(var shadow=new Pen(Color.FromArgb(155,Color.Black),6))
+            using(var grip=new Pen(Color.White,4)) {
                 for(int i=1;i<3;i++) {
                     float a=f.X+i*f.Width/3,b=f.Y+i*f.Height/3;
                     g.DrawLine(grid,a,f.Top,a,f.Bottom);
                     g.DrawLine(grid,f.Left,b,f.Right,b);
                 }
                 g.DrawRectangle(edge,f.X,f.Y,f.Width,f.Height);
-                foreach(float a in new[]{f.Left,f.Right})foreach(float b in new[]{f.Top,f.Bottom}) {
-                    g.FillEllipse(Brushes.White,a-5,b-5,10,10);
-                    g.DrawEllipse(edge,a-5,b-5,10,10);
+                float cx=f.X+f.Width/2,cy=f.Y+f.Height/2;
+                float xlen=Math.Min(21,f.Width*.12f),ylen=Math.Min(21,f.Height*.12f);
+                foreach(var p in new[]{shadow,grip}) {
+                    foreach(float a in new[]{f.Left,f.Right}) {
+                        g.DrawLine(p,a,cy-ylen,a,cy+ylen);
+                        foreach(float b in new[]{f.Top,f.Bottom})
+                            g.DrawLines(p,new[]{new PointF(a+(a<cx?xlen:-xlen),b),new PointF(a,b),
+                                new PointF(a,b+(b<cy?ylen:-ylen))});
+                    }
+                    foreach(float b in new[]{f.Top,f.Bottom})g.DrawLine(p,cx-xlen,b,cx+xlen,b);
                 }
             }
         }
         internal Bitmap Result()
         {
+            // Keep the whole selection visible in fixed-aspect banners without stretching it.
             RectangleF r=Source;
-            float s=Math.Min(1,1920/Math.Max(r.Width,r.Height));
-            var result=new Bitmap(Math.Max(1,(int)Math.Round(r.Width*s)),Math.Max(1,(int)Math.Round(r.Height*s)));
-            using(var g=Graphics.FromImage(result))Draw(g,new RectangleF(0,0,result.Width,result.Height));
+            float w=Math.Max(r.Width,r.Height*aspect),h=w/aspect;
+            float s=Math.Min(1,1920/Math.Max(w,h));
+            var result=new Bitmap(Math.Max(1,(int)Math.Round(w*s)),Math.Max(1,(int)Math.Round(h*s)));
+            using(var g=Graphics.FromImage(result)) {
+                g.Clear(BackColor);
+                float scale=Math.Min(result.Width/r.Width,result.Height/r.Height);
+                float cw=r.Width*scale,ch=r.Height*scale;
+                Draw(g,new RectangleF((result.Width-cw)/2,(result.Height-ch)/2,cw,ch));
+            }
             return result;
         }
         internal static Bitmap Edit(IWin32Window owner,Image source,float aspect)
@@ -191,20 +242,14 @@ namespace DirectUnzip
             using(var form=new Form {Text="调整图片",StartPosition=FormStartPosition.CenterParent,
                 ShowInTaskbar=false,BackColor=AppTheme.Canvas,ForeColor=AppTheme.Ink,
                 Font=new Font("Microsoft YaHei UI",9),AutoScaleMode=AutoScaleMode.Dpi,
-                ClientSize=new Size(720,560),MinimumSize=new Size(472,380)}) {
-                var layout=MainForm.Rows(48,0,50,52);
+                ClientSize=new Size(760,620),MinimumSize=new Size(472,380)}) {
+                var layout=MainForm.Rows(48,0,52);
                 layout.Padding=new Padding(16,4,16,12);
                 form.Controls.Add(layout);
                 var note=AppTheme.Label("");
                 var crop=new PictureCrop(source,aspect);
-                var bar=new TrackBar {Dock=DockStyle.Fill,Minimum=5,Maximum=800,Value=100,
-                    TickStyle=TickStyle.None,LargeChange=10,AccessibleName="图片缩放"};
-                crop.changed=value=>{
-                    bar.Value=value;
-                    note.Text=value+"%  ·  框内移动，四角缩放，框外拖动重新框选";
-                };
+                crop.changed=value=>note.Text=value+"%   ·   拖动白边裁剪，滚轮缩放，右键拖动图片";
                 crop.changed(100);
-                bar.ValueChanged+=delegate {crop.SetZoom(bar.Value);};
                 var actions=AppTheme.Grid(4,1);
                 for(int i=0;i<4;i++)actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,25));
                 var cancel=MainForm.LinkButton("取消",()=>form.DialogResult=DialogResult.Cancel);
@@ -217,8 +262,7 @@ namespace DirectUnzip
                 form.CancelButton=cancel;
                 layout.Controls.Add(note,0,0);
                 layout.Controls.Add(crop,0,1);
-                layout.Controls.Add(bar,0,2);
-                layout.Controls.Add(actions,0,3);
+                layout.Controls.Add(actions,0,2);
                 return form.ShowDialog(owner)==DialogResult.OK?crop.Result():null;
             }
         }
