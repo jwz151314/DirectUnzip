@@ -2,12 +2,13 @@
 param(
     [Parameter(Mandatory)][string]$Folder,
     [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version,
-    [Parameter(Mandatory)][string]$BuildToolsDir
+    [Parameter(Mandatory)][string]$BuildToolsDir,
+    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$AndroidVersion = $Version
 )
 $ErrorActionPreference='Stop'
 $base="DirectUnzip-$Version"
 $exe="$base-windows.exe"
-$apk="$base-android.apk"
+$apk="DirectUnzip-$AndroidVersion-android.apk"
 $source="$base-source.zip"
 $manifest=Get-Content -LiteralPath (Join-Path $Folder 'SHA256SUMS.txt') -Encoding utf8
 if($manifest.Count -ne 3){throw 'Expected checksums for exactly three downloads'}
@@ -19,7 +20,7 @@ $windows=[Reflection.AssemblyName]::GetAssemblyName((Resolve-Path -LiteralPath (
 if($windows.Version.ToString() -ne "$Version.0"){throw 'Unexpected Windows version'}
 $package=Join-Path $Folder $apk
 $info=& "$BuildToolsDir/aapt2.exe" dump badging $package
-if($LASTEXITCODE -or !$info[0].StartsWith("package: name='cn.directunzip.publicapp' ") -or !$info[0].Contains("versionName='$Version'")){
+if($LASTEXITCODE -or !$info[0].StartsWith("package: name='cn.directunzip.publicapp' ") -or !$info[0].Contains("versionName='$AndroidVersion'")){
     throw 'Wrong Android edition or version'
 }
 & "$BuildToolsDir/apksigner.bat" verify $package
@@ -35,4 +36,4 @@ try {
         }
     }
 } finally { $zip.Dispose() }
-"Verified $Version release checksums, client versions, APK signature and source layout."
+"Verified Windows $Version and Android $AndroidVersion release checksums, client versions, APK signature and source layout."
