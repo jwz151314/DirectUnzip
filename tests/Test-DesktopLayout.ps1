@@ -77,35 +77,36 @@ function Assert-PageArtwork($App) {
     }
 }
 
-function Test-MissingWebPCodec([Exception]$ErrorCause) {
-    # WPF wraps WINCODEC_ERR_COMPONENTNOTFOUND in NotSupportedException.
-    # Reflection and Windows PowerShell can add more exception layers.
-    for($cause=$ErrorCause; $null -ne $cause; $cause=$cause.InnerException) {
-        if($cause.HResult -eq 0x88982F50){return $true}
-        if($cause -is [NotSupportedException] -and !$cause.InnerException){return $true}
-    }
-    return $false
+function Test-WindowsDecoder([byte[]]$Data) {
+    # Probe WPF directly so app errors cannot be mistaken for a missing system codec.
+    $inputStream=[IO.MemoryStream]::new($Data,$false)
+    try {
+        $decoder=[Windows.Media.Imaging.BitmapDecoder]::Create($inputStream,
+            [Windows.Media.Imaging.BitmapCreateOptions]::IgnoreColorProfile,
+            [Windows.Media.Imaging.BitmapCacheOption]::OnLoad)
+        return $decoder.Frames.Count -gt 0
+    } catch [System.NotSupportedException] {
+        return $false
+    } finally {$inputStream.Dispose()}
 }
 
 function Assert-SelectionAndWebP($App) {
-    $missing=[Runtime.InteropServices.COMException]::new('No component',0x88982F50)
-    $wrapped=[Reflection.TargetInvocationException]::new([NotSupportedException]::new('Decoder',$missing))
-    if(!(Test-MissingWebPCodec $wrapped)){throw 'Wrapped WIC component error not recognized'}
-    $badImage=[Runtime.InteropServices.COMException]::new('Bad image',0x88982F60)
-    if(Test-MissingWebPCodec ([NotSupportedException]::new('Decoder',$badImage))){throw 'Image error hidden as missing codec'}
+    Add-Type -AssemblyName PresentationCore
     $staticFlags=[Reflection.BindingFlags]'Static,NonPublic'
+    if(Test-WindowsDecoder ([byte[]](1..48))){throw 'Unknown image format reported as supported'}
+    $png=[Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=')
+    if(!(Test-WindowsDecoder $png)){throw 'Missing required PNG decoder'}
     $web=$App.GetType('DirectUnzip.WebPicture',$true)
     $bytes=[Convert]::FromBase64String('UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA')
     if(!$web.GetMethod('Matches',$staticFlags).Invoke($null,(,$bytes))){throw 'WebP header rejected'}
     if($web.GetMethod('Matches',$staticFlags).Invoke($null,(,[byte[]]@(1,2)))){throw 'Invalid WebP accepted'}
     $picture=$App.GetType('DirectUnzip.FilePreview',$true).GetMethod('Picture',$staticFlags)
     if(!$picture.Invoke($null,@('封面.WeBp')) -or $picture.Invoke($null,@('cover.webp.exe'))){throw 'WebP preview extension mismatch'}
-    try {
+    if(Test-WindowsDecoder $bytes) {
         $decoded=$web.GetMethod('Read',$staticFlags).Invoke($null,@($bytes,12000000,2048))
         if($decoded.Width -ne 1 -or $decoded.Height -ne 1){throw 'WebP decode mismatch'}
         $decoded.Dispose()
-    } catch {
-        if(!(Test-MissingWebPCodec $_.Exception)){throw}
+    } else {
         Write-Warning 'Windows WebP codec unavailable on this test host.'
     }
     $pic=[Drawing.Bitmap]::new(400,800)
