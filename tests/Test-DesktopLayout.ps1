@@ -77,7 +77,22 @@ function Assert-PageArtwork($App) {
     }
 }
 
+function Test-MissingWebPCodec([Exception]$ErrorCause) {
+    # WPF wraps WINCODEC_ERR_COMPONENTNOTFOUND in NotSupportedException.
+    # Reflection and Windows PowerShell can add more exception layers.
+    for($cause=$ErrorCause; $null -ne $cause; $cause=$cause.InnerException) {
+        if($cause.HResult -eq 0x88982F50){return $true}
+        if($cause -is [NotSupportedException] -and !$cause.InnerException){return $true}
+    }
+    return $false
+}
+
 function Assert-SelectionAndWebP($App) {
+    $missing=[Runtime.InteropServices.COMException]::new('No component',0x88982F50)
+    $wrapped=[Reflection.TargetInvocationException]::new([NotSupportedException]::new('Decoder',$missing))
+    if(!(Test-MissingWebPCodec $wrapped)){throw 'Wrapped WIC component error not recognized'}
+    $badImage=[Runtime.InteropServices.COMException]::new('Bad image',0x88982F60)
+    if(Test-MissingWebPCodec ([NotSupportedException]::new('Decoder',$badImage))){throw 'Image error hidden as missing codec'}
     $staticFlags=[Reflection.BindingFlags]'Static,NonPublic'
     $web=$App.GetType('DirectUnzip.WebPicture',$true)
     $bytes=[Convert]::FromBase64String('UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA')
@@ -90,7 +105,7 @@ function Assert-SelectionAndWebP($App) {
         if($decoded.Width -ne 1 -or $decoded.Height -ne 1){throw 'WebP decode mismatch'}
         $decoded.Dispose()
     } catch {
-        if(!($_.Exception.GetBaseException() -is [NotSupportedException])){throw}
+        if(!(Test-MissingWebPCodec $_.Exception)){throw}
         Write-Warning 'Windows WebP codec unavailable on this test host.'
     }
     $pic=[Drawing.Bitmap]::new(400,800)
