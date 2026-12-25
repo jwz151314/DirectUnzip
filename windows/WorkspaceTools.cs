@@ -27,13 +27,22 @@ namespace DirectUnzip
             window.FormClosed += delegate { if (window==floating) floating=null; };
         }
 
+        internal static void PaintWallpaper(Graphics graphics,Image image,Size area)
+        {
+            if(image==null || area.Width<1 || area.Height<1)return;
+            var crop=PictureCrop.Crop(image.Width,image.Height,area.Width/(float)area.Height,1,.5f,.5f);
+            var bounds=new RectangleF(0,0,area.Width,area.Height);
+            graphics.DrawImage(image,bounds,crop,GraphicsUnit.Pixel);
+            using(var tint=new SolidBrush(Color.FromArgb(104,AppTheme.Canvas)))graphics.FillRectangle(tint,bounds);
+        }
+        internal Image Wallpaper {get{return pages.Wallpaper;}}
         void SetWallpaper()
         {
-            var old = BackgroundImage;
-            BackgroundImage = GameTools.Picture(GameTools.Get("Wallpaper"),1920);
-            BackgroundImageLayout = ImageLayout.Stretch;
+            var old=pages.Wallpaper;
+            pages.Wallpaper=GameTools.Picture(GameTools.Get("Wallpaper"),1920);
+            pages.Invalidate(true);
             ReloadArt(this);
-            if (old != null) old.Dispose();
+            if(old!=null)old.Dispose();
         }
         Control extractionPage;
         GameShelf gamePage;
@@ -86,7 +95,7 @@ namespace DirectUnzip
             };
             library.Click += delegate { Navigate(2); };
             tools.Click += delegate { Navigate(5); };
-            FormClosed += delegate { if (BackgroundImage!=null) BackgroundImage.Dispose(); };
+            FormClosed += delegate { if(pages.Wallpaper!=null)pages.Wallpaper.Dispose(); };
             return row;
         }
         Control settingsPage,settingsBody;
@@ -152,13 +161,8 @@ namespace DirectUnzip
             };
             body.Controls.Add(SettingGroup("换图方式",sceneChoices),0,1);
             body.Controls.Add(SettingGroup("窗口背景",
-                Preference("选择背景图片…",()=>{
-                using (var d=new OpenFileDialog {Filter="背景图片|*.jpg;*.jpeg;*.png"}) {
-                    if (d.ShowDialog(this)!=DialogResult.OK) return;
-                    using (var pic=GameTools.Picture(d.FileName,256)) if (pic==null) throw new IOException("图片过大或无法读取。");
-                    GameTools.Set("Wallpaper",d.FileName); SetWallpaper();
-                }
-                }),Preference("清除背景",()=>{GameTools.Set("Wallpaper","");SetWallpaper();})),0,2);
+                Preference("选择背景图片…",()=>ChooseArt("Wallpaper")),
+                Preference("清除背景",()=>SetArt("Wallpaper",""))),0,2);
             floatAction=Preference("",()=>{
                 GameTools.Set("Float",GameTools.Get("Float")=="1"?"0":"1");
                 RefreshSettings();

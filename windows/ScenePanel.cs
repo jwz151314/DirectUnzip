@@ -87,6 +87,7 @@ namespace DirectUnzip
         readonly int slot;
         readonly string custom;
         internal string PageKey {get;set;}
+        internal bool VideoHeader {get{return slot==6;}}
         internal void ReloadPicture() {current=-2;RefreshScene();}
         Image fallback,remote;
         CancellationTokenSource request;

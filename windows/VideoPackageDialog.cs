@@ -43,6 +43,13 @@ namespace DirectUnzip
 
         internal bool Busy {get{return operation!=null;}}
 
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            base.OnPaintBackground(e);
+            var owner=Parent==null?null:Parent.FindForm() as MainForm;
+            if(owner!=null)MainForm.PaintWallpaper(e.Graphics,owner.Wallpaper,ClientSize);
+        }
+
         // Navigation keeps the draft in memory. Explicit Close still discards it.
         internal void HideDraft()
         {

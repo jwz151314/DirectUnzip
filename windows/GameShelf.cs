@@ -166,7 +166,7 @@ namespace DirectUnzip
             Dock=DockStyle.Fill;
             Font = new Font("Microsoft YaHei UI",9);
             AutoScaleMode=AutoScaleMode.Dpi;
-            BackColor = AppTheme.Canvas;
+            BackColor = Color.Transparent;
             ForeColor = AppTheme.Ink;
             string[] actions={"添加游戏","选择封面","打开目录","移出库","备份存档","恢复到新目录","运行环境","闪退诊断",
                 "保存文件清单","核对文件","自动识别存档","启动游戏","批量添加","设置启动程序","退出备份","重新识别"};
@@ -528,8 +528,16 @@ namespace DirectUnzip
                 using (var d=new OpenFileDialog { Filter="封面|*.png;*.jpg;*.jpeg" })
                 {
                     if (d.ShowDialog(this)!=DialogResult.OK) return;
-                    using (var pic=GameTools.Picture(d.FileName,256)) if (pic==null) throw new IOException("请选择本地小于 16 MiB 的图片。");
-                    covers[i]=d.FileName; RefreshShelf(true); SelectGame(i);
+                    using(var pic=GameTools.Picture(d.FileName,1280)) {
+                        if(pic==null)throw new IOException("请选择可读取的本地图片，大小不超过 16 MiB。");
+                        using(var crop=PictureCrop.Edit(this,pic,1f)) {
+                            if(crop==null)return;
+                            string key="Cover-"+Guid.NewGuid().ToString("N");
+                            PageArtwork.Store(PageArtwork.DirectoryPath,key,crop);
+                            covers[i]=PageArtwork.FileFor(PageArtwork.DirectoryPath,key);
+                            RefreshShelf(true); SelectGame(i);
+                        }
+                    }
                 }
             }
             else if (action==2)

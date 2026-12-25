@@ -86,7 +86,7 @@ namespace DirectUnzip
             Margin=Padding.Empty;
             Font = new Font("Microsoft YaHei UI", 9);
             ForeColor = AppTheme.Ink;
-            BackColor = AppTheme.Canvas;
+            BackColor = Color.Transparent;
             AutoScaleMode = AutoScaleMode.Inherit;
             destination.Text = output;
 

@@ -13,6 +13,17 @@ namespace DirectUnzip
         {
             readonly Timer frames=new Timer {Interval=15};
             readonly System.Diagnostics.Stopwatch elapsed=new System.Diagnostics.Stopwatch();
+            internal Image Wallpaper;
+            protected override void OnPaintBackground(PaintEventArgs e)
+            {
+                base.OnPaintBackground(e);
+                PaintWallpaper(e.Graphics,Wallpaper,ClientSize);
+            }
+            protected override void OnSizeChanged(EventArgs e)
+            {
+                base.OnSizeChanged(e);
+                if(Wallpaper!=null)Invalidate(true);
+            }
             internal PageHost()
             {
                 Margin=Padding.Empty;
@@ -83,7 +94,7 @@ namespace DirectUnzip
             var shellGrid=AppTheme.Grid(2,1);
             shellGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,158));
             shellGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-            var rail=Rows(85,52,52,52,52,52,52,0,52);
+            var rail=Rows(76,52,52,52,52,52,52,0,48,48);
             rail.BackColor=AppTheme.Surface;
             rail.Padding=new Padding(12,8,12,18);
             var brand=Title("  解读",16,AppTheme.Ink);
@@ -99,7 +110,8 @@ namespace DirectUnzip
                 navigation[i]=LinkButton(names[i],()=>Navigate(page));
                 rail.Controls.Add(navigation[i],0,i+1);
             }
-            rail.Controls.Add(LinkButton("图片与外观",SceneMenu),0,8);
+            rail.Controls.Add(LinkButton("更换背景",()=>ChooseArt("Wallpaper")),0,8);
+            rail.Controls.Add(LinkButton("图片与外观",SceneMenu),0,9);
             shellGrid.Controls.Add(rail,0,0);
             var viewport=new Panel {Dock=DockStyle.Fill,Margin=Padding.Empty,BackColor=AppTheme.Canvas};
             viewport.Controls.Add(pages);
@@ -189,6 +201,7 @@ namespace DirectUnzip
                 item.Click+=delegate {SelectScene(keys[id]);};
             }
             menu.Items.Add(new ToolStripSeparator());
+            AddArtMenu(menu,"窗口背景","Wallpaper");
             AddArtMenu(menu,"首页图片",PageArtwork.Home);
             AddArtMenu(menu,"游戏库图片",PageArtwork.Library);
             AddArtMenu(menu,"视频页图片","VideoScene");

@@ -70,34 +70,82 @@ final class PageArtwork {
         });
     }
 
-    // Run import and reset on the same worker as loading, in user action order.
+    // Save only a confirmed crop. Opening or cancelling the editor never touches existing artwork.
     void update(int slot,Uri source) {
+        if(source!=null) {
+            NightHeader header=(slot==0?home:library).get();
+            float ratio=header!=null && header.getWidth()>0 && header.getHeight()>0?
+                    (float)header.getWidth()/header.getHeight():(slot==0?1.55f:1.8f);
+            edit(source,ratio,(image)->{
+                write(files[slot],image);
+                display(slot,image,"已保存图片，不参与每日换图");
+            });
+            return;
+        }
         app.background(()->{
             AtomicFile file=files[slot];
-            try {
-                if(source==null) {
-                    file.delete();
-                    if(file.getBaseFile().exists())throw new IOException();
-                    if(slot==0)prefs.edit().putBoolean("homeSceneReset",true).apply();
-                    display(slot,null,"已恢复默认图片");
-                    return;
-                }
-                Bitmap image=shelf.read(source.toString(),1600);
-                if(image==null)throw new IOException();
-                FileOutputStream output=file.startWrite();
-                try {
-                    if(!image.compress(Bitmap.CompressFormat.PNG,100,output))throw new IOException();
-                    file.finishWrite(output);
-                } catch(IOException | RuntimeException e) {
-                    file.failWrite(output);
-                    throw e;
-                }
-                display(slot,image,"已保存图片，不参与每日换图");
-            } catch(IOException | RuntimeException e) {
-                app.runOnUiThread(()->{
-                    if(!app.isDestroyed())Toast.makeText(app,"无法更新图片，请检查文件和存储空间。",Toast.LENGTH_LONG).show();
-                });
-            }
+            file.delete();
+            if(file.getBaseFile().exists()){failed();return;}
+            if(slot==0)prefs.edit().putBoolean("homeSceneReset",true).apply();
+            display(slot,null,"已恢复默认图片");
+        });
+    }
+
+    private interface Save {void store(Bitmap image) throws IOException;}
+
+    private void failed() {
+        app.runOnUiThread(()->{
+            if(!app.isDestroyed())Toast.makeText(app,"无法更新图片，请检查文件和存储空间。",Toast.LENGTH_LONG).show();
+        });
+    }
+
+    private void edit(Uri uri,float aspect,Save save) {
+        app.background(()->{
+            Bitmap source=shelf.read(uri.toString(),1600);
+            if(source==null){failed();return;}
+            app.runOnUiThread(()->{
+                if(app.isDestroyed() || app.isFinishing())return;
+                PictureCrop.edit(app,source,aspect,r->app.background(()->{
+                    try {save.store(Bitmap.createBitmap(source,r.left,r.top,r.width(),r.height()));}
+                    catch(IOException | RuntimeException error){failed();}
+                }));
+            });
+        });
+    }
+
+    private static void write(AtomicFile file,Bitmap image) throws IOException {
+        FileOutputStream output=file.startWrite();
+        try {
+            if(!image.compress(Bitmap.CompressFormat.PNG,100,output))throw new IOException();
+            file.finishWrite(output);
+        } catch(IOException | RuntimeException e) {
+            file.failWrite(output);
+            throw e;
+        }
+    }
+
+    File local(String value) {
+        return value.matches("art-[a-f0-9-]{36}[.]png")?new File(app.getFilesDir(),value):null;
+    }
+
+    void forget(String key) {
+        File old=local(prefs.getString(key,""));
+        if(old!=null)new AtomicFile(old).delete();
+    }
+
+    void customize(String key,Uri uri,float aspect) {
+        edit(uri,aspect,image->{
+            String previous=prefs.getString(key,"");
+            String id=local(previous)!=null?previous:"art-"+java.util.UUID.randomUUID()+".png";
+            write(new AtomicFile(local(id)),image);
+            SharedPreferences.Editor change=prefs.edit().putString(key,id);
+            if("wall".equals(key))change.putBoolean("homeSceneReset",true);
+            change.apply();
+            app.runOnUiThread(()->{
+                if(app.isDestroyed() || app.isFinishing())return;
+                if("wall".equals(key))app.redraw();
+                else if(app.activeScreenIsHome())shelf.show();
+            });
         });
     }
 }

@@ -28,7 +28,7 @@ namespace DirectUnzip
             var page=MainForm.Rows(62,0,54,205);
             overview=page;
             page.Padding=new Padding(22,10,22,20);
-            page.BackColor=AppTheme.Canvas;
+            page.BackColor=Color.Transparent;
             var top=AppTheme.Grid(4,1);
             top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
             top.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,116));

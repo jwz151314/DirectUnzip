@@ -12,7 +12,8 @@ namespace DirectUnzip
 
         internal static string FileFor(string folder,string key)
         {
-            if(key!=Home && key!=Library)throw new ArgumentException("未知页面");
+            if(key!=Home && key!=Library && key!="VideoScene" && key!="BannerScene" && key!="Wallpaper" &&
+                !System.Text.RegularExpressions.Regex.IsMatch(key,@"\ACover-[a-f0-9]{32}\z"))throw new ArgumentException("未知页面");
             return Path.Combine(folder,key+".png");
         }
 
@@ -82,19 +83,43 @@ namespace DirectUnzip
             }
         }
 
+        float PictureAspect(string key)
+        {
+            if(key=="Wallpaper")return pages.Width/(float)Math.Max(1,pages.Height);
+            foreach(var panel in FindScenes(pages))
+                if(panel.Width>0 && panel.Height>0 && (panel.PageKey==key || (key=="VideoScene" && panel.VideoHeader)))
+                    return (float)panel.Width/panel.Height;
+            return key=="BannerScene" || key=="VideoScene" ? 10f : 2.6f;
+        }
+
+        static System.Collections.Generic.IEnumerable<ScenePanel> FindScenes(Control root)
+        {
+            foreach(Control child in root.Controls) {
+                if(child is ScenePanel)yield return (ScenePanel)child;
+                foreach(var nested in FindScenes(child))yield return nested;
+            }
+        }
+
         void SetArt(string key,string path)
         {
             try {
-                using(Image picture=GameTools.Picture(path,1600)) {
-                    if(path!="" && picture==null)throw new IOException("图片无法读取。请选择 16 MiB 以内、总像素不超过 3200 万的图片。");
-                    if(key==PageArtwork.Home || key==PageArtwork.Library) {
+                using(Image source=GameTools.Picture(path,1920)) {
+                    if(path!="" && source==null)throw new IOException("请选择可读取的图片，大小不超过 16 MiB、总像素不超过 3200 万。");
+                    using(var picture=source==null?null:PictureCrop.Edit(this,source,PictureAspect(key))) {
+                        if(source!=null && picture==null)return;
                         PageArtwork.Store(PageArtwork.DirectoryPath,key,picture);
-                        if(key==PageArtwork.Home && picture==null)GameTools.Set("HomeSceneReset","1");
-                        ReloadArt(this,key);
-                    } else {
-                        GameTools.Set(key,path);
-                        if(key=="BannerScene") {AppTheme.ReloadBanner();Invalidate(true);}
-                        else ReloadArt(this);
+                        if(key==PageArtwork.Home || key==PageArtwork.Library) {
+                            if(key==PageArtwork.Home && picture==null)GameTools.Set("HomeSceneReset","1");
+                            ReloadArt(this,key);
+                        } else {
+                            GameTools.Set(key,picture==null?"":PageArtwork.FileFor(PageArtwork.DirectoryPath,key));
+                            if(key=="BannerScene") {AppTheme.ReloadBanner();Invalidate(true);}
+                            else if(key=="Wallpaper") {
+                                GameTools.Set("HomeSceneReset","1");
+                                SetWallpaper();
+                            }
+                            else foreach(var panel in FindScenes(pages))if(panel.VideoHeader)panel.ReloadPicture();
+                        }
                     }
                 }
             } catch(Exception ex) { MessageBox.Show(this,ex.Message,"自定义图片"); }

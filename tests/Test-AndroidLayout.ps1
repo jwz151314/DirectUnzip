@@ -84,6 +84,7 @@ try {
     Save-Preview 'android-public.png'
     Tap-Label $screen '任务中心'
     $tasks=Find-Labels (Read-Screen) @('任务队列','当前进度','添加文件','设置','首页')
+    if($tasks.SelectSingleNode("//node[@text='暂停任务' or @text='取消任务']")){throw 'Idle task actions should be hidden'}
     Save-Preview 'android-tasks.png'
     Tap-Label $tasks '设置'
     $prefs=Find-Labels (Read-Screen) @('应用设置','主题颜色','背景与每日换图','游戏库')
@@ -128,9 +129,9 @@ try {
     Tap-Label $changed $reverse
     Tap-Label (Read-Screen) '视频封装'
     $dialog=Read-Screen
-    Assert-Labels $dialog @('视频封装','封装内容','选择保存位置')
+    Assert-Labels $dialog @('视频封装','封装内容','任务中心','首页','设置')
     Save-Preview 'android-video.png'
-    $dialog=Find-Labels $dialog @('选择文件','选择文件夹','分别生成视频','清空来源','封面视频','选择封面 MP4','输出设置','完成后自动校验','估算大小与时间')
+    $dialog=Find-Labels $dialog @('选择文件','选择文件夹','分别生成视频','清空来源','封面视频','选择封面 MP4','输出设置','完成后自动校验','估算大小与时间','选择保存位置')
     Invoke-Android shell input keyevent KEYCODE_BACK
     Assert-Labels (Read-Screen) @('首页','开始解压')
 } finally {

@@ -77,6 +77,39 @@ function Assert-PageArtwork($App) {
     }
 }
 
+function Assert-WallpaperAndCrop($App,$Form) {
+    $crop=$App.GetType('DirectUnzip.PictureCrop',$true).GetMethod('Crop',[Reflection.BindingFlags]'Static,NonPublic')
+    $r=$crop.Invoke($null,@(800,400,[single]1,[single]2,[single]2,[single]-1))
+    if($r.Width -ne 200 -or $r.Height -ne 200 -or $r.X -ne 600 -or $r.Y -ne 0){throw "Invalid crop $r"}
+    $r=$crop.Invoke($null,@(400,800,[single]2,[single]1,[single]0.5,[single]0.5))
+    if($r.Width -ne 400 -or $r.Height -ne 200 -or $r.Y -ne 300){throw 'Portrait crop not centered'}
+    $hostPanel=$Form.GetType().GetField('pages',$windowFlags).GetValue($Form)
+    $wall=$hostPanel.GetType().GetField('Wallpaper',$windowFlags)
+    $old=$wall.GetValue($hostPanel)
+    $paper=[Drawing.Bitmap]::new(80,60)
+    $brush=[Drawing.Graphics]::FromImage($paper)
+    $page=$Form.GetType().GetField('startPage',$windowFlags).GetValue($Form)
+    $screen=[Drawing.Bitmap]::new($page.Width,$page.Height)
+    try {
+        $wall.SetValue($hostPanel,$paper)
+        foreach($color in [Drawing.Color]::Red,[Drawing.Color]::Blue) {
+            $brush.Clear($color)
+            $hostPanel.Invalidate($true)
+            $page.DrawToBitmap($screen,$page.ClientRectangle)
+            $point=$screen.GetPixel(8,8)
+            if(($color.R -gt 0 -and $point.R -le $point.B) -or ($color.B -gt 0 -and $point.B -le $point.R)) {
+                throw "Page wallpaper is covered or stale ($point)"
+            }
+        }
+    } finally {
+        $wall.SetValue($hostPanel,$old)
+        $screen.Dispose()
+        $brush.Dispose()
+        $paper.Dispose()
+        $hostPanel.Invalidate($true)
+    }
+}
+
 function Assert-SceneRefresh($App, $Owner) {
     # Only inject local fixture paths. Do not change the user's wallpaper preferences.
     $type=$App.GetType('DirectUnzip.ScenePanel',$true)
@@ -510,9 +543,10 @@ try {
             foreach($source in 'art','photo'){
                 if($index.Invoke($null,@($source,2,$day)) -eq $index.Invoke($null,@($source,2,$day.AddDays(1)))){throw 'Scenes did not rotate'}
             }
-            Assert-ControlsFit $form @('首页','游戏库','视频封装','任务中心','图片与外观','更换图片','拖入文件，开始解压','批量解压','最近使用')
+            Assert-ControlsFit $form @('首页','游戏库','视频封装','任务中心','更换背景','图片与外观','更换图片','拖入文件，开始解压','批量解压','最近使用')
             Save-Preview $form 'windows-start.png'
             Assert-PageArtwork $app
+            Assert-WallpaperAndCrop $app $form
             Assert-SceneRefresh $app $form
             $nav=$formType.GetField('navigation',$windowFlags).GetValue($form)
             $nav[3].PerformClick()

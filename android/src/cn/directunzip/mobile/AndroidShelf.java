@@ -18,6 +18,7 @@ final class AndroidShelf {
     final PageArtwork pictures;
     private final SharedPreferences prefs;
     private Uri selected, source;
+    private float coverAspect=1.2f;
     private boolean restore;
     private SaveSearch.Folder detected;
 
@@ -38,6 +39,12 @@ final class AndroidShelf {
     // Restrict bitmap decoding to sampled, locally granted content.
     Bitmap read(String value, int limit) {
         if (value.isEmpty()) return null;
+        File local=pictures.local(value);
+        if(local!=null) {
+            try(InputStream data=new android.util.AtomicFile(local).openRead()){
+                return BitmapFactory.decodeStream(data);
+            } catch(IOException | RuntimeException e){return null;}
+        }
         Uri uri=Uri.parse(value);
         if (!"content".equals(uri.getScheme())) return null;
         BitmapFactory.Options opts=new BitmapFactory.Options();
@@ -268,6 +275,7 @@ final class AndroidShelf {
                     android.content.res.ColorStateList.valueOf(0x5091b3bd),null,app.shape(Color.WHITE,10,0)));
             title.setOnClickListener(v -> {
                 selected=game;
+                if(art.getHeight()>0 && art.getWidth()>0)coverAspect=art.getWidth()/(float)art.getHeight();
                 if(InstalledGames.isApp(game)) {manageInstalled(game);return;}
                 new AlertDialog.Builder(app).setTitle("游戏管理").setItems(
                         new String[]{"打开游戏目录","选择封面","移出资源库（保留文件）","保存文件清单","核对文件","自动识别存档","关联已安装游戏","结束游玩时备份","重新识别启动程序","自定义名称"},(d,i)->{
@@ -332,6 +340,7 @@ final class AndroidShelf {
         }
         Set<String> list=games();
         list.remove(key);
+        pictures.forget("art:"+key);
         SharedPreferences.Editor edit=prefs.edit().putStringSet("games",list);
         for(String prefix:new String[]{"art:","game:","alias:","played:","auto:","scope:","app:","entry:"})
             edit.remove(prefix+key);
@@ -815,7 +824,7 @@ final class AndroidShelf {
         LinearLayout art=app.section(body,"背景与每日换图");
         String mode=prefs.getString("dailyScene","");
         app.actions(art,app.action("选择背景图片",()->pick(WALL,true),false),
-                app.action("清除背景",()->{prefs.edit().remove("wall").apply();app.redraw();},false));
+                app.action("清除背景",()->{pictures.forget("wall");prefs.edit().remove("wall").apply();app.redraw();},false));
         app.actions(art,app.action("内置手绘 · 不联网",()->app.selectScene(""),mode.isEmpty()));
         app.actions(art,app.action("每日手绘 · 彩 雅介",()->app.selectScene("art"),mode.equals("art")));
         app.actions(art,app.action("每日实景 · 维基共享资源",()->app.selectScene("photo"),mode.equals("photo")));
@@ -889,8 +898,8 @@ final class AndroidShelf {
                     return;
                 }
                 identify(uri,true,request==PLAY_FOLDER); break;
-            case COVER: if (selected!=null) prefs.edit().putString("art:"+selected,uri.toString()).apply(); show(); break;
-            case WALL: prefs.edit().putString("wall",uri.toString()).apply(); app.redraw(); break;
+            case COVER: if(selected!=null)pictures.customize("art:"+selected,uri,coverAspect); break;
+            case WALL: pictures.customize("wall",uri,app.wallpaperAspect()); break;
             case SEARCH: findSaves(uri); break;
             case BACKUP: case RESTORE:
                 detected=null; source=uri; restore=request==RESTORE; pick(TARGET,false); break;

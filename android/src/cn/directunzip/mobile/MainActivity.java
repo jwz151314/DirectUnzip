@@ -124,7 +124,9 @@ public final class MainActivity extends Activity {
     private Runnable afterFolder;
     private TextView packInputLabel, packVideoLabel, packError;
     private EditText packCode;
-    private AlertDialog packDialog;
+    private boolean videoDraft,draftSeparate,draftVerify,draftResume;
+    private int draftSplit,videoScroll;
+    private Uri seededSource;
     private BatchDialog batch;
 
     interface Work { Runnable perform(Job job) throws Exception; }
@@ -270,9 +272,27 @@ public final class MainActivity extends Activity {
     private ProgressBar taskProgress;
 
     // Drop the views when leaving. The queue and the active job outlive their page.
+    boolean activeScreenIsHome() {return homeTab.isSelected();}
+    float wallpaperAspect() {
+        if(stage.getHeight()>0 && stage.getWidth()>0)return stage.getWidth()/(float)stage.getHeight();
+        android.util.DisplayMetrics metrics=getResources().getDisplayMetrics();
+        return metrics.widthPixels/(float)Math.max(1,metrics.heightPixels);
+    }
+
     private boolean leaveUtility() {
         if(utility==null)return false;
         ScrollView old=utility;
+        if(pack.isSelected()) {
+            pack.setSelected(false);
+            videoScroll=old.getScrollY();
+            draftSeparate=separate.isChecked();
+            draftVerify=autoVerify.isChecked();
+            draftResume=packResume.isChecked();
+            draftSplit=splitSize.getSelectedItemPosition();
+            packCode.setText("");
+            if(movieArt!=null)scenes.unbind(movieArt);
+            movieArt=null;
+        }
         utility=null;
         utilityBody=null;
         utilityStatus=null;
@@ -348,7 +368,12 @@ public final class MainActivity extends Activity {
         utilityStatus.setTextColor(status.getCurrentTextColor());
         taskProgress.setIndeterminate(progress.isIndeterminate());
         taskProgress.setProgress(progress.getProgress());
-        boolean canStop=active!=null && !active.cancelled;
+        boolean busy=active!=null;
+        taskProgress.setVisibility(busy?View.VISIBLE:View.GONE);
+        ((View)taskPause.getParent()).setVisibility(busy?View.VISIBLE:View.GONE);
+        taskPause.setVisibility(busy && active.foreground?View.VISIBLE:View.GONE);
+        taskStop.setVisibility(busy?View.VISIBLE:View.GONE);
+        boolean canStop=busy && !active.cancelled;
         taskPause.setEnabled(canStop && active.foreground);
         taskPause.setText(active!=null && active.paused?"继续任务":"暂停任务");
         taskStop.setEnabled(canStop);
@@ -989,6 +1014,7 @@ public final class MainActivity extends Activity {
             shelf.pictures.update(request-PageArtwork.PICK_HOME,uri);
             return;
         }
+        if(request==41 || request==42) {shelf.result(request,uri);return;}
         if (request != SAVE_VIDEO) {
             try { getContentResolver().takePersistableUriPermission(uri,
                     data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION)); }
@@ -1485,7 +1511,11 @@ public final class MainActivity extends Activity {
     }
 
     private void packaging() {
-        if (selected != null) {
+        if(pack.isSelected() || active!=null)return;
+        shelf.hide();
+        leaveUtility();
+        if (selected != null && !selected.equals(seededSource)) {
+            seededSource=selected;
             boolean videoSelected = archive != null ? archive.mp4 : selectedLabel.toLowerCase(Locale.ROOT).endsWith(".mp4");
             if (packInputs.isEmpty() && !videoSelected) packInputs.put(selected, false);
             if (packVideo == null && videoSelected) packVideo = selected;
@@ -1493,6 +1523,7 @@ public final class MainActivity extends Activity {
         LinearLayout fields = column();
         fields.setPadding(dp(14),dp(6),dp(14),dp(8));
         LinearLayout body=fields;
+        body.addView(heading("视频封装",23,INK),spaced(10));
         fields=section(body,"封装内容");
         Button input = button("选择文件", false);
         Button inputFolder = button("选择文件夹", false);
@@ -1544,17 +1575,19 @@ public final class MainActivity extends Activity {
             startActivityForResult(picker, PACK_FOLDER);
         });
         cover.setOnClickListener(view -> openFile(PACK_VIDEO));
-        ScrollView form = new ScrollView(this);
+        if(videoDraft) {
+            separate.setChecked(draftSeparate);
+            autoVerify.setChecked(draftVerify);
+            packResume.setChecked(draftResume);
+            splitSize.setSelection(draftSplit);
+        }
+        videoDraft=true;
+        ScrollView form=page();
         form.addView(body);
-        packDialog=new AlertDialog.Builder(this).setTitle("视频封装").setView(form)
-                .setNegativeButton("返回",null).setPositiveButton("选择保存位置",null).create();
-        packDialog.setOnDismissListener(d->{
-            form.animate().cancel();
-            packCode.setText("");
-            if(movieArt!=null)scenes.unbind(movieArt);
-            movieArt=null;
-        });
-        packDialog.setOnShowListener(ignored -> packDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+        utility=form;
+        Button save=button("选择保存位置",true);
+        body.addView(save,spaced(12));
+        save.setOnClickListener(view -> {
             try {
                 if (packInputs.isEmpty() || packVideo == null) throw new IOException("请选择文件或文件夹，以及封面 MP4。");
                 String entered = packCode.getText().toString();
@@ -1576,15 +1609,14 @@ public final class MainActivity extends Activity {
             intent.putExtra(Intent.EXTRA_TITLE, name);
             intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivityForResult(intent, SAVE_VIDEO);
-        }));
-        packDialog.show();
-        Window window=packDialog.getWindow();
-        if(window!=null) {
-            window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(CANVAS));
-            window.setLayout(-1,-1);
-            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        }
+        });
+        home.animate().cancel();
+        home.setVisibility(View.GONE);
+        homeTab.setSelected(false);
+        pack.setSelected(true);
+        stage.addView(form,stage.indexOfChild(overlay),new FrameLayout.LayoutParams(-1,-1));
         reveal(form);
+        if(videoScroll>0)form.post(()->{if(form==utility)form.scrollTo(0,videoScroll);});
     }
 
     private List<VideoEngine.SourceEntry> sources(Uri source, Uri output, Job task) throws IOException {
@@ -1606,7 +1638,8 @@ public final class MainActivity extends Activity {
         int[] savedParts = { 0 }, partErrors = { 0 }, unverified = { 0 };
         String secret = videoCode;
         videoCode = null;
-        if (packDialog != null) { packCode.setText(""); packDialog.dismiss(); }
+        if(packCode!=null)packCode.setText("");
+        showTasks();
         if (packInputs.isEmpty() || packVideo == null || secret == null) {
             setStatus("封装会话已结束，请重新选择文件。", true);
             return;

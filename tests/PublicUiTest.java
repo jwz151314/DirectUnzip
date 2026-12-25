@@ -179,14 +179,22 @@ public class PublicUiTest {
         assertEquals("retained",app.code.getText().toString());
         find("视频封装").performClick();
         ((EditText)field("packCode")).setText("fixture");
-        dialog().dismiss();
+        assertTrue(((Button)field("pack")).isSelected());
+        assertNull(ShadowAlertDialog.getLatestAlertDialog());
+        find("分别生成视频").performClick();
+        find("任务中心").performClick();
+        assertFalse(find("视频封装").isSelected());
         idle();
         assertNull(field("movieArt"));
         assertEquals("",((EditText)field("packCode")).getText().toString());
+        find("视频封装").performClick();
+        assertTrue(((CheckBox)find("分别生成视频")).isChecked());
+        app.onBackPressed();
+        assertTrue(find("首页").isSelected());
         assertTrue(find("首页").isShown());
     }
 
-    @Test public void home() {
+    @Test public void home() throws Exception {
         assertEquals("cn.directunzip.publicapp",app.getPackageName());
         app.code.setText("kept");
         assertTrue(find("游戏库").performClick());
@@ -200,11 +208,12 @@ public class PublicUiTest {
                 "自动识别存档","备份存档","恢复存档到新目录","恢复可读文件 · ZIP / MP4","背景与每日换图"})
             assertTrue(name,find(name).isShown());
         assertTrue(find("视频封装").performClick());
-        AlertDialog video=ShadowAlertDialog.getLatestAlertDialog();
-        assertTrue(((CheckBox)search(video.getWindow().getDecorView(),"完成后自动校验")).isChecked());
-        assertFalse(((CheckBox)search(video.getWindow().getDecorView(),"断点续传（关闭更快，中断后需重来）")).isChecked());
-        assertNotNull(search(video.getWindow().getDecorView(),"估算大小与时间"));
-        video.dismiss();
+        assertTrue(((Button)field("pack")).isSelected());
+        assertTrue(((CheckBox)find("完成后自动校验")).isChecked());
+        assertFalse(((CheckBox)find("断点续传（关闭更快，中断后需重来）")).isChecked());
+        assertTrue(find("估算大小与时间").isShown());
+        assertTrue(find("选择保存位置").isShown());
+        app.onBackPressed();
     }
     @Test public void sceneOptInAndSourceIsolation() throws Exception {
         assertEquals("",prefs.getString("dailyScene",""));
@@ -452,17 +461,18 @@ public class PublicUiTest {
         java.nio.file.Files.write(file("readme.txt").toPath(),payload);
         file("movie.mp4").createNewFile();
         find("视频封装").performClick();
-        AlertDialog dlg=ShadowAlertDialog.getLatestAlertDialog();
+        assertTrue(find("首页").isShown());
         pick(3,doc("readme.txt"));pick(4,doc("cover.mp4"));
-        search(dlg.getWindow().getDecorView(),"估算大小与时间").performClick();
+        find("估算大小与时间").performClick();
         idle();
         AlertDialog estimate=ShadowAlertDialog.getLatestAlertDialog();
         String summary=Shadows.shadowOf(estimate).getMessage().toString();
         assertTrue(summary,summary.contains("成品约"));
         estimate.dismiss();
         ((EditText)field("packCode")).setText("test-only");
-        dlg.getButton(-1).performClick();
+        find("选择保存位置").performClick();
         pick(5,doc("movie.mp4"));
+        assertTrue(find("任务中心").isSelected());
         idle();
         AlertDialog result=ShadowAlertDialog.getLatestAlertDialog();
         String msg=Shadows.shadowOf(result).getMessage().toString();
@@ -1462,7 +1472,7 @@ public class PublicUiTest {
         search(app.getWindow().getDecorView(),"game").performClick();
         Shadows.shadowOf(dialog()).clickOnItem(index);
     }
-    private void choosePagePicture(View header,int code,String name,int width) throws Exception {
+    private int choosePagePicture(View header,int code,String name,int width) throws Exception {
         TextView change=search(header,"更换图片");
         assertNotNull(change);
         assertTrue(change.performClick());
@@ -1474,9 +1484,12 @@ public class PublicUiTest {
         try(FileOutputStream image=new FileOutputStream(file(name))) {
             assertTrue(pic.compress(android.graphics.Bitmap.CompressFormat.PNG,100,image));
         }
-        pick(code,doc(name));idle();
+        float ratio=header.getWidth()>0 && header.getHeight()>0?(float)header.getWidth()/header.getHeight():(code==52?1.55f:1.8f);
+        int cropped=Math.min(width,Math.round(18*ratio));
+        pick(code,doc(name));idle();applyCrop();
         assertTrue(file(name).delete());
-        assertEquals(width,headerImage(header).getWidth());
+        assertEquals(cropped,headerImage(header).getWidth());
+        return cropped;
     }
 
     private android.graphics.Bitmap headerImage(View header) throws Exception {
@@ -1487,28 +1500,79 @@ public class PublicUiTest {
 
     @Test public void pagePicturesPersistAndResetIndependently() throws Exception {
         File home=new File(app.getFilesDir(),"home-scene.png"),library=new File(app.getFilesDir(),"library-scene.png");
-        choosePagePicture((View)find("开始解压").getParent(),52,"home.png",24);
+        int homeWidth=choosePagePicture((View)find("开始解压").getParent(),52,"home.png",24);
         assertTrue(home.isFile());
         find("游戏库").performClick();idle();
         View banner=(View)find("游戏资源库").getParent().getParent();
-        choosePagePicture(banner,53,"shelf.png",36);
+        int libraryWidth=choosePagePicture(banner,53,"shelf.png",36);
         byte[] copy=java.nio.file.Files.readAllBytes(library.toPath());
         pick(53,Uri.parse("file:///invalid"));idle();
         assertArrayEquals(copy,java.nio.file.Files.readAllBytes(library.toPath()));
         find("首页").performClick();
         app.redraw();idle();
         View top=(View)find("开始解压").getParent();
-        assertEquals(24,headerImage(top).getWidth());
+        assertEquals(homeWidth,headerImage(top).getWidth());
         search(top,"更换图片").performClick();
         Shadows.shadowOf(dialog()).clickOnItem(1);idle();
         assertFalse(home.exists());
         assertTrue(library.exists());
         find("游戏库").performClick();idle();
         banner=(View)find("游戏资源库").getParent().getParent();
-        assertEquals(36,headerImage(banner).getWidth());
+        assertEquals(libraryWidth,headerImage(banner).getWidth());
         search(banner,"更换图片").performClick();
         Shadows.shadowOf(dialog()).clickOnItem(1);idle();
         assertFalse(library.exists());
+    }
+
+    private void applyCrop() throws Exception {
+        assertTrue(dialog().isShowing());
+        assertEquals("应用图片",dialog().getButton(-1).getText().toString());
+        dialog().getButton(-1).performClick();
+        idle();
+        idle();
+    }
+
+    @Test public void adjustmentBoundsAndCancellation() throws Exception {
+        assertEquals(new android.graphics.Rect(600,0,800,200),PictureCrop.crop(800,400,1f,2f,4f,-1f));
+        assertEquals(new android.graphics.Rect(0,300,400,500),PictureCrop.crop(400,800,2f,1f,.5f,.5f));
+        android.graphics.Bitmap pic=android.graphics.Bitmap.createBitmap(240,180,android.graphics.Bitmap.Config.ARGB_8888);
+        try(FileOutputStream image=new FileOutputStream(file("crop.png"))) {
+            assertTrue(pic.compress(android.graphics.Bitmap.CompressFormat.PNG,100,image));
+        }
+        pick(42,doc("crop.png"));idle();
+        dialog().getButton(-2).performClick();idle();
+        assertFalse(prefs.contains("wall"));
+        pick(42,doc("crop.png"));idle();
+        applyCrop();
+        String kept=prefs.getString("wall","");
+        assertTrue(new File(app.getFilesDir(),kept).isFile());
+        pick(42,doc("crop.png"));idle();
+        dialog().getButton(-2).performClick();idle();
+        assertEquals(kept,prefs.getString("wall",""));
+        assertTrue(file("crop.png").delete());
+        app.redraw();idle();
+        FrameLayout container=(FrameLayout)field("stage");
+        assertNotNull(((ImageView)container.getChildAt(0)).getDrawable());
+    }
+
+    @Test public void taskButtonsAreHiddenWhenIdle() throws Exception {
+        find("任务中心").performClick();
+        assertFalse(find("暂停任务").isShown());
+        assertFalse(find("取消任务").isShown());
+        assertFalse(((View)field("taskProgress")).isShown());
+        app.beginTransfer("控制测试",task->{
+            for(int n=0;n<200;n++){ task.check();Thread.sleep(5); }
+            return ()->{};
+        });
+        assertTrue(find("暂停任务").isShown());
+        assertTrue(find("取消任务").isShown());
+        find("暂停任务").performClick();
+        assertTrue(find("继续任务").isShown());
+        find("取消任务").performClick();
+        idle();
+        assertTrue(status().getText().toString().contains("已取消"));
+        assertFalse(find("暂停任务").isShown());
+        assertFalse(find("取消任务").isShown());
     }
 
     @Test public void imagesAndIndex() throws Exception {
@@ -1518,14 +1582,15 @@ public class PublicUiTest {
         try(FileOutputStream image=new FileOutputStream(file("sample.png"))) {
             assertTrue(pic.compress(android.graphics.Bitmap.CompressFormat.PNG,100,image));
         }
-        pick(42,doc("sample.png"));idle();
+        pick(42,doc("sample.png"));idle();applyCrop();
         FrameLayout container=(FrameLayout)field("stage");
         assertTrue(container.getChildAt(0) instanceof ImageView);
         assertNotNull(((ImageView)container.getChildAt(0)).getDrawable());
         pick(40,tree("game"));idle();
-        gameAction(1);pick(41,doc("sample.png"));idle();
+        gameAction(1);pick(41,doc("sample.png"));idle();applyCrop();
         ViewGroup row=(ViewGroup)search(app.getWindow().getDecorView(),"game").getParent();
-        assertEquals(24,((ImageView)row.getChildAt(0)).getDrawable().getIntrinsicWidth());
+        assertTrue(((ImageView)row.getChildAt(0)).getDrawable().getIntrinsicWidth()>0);
+        assertTrue(prefs.getString("art:"+tree("game"),"").startsWith("art-"));
         gameAction(3);
         dialog().getButton(-1).performClick();idle();
         assertTrue(status().getText().toString(),Shadows.shadowOf(dialog()).getMessage().toString().contains("已保存 1"));
