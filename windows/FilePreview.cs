@@ -11,13 +11,13 @@ namespace DirectUnzip
 {
     internal static class FilePreview
     {
-        internal static bool Picture(string name) { return Regex.IsMatch(name, @"\.(png|jpe?g)\z", RegexOptions.IgnoreCase); }
+        internal static bool Picture(string name) { return Regex.IsMatch(name, @"\.(png|jpe?g|webp)\z", RegexOptions.IgnoreCase); }
 
         internal static void Check(string name, long size)
         {
             bool picture = Picture(name);
             if (!picture && !Regex.IsMatch(name, @"\.(txt|md|log|ini|csv|json)\z", RegexOptions.IgnoreCase))
-                throw new InvalidDataException("可预览 TXT、MD、LOG、INI、CSV、JSON 文本和 PNG、JPEG 图片。");
+                throw new InvalidDataException("可预览 TXT、MD、LOG、INI、CSV、JSON 文本和 PNG、JPEG、WebP 图片。");
             if (size < 0 || size > (picture ? 8 : 1) * 1048576)
                 throw new InvalidDataException("预览上限为文本 1 MiB、图片 8 MiB。");
         }
@@ -80,9 +80,12 @@ namespace DirectUnzip
                         var bytes = await Task.Run(() => ArchiveReader.Preview(source, member, code, stop.Token));
                         if (Picture(member))
                         {
-                            CheckPicture(bytes);
-                            using (var stream = new MemoryStream(bytes))
-                            using (var image = Image.FromStream(stream, false, true)) bitmap = new Bitmap(image);
+                            if(WebPicture.Matches(bytes))bitmap=WebPicture.Read(bytes,12000000,2048);
+                            else {
+                                CheckPicture(bytes);
+                                using (var stream = new MemoryStream(bytes))
+                                using (var image = Image.FromStream(stream, false, true)) bitmap = new Bitmap(image);
+                            }
                             var box = new PictureBox { Image = bitmap, SizeMode = PictureBoxSizeMode.Zoom, Dock = DockStyle.Fill };
                             dialog.Controls.Add(box);
                             box.BringToFront();

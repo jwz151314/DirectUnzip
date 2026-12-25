@@ -10,6 +10,13 @@ namespace DirectUnzip
         internal const string Home="HomeScene", Library="LibraryScene";
         internal static readonly string DirectoryPath=Path.Combine(PublicTransfers.Home,"PageArtwork");
 
+        internal static string ReadError(string path)
+        {
+            const string hint="请选择可读取的本地图片，大小不超过 16 MiB、总像素不超过 3200 万。";
+            return path.EndsWith(".webp",StringComparison.OrdinalIgnoreCase)?
+                hint+" 如果 WebP 文件完好，请检查系统是否安装了 WebP 图像扩展。":hint;
+        }
+
         internal static string FileFor(string folder,string key)
         {
             if(key!=Home && key!=Library && key!="VideoScene" && key!="BannerScene" && key!="Wallpaper" &&
@@ -78,7 +85,7 @@ namespace DirectUnzip
 
         void ChooseArt(string key)
         {
-            using(var dialog=new OpenFileDialog {Filter="图片|*.jpg;*.jpeg;*.png;*.bmp;*.gif"}) {
+            using(var dialog=new OpenFileDialog {Filter="图片|*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.webp"}) {
                 if(dialog.ShowDialog(this)==DialogResult.OK)SetArt(key,dialog.FileName);
             }
         }
@@ -104,7 +111,7 @@ namespace DirectUnzip
         {
             try {
                 using(Image source=GameTools.Picture(path,1920)) {
-                    if(path!="" && source==null)throw new IOException("请选择可读取的图片，大小不超过 16 MiB、总像素不超过 3200 万。");
+                    if(path!="" && source==null)throw new IOException(PageArtwork.ReadError(path));
                     using(var picture=source==null?null:PictureCrop.Edit(this,source,PictureAspect(key))) {
                         if(source!=null && picture==null)return;
                         PageArtwork.Store(PageArtwork.DirectoryPath,key,picture);

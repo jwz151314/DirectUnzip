@@ -24,7 +24,7 @@ final class FilePreview implements ArchiveEngine.OutputTree {
     }
 
     static boolean picture(String name) {
-        return name.toLowerCase(Locale.ROOT).matches(".*\\.(png|jpe?g)");
+        return name.toLowerCase(Locale.ROOT).matches(".*\\.(png|jpe?g|webp)");
     }
 
     static boolean supported(String name) {

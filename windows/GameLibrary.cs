@@ -20,7 +20,7 @@ namespace DirectUnzip
         internal static string Cover(string root)
         {
             foreach (string stem in new[]{"cover","folder","poster","title","icon"})
-                foreach (string ext in new[]{".png",".jpg",".jpeg"}) {
+                foreach (string ext in new[]{".png",".jpg",".jpeg",".webp"}) {
                     string path=Path.Combine(root,stem+ext);
                     if (File.Exists(path) && (File.GetAttributes(path)&FileAttributes.ReparsePoint)==0) return path;
                 }

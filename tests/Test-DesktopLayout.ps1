@@ -77,7 +77,73 @@ function Assert-PageArtwork($App) {
     }
 }
 
+function Assert-SelectionAndWebP($App) {
+    $staticFlags=[Reflection.BindingFlags]'Static,NonPublic'
+    $web=$App.GetType('DirectUnzip.WebPicture',$true)
+    $bytes=[Convert]::FromBase64String('UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA')
+    if(!$web.GetMethod('Matches',$staticFlags).Invoke($null,(,$bytes))){throw 'WebP header rejected'}
+    if($web.GetMethod('Matches',$staticFlags).Invoke($null,(,[byte[]]@(1,2)))){throw 'Invalid WebP accepted'}
+    $picture=$App.GetType('DirectUnzip.FilePreview',$true).GetMethod('Picture',$staticFlags)
+    if(!$picture.Invoke($null,@('封面.WeBp')) -or $picture.Invoke($null,@('cover.webp.exe'))){throw 'WebP preview extension mismatch'}
+    try {
+        $decoded=$web.GetMethod('Read',$staticFlags).Invoke($null,@($bytes,12000000,2048))
+        if($decoded.Width -ne 1 -or $decoded.Height -ne 1){throw 'WebP decode mismatch'}
+        $decoded.Dispose()
+    } catch {
+        if(!($_.Exception.GetBaseException() -is [NotSupportedException])){throw}
+        Write-Warning 'Windows WebP codec unavailable on this test host.'
+    }
+    $pic=[Drawing.Bitmap]::new(400,800)
+    $g=[Drawing.Graphics]::FromImage($pic)
+    $g.Clear([Drawing.Color]::Red)
+    $g.FillRectangle([Drawing.Brushes]::Blue,0,400,400,400)
+    $g.Dispose()
+    $type=$App.GetType('DirectUnzip.PictureCrop',$true)
+    $widget=$type.GetConstructors($windowFlags)[0].Invoke(@($pic,[single]2))
+    $widget.Size=[Drawing.Size]::new(600,860)
+    $widget.CreateControl()
+    $src=$type.GetProperty('Source',$windowFlags)
+    $frame=$type.GetProperty('Frame',$windowFlags)
+    function Invoke-SelectionDrag([int]$x1,[int]$y1,[int]$x2,[int]$y2) {
+        foreach($action in 'OnMouseDown','OnMouseMove','OnMouseUp'){
+            $x=if($action -eq 'OnMouseDown'){$x1}else{$x2}
+            $y=if($action -eq 'OnMouseDown'){$y1}else{$y2}
+            $arg=[Windows.Forms.MouseEventArgs]::new([Windows.Forms.MouseButtons]::Left,1,$x,$y,0)
+            $type.GetMethod($action,$windowFlags).Invoke($widget,@($arg))
+        }
+    }
+    try {
+        Invoke-SelectionDrag 300 430 300 340
+        $initial=$src.GetValue($widget)
+        if($initial.Top -ge 250){throw 'Selection did not move'}
+        $f=$frame.GetValue($widget)
+        Invoke-SelectionDrag $f.Right $f.Bottom ($f.Left+$f.Width/2) ($f.Top+$f.Height/2)
+        $r=$src.GetValue($widget)
+        if([Math]::Abs($r.Width-200) -gt 2 -or [Math]::Abs($r.Top-$initial.Top) -gt 1){throw "Corner resize moved anchor $r"}
+        Invoke-SelectionDrag 130 600 330 700
+        if($src.GetValue($widget).Top -lt 500){throw 'Drawing a new selection failed'}
+        $type.GetMethod('Center',$windowFlags).Invoke($widget,@($true))
+        $out=$type.GetMethod('Result',$windowFlags).Invoke($widget,$null)
+        try {
+            if($out.Width -ne 1600 -or $out.Height -ne 800 -or $out.GetPixel(800,20).R -lt 245 -or
+               $out.GetPixel(800,780).B -lt 245 -or $out.GetPixel(40,20).R -gt 175){throw 'Fit or backdrop mismatch'}
+        } finally {$out.Dispose()}
+        Invoke-SelectionDrag 300 430 330 430
+        if($src.GetValue($widget).Left -ge -600){throw 'Zoomed out image moved against the pointer'}
+        $type.GetMethod('SetZoom',$windowFlags).Invoke($widget,@(1))
+        $out=$type.GetMethod('Result',$windowFlags).Invoke($widget,$null)
+        try {
+            if($out.Width -ne 1920 -or $out.Height -ne 960 -or $src.GetValue($widget).Width -ne 8000){throw 'Minimum zoom not bounded'}
+        } finally {$out.Dispose()}
+        $type.GetMethod('SetZoom',$windowFlags).Invoke($widget,@(900))
+        if($src.GetValue($widget).Width -ne 50){throw 'Maximum zoom not bounded'}
+        $type.GetMethod('Center',$windowFlags).Invoke($widget,@($false))
+        if($src.GetValue($widget).Top -ne 300){throw 'Center reset failed'}
+    } finally {$widget.Dispose();$pic.Dispose()}
+}
+
 function Assert-WallpaperAndCrop($App,$Form) {
+    Assert-SelectionAndWebP $App
     $crop=$App.GetType('DirectUnzip.PictureCrop',$true).GetMethod('Crop',[Reflection.BindingFlags]'Static,NonPublic')
     $r=$crop.Invoke($null,@(800,400,[single]1,[single]2,[single]2,[single]-1))
     if($r.Width -ne 200 -or $r.Height -ne 200 -or $r.X -ne 600 -or $r.Y -ne 0){throw "Invalid crop $r"}

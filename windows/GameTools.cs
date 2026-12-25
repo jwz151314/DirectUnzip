@@ -27,6 +27,8 @@ namespace DirectUnzip
             {
                 if (string.IsNullOrEmpty(path) || !Path.IsPathRooted(path) || path.StartsWith(@"\\") ||
                     !File.Exists(path) || new FileInfo(path).Length > 16777216) return null;
+                if (string.Equals(Path.GetExtension(path),".webp",StringComparison.OrdinalIgnoreCase))
+                    return WebPicture.Read(File.ReadAllBytes(path),32000000,max);
                 using (var image = Image.FromFile(path))
                 {
                     if ((long)image.Width * image.Height > 32000000) return null;

@@ -525,11 +525,11 @@ namespace DirectUnzip
             }
             else if (action==1)
             {
-                using (var d=new OpenFileDialog { Filter="封面|*.png;*.jpg;*.jpeg" })
+                using (var d=new OpenFileDialog { Filter="封面|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif" })
                 {
                     if (d.ShowDialog(this)!=DialogResult.OK) return;
                     using(var pic=GameTools.Picture(d.FileName,1280)) {
-                        if(pic==null)throw new IOException("请选择可读取的本地图片，大小不超过 16 MiB。");
+                        if(pic==null)throw new IOException(PageArtwork.ReadError(d.FileName));
                         using(var crop=PictureCrop.Edit(this,pic,1f)) {
                             if(crop==null)return;
                             string key="Cover-"+Guid.NewGuid().ToString("N");

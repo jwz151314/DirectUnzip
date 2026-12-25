@@ -1532,9 +1532,60 @@ public class PublicUiTest {
         idle();
     }
 
+    private static void cropDrag(PictureCrop crop,float x,float y,float endX,float endY) {
+        for(int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_MOVE,MotionEvent.ACTION_UP}) {
+            boolean down=action==MotionEvent.ACTION_DOWN;
+            MotionEvent e=MotionEvent.obtain(0,down?0:25,action,down?x:endX,down?y:endY,0);
+            try {assertTrue(crop.onTouchEvent(e));} finally {e.recycle();}
+        }
+    }
+
+    @Test public void selectionCanMoveResizeAndIncludeTheWholePicture() {
+        android.graphics.Bitmap b=android.graphics.Bitmap.createBitmap(400,800,android.graphics.Bitmap.Config.ARGB_8888);
+        PictureCrop crop=new PictureCrop(app,b,2f);
+        crop.layout(0,0,600,860);
+        android.graphics.RectF f=crop.frame();
+        cropDrag(crop,f.centerX(),f.centerY(),f.centerX(),f.centerY()-70);
+        assertTrue(crop.region().top<250);
+        f=crop.frame();
+        float left=crop.region().left,top=crop.region().top;
+        cropDrag(crop,f.right,f.bottom,f.centerX(),f.centerY());
+        assertEquals(200,crop.region().width(),.1f);
+        assertEquals(top,crop.region().top,.1f);
+        assertEquals(left,crop.region().left,.1f);
+        f=crop.frame();
+        cropDrag(crop,f.left,f.bottom+90,f.right,f.bottom+90+f.height());
+        assertTrue(crop.region().top>top+100);
+        crop.center(true);
+        assertEquals(new android.graphics.RectF(-600,0,1000,800),crop.region());
+        f=crop.frame();
+        cropDrag(crop,f.centerX(),f.centerY(),f.centerX()+30,f.centerY());
+        assertTrue(crop.region().left < -600);
+        crop.setZoom(1);
+        assertEquals(8000,crop.region().width(),.1f);
+        android.graphics.Bitmap saved=PictureCrop.result(b,crop.region());
+        assertEquals(1600,saved.getWidth());
+        assertEquals(800,saved.getHeight());
+        crop.setZoom(900);
+        assertEquals(50,crop.region().width(),.1f);
+        crop.center(false);
+        assertEquals(new android.graphics.RectF(0,300,400,500),crop.region());
+    }
+
+    @Test public void webpAllowedInArchiveAndArtwork() throws Exception {
+        assertTrue(FilePreview.picture("封面.WeBp"));
+        assertTrue(FilePreview.supported("poster.webp"));
+        assertFalse(FilePreview.picture("cover.webp.exe"));
+        byte[] bytes=Base64.getDecoder().decode("UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA");
+        try(FileOutputStream image=new FileOutputStream(file("cover.webp"))){image.write(bytes);}
+        pick(42,doc("cover.webp"));idle();
+        applyCrop();
+        assertTrue(new File(app.getFilesDir(),prefs.getString("wall","missing")).isFile());
+    }
+
     @Test public void adjustmentBoundsAndCancellation() throws Exception {
-        assertEquals(new android.graphics.Rect(600,0,800,200),PictureCrop.crop(800,400,1f,2f,4f,-1f));
-        assertEquals(new android.graphics.Rect(0,300,400,500),PictureCrop.crop(400,800,2f,1f,.5f,.5f));
+        assertEquals(new android.graphics.RectF(600,0,800,200),PictureCrop.crop(800,400,1f,2f,4f,-1f));
+        assertEquals(new android.graphics.RectF(0,300,400,500),PictureCrop.crop(400,800,2f,1f,.5f,.5f));
         android.graphics.Bitmap pic=android.graphics.Bitmap.createBitmap(240,180,android.graphics.Bitmap.Config.ARGB_8888);
         try(FileOutputStream image=new FileOutputStream(file("crop.png"))) {
             assertTrue(pic.compress(android.graphics.Bitmap.CompressFormat.PNG,100,image));

@@ -1151,7 +1151,7 @@ public final class MainActivity extends Activity {
                     BitmapFactory.Options options = new BitmapFactory.Options();
                     options.inJustDecodeBounds = true;
                     BitmapFactory.decodeByteArray(bytes,0,bytes.length,options);
-                    if (!("image/jpeg".equals(options.outMimeType) || "image/png".equals(options.outMimeType))
+                    if (!("image/jpeg".equals(options.outMimeType) || "image/png".equals(options.outMimeType) || "image/webp".equals(options.outMimeType))
                             || options.outWidth <= 0 || options.outHeight <= 0 || (long)options.outWidth * options.outHeight > 12000000)
                         throw new IOException("图片格式无效或超过 1200 万像素。");
                     options.inJustDecodeBounds = false;
