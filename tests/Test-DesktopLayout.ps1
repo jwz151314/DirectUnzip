@@ -363,8 +363,8 @@ function Assert-ImageCorners($App,$Form) {
     $paper=[Drawing.Bitmap]::new(480,320)
     $clean=[Drawing.Bitmap]::new($pages.Width,$pages.Height)
     $card=[Drawing.Bitmap]::new($hero.Width,$hero.Height)
-    $buttons=@($controls | Where-Object {$_.Text -in @('选择文件','批量解压','查看全部','更换图片','切换明暗')})
-    if($buttons.Count -ne 5){throw 'Missing home buttons for corner checks'}
+    $buttons=@($controls | Where-Object {$_.Text -in @('选择文件','批量解压','新建压缩包','查看全部','更换图片','切换明暗')})
+    if($buttons.Count -ne 6){throw 'Missing home buttons for corner checks'}
     function Assert-Corners($control,$area,$reference,$label) {
         $at=$area.PointToClient($control.PointToScreen([Drawing.Point]::Empty))
         $shot=[Drawing.Bitmap]::new($control.Width,$control.Height)
@@ -674,10 +674,34 @@ function Assert-WorkspaceTools($App, $Form, $Archive, $WindowFlags) {
         $memory=$app.GetType('DirectUnzip.SaveHints',$true).GetMethod('Remember',$static).Invoke($null,@($hit))
         $profile=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\DirectUnzip')
         $keys=@{}
-        foreach($name in 'Program','Detected','Played','AutoTarget','AutoScope','Alias') { $keys[$name]=$getKey.Invoke($null,@($fixture,$name)) }
+        foreach($name in 'Program','Detected','Played','AutoTarget','AutoScope','Alias','Versions','Favorite','Stage','Notes') { $keys[$name]=$getKey.Invoke($null,@($fixture,$name)) }
         $shelf=$app.GetType('DirectUnzip.GameShelf',$true).GetConstructors($windowFlags)[0].Invoke([object[]]::new(1))
         try {
             $previousLibrary=$profile.GetValue('Library')
+            $importFlag=$profile.GetValue('ImportGames')
+            $profile.SetValue('ImportGames','1')
+            $auto=$lib.GetMethod('ImportExtracted',$static)
+            $import=$auto.Invoke($null,@($fixture))
+            Wait-ClientTask $import
+            if($import.Result -ne 1){throw 'Extracted game missing from library'}
+            $again=$auto.Invoke($null,@($fixture))
+            Wait-ClientTask $again
+            if($again.Result -ne 0){throw 'Import did not deduplicate'}
+            $create=$app.GetType('DirectUnzip.NativeArchiveReader').GetMethod('Create',$static)
+            foreach($ext in '7z','zip'){
+                $file="$work\fixture.$ext"
+                $create.Invoke($null,@($slot,$file,[Threading.CancellationToken]::None))
+                if(!(Test-Path -LiteralPath $file)){throw "Missing $ext"}
+                try {$create.Invoke($null,@($slot,$file,[Threading.CancellationToken]::None));throw 'Existing archive replaced'}
+                catch [Management.Automation.MethodInvocationException] {}
+            }
+            $swatch=[Drawing.Bitmap]::new(18,18)
+            $brush=[Drawing.Graphics]::FromImage($swatch)
+            $brush.Clear([Drawing.Color]::Lime)
+            $brush.Dispose()
+            $color=$App.GetType('DirectUnzip.AppTheme').GetMethod('Sample',$static).Invoke($null,@($swatch))
+            $swatch.Dispose()
+            if($color.G -lt 130 -or $color.G -gt 135 -or $color.R -ne 0){throw 'Adaptive accent mismatch'}
             $form.Controls.Add($shelf)
             $shelf.BringToFront()
             $add=$shelf.GetType().GetMethod('AddFolder',$windowFlags)
@@ -727,12 +751,28 @@ function Assert-WorkspaceTools($App, $Form, $Archive, $WindowFlags) {
             if([long]$profile.GetValue($keys['Played']) -lt 1) {throw 'Duration missing'}
             $copies=@(Get-ChildItem -LiteralPath $dest -Recurse -File)
             if($copies.Count -ne 1 -or [IO.File]::ReadAllText($copies[0].FullName) -ne 'after') {throw 'Exit backup scope or contents'}
+            if(!$profile.GetValue($keys['Versions']).Contains($copies[0].DirectoryName)){throw 'Timeline missing exit backup'}
+            [IO.File]::WriteAllText("$slot\one.sav",'later')
+            $undo=$app.GetType('DirectUnzip.Versions').GetMethod('Rollback',$static).Invoke($null,@($copies[0].DirectoryName,$slot))
+            if([IO.File]::ReadAllText("$slot\one.sav") -ne 'after' -or [IO.File]::ReadAllText("$undo\one.sav") -ne 'later'){throw 'Rollback lost a version'}
+            $shelf.GetType().GetMethod('Overview',$windowFlags).Invoke($shelf,@())
+            $index=$folders.IndexOf($fixture)
+            $shelf.GetType().GetMethod('Profile',$windowFlags).Invoke($shelf,@($index))
+            [Windows.Forms.Application]::DoEvents()
+            Assert-ControlsFit $shelf @('保存修改','游玩笔记','存档时间线')
+            $controls=Get-Controls $shelf | Where-Object Visible
+            ($controls | Where-Object Text -CEQ '收藏' | Select-Object -First 1).Checked=$true
+            ($controls | Where-Object {$_ -is [Windows.Forms.ComboBox]} | Select-Object -First 1).SelectedIndex=2
+            ($controls | Where-Object {$_ -is [Windows.Forms.TextBox] -and $_.Multiline} | Select-Object -First 1).Text='chapter 2'
+            ($controls | Where-Object Text -CEQ '保存修改' | Select-Object -First 1).PerformClick()
+            if($profile.GetValue($keys['Stage']) -ne '已通关' -or $profile.GetValue($keys['Favorite']) -ne '1' -or $profile.GetValue($keys['Notes']) -ne 'chapter 2'){throw 'Game profile not persisted'}
             $profile.SetValue($keys['AutoScope'],'changed')
             try { $lib.GetMethod('Backup',$static).Invoke($null,@($fixture));throw 'Changed scope accepted' }
             catch [Management.Automation.MethodInvocationException] { }
             if(@(Get-ChildItem -LiteralPath $dest -Directory).Count -ne 1) {throw 'Unexpected second backup'}
         } finally {
             $shelf.Dispose()
+            if($null -eq $importFlag){$profile.DeleteValue('ImportGames',$false)}else{$profile.SetValue('ImportGames',$importFlag)}
             if($null -eq $previousLibrary){$profile.DeleteValue('Library',$false)}else{$profile.SetValue('Library',$previousLibrary)}
             foreach($name in $keys.Values) {$profile.DeleteValue($name,$false)}
             $profile.DeleteValue($memoryKey,$false)
@@ -860,7 +900,7 @@ try {
             foreach($source in 'art','photo'){
                 if($index.Invoke($null,@($source,2,$day)) -eq $index.Invoke($null,@($source,2,$day.AddDays(1)))){throw 'Scenes did not rotate'}
             }
-            Assert-ControlsFit $form @('首页','游戏库','视频封装','任务中心','更换背景','图片与外观','更换图片','拖入文件，开始解压','批量解压','最近使用')
+            Assert-ControlsFit $form @('首页','游戏库','视频封装','任务中心','更换背景','图片与外观','更换图片','拖入文件，开始解压','批量解压','新建压缩包','最近使用')
             Save-Preview $form 'windows-start.png'
             Assert-PageArtwork $app
             Assert-WallpaperAndCrop $app $form
@@ -1164,7 +1204,7 @@ try {
                 $nav[5].PerformClick()
                 $settings=$formType.GetField('settingsPage',$windowFlags).GetValue($form)
                 if($batch.Visible -or !$settings.Visible -or $settings.Parent -ne $batch.Parent){throw 'Settings are not in the shell'}
-                Assert-ControlsFit $form @('主题颜色','内置手绘','每日手绘','每日实景','选择背景图片…','调整当前背景','清理临时文件和断点','添加当前用户右键解压','合并 MP4 分卷','扫描解压结果')
+                Assert-ControlsFit $form @('主题颜色','背景效果','解压后自动入库','内置手绘','每日手绘','每日实景','选择背景图片…','调整当前背景','清理临时文件和断点','添加当前用户右键解压','合并 MP4 分卷','扫描解压结果')
                 Save-Preview $form 'windows-settings.png'
                 $nav[4].PerformClick()
                 Assert-ControlsFit $form @('上移','清空列表')

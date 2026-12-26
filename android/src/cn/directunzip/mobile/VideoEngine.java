@@ -18,6 +18,7 @@ final class VideoEngine {
         default boolean replaying() { return true; }
         void restoreSalt(byte[] salt) throws IOException;
     }
+    private static final SecureRandom RANDOM=new SecureRandom();
     private static final long MAX32 = 0xffffffffL;
     private static final byte[] ID = {
         0x38, 0x6e, (byte)0x81, (byte)0xef, 0x1d, (byte)0xb0, 0x4e, 0x20,
@@ -128,7 +129,7 @@ final class VideoEngine {
     }
 
     // Keep the output stream and progress callback on one thread. Only small entries
-    // are buffered, at most two per worker. Replayed salts must come from the checkpoint.
+    // are buffered, at most six per worker. Replayed salts must come from the checkpoint.
     private static void writeSources(List<SourceEntry> entries,OutputStream output,String code,byte[] buffer,
             ArchiveEngine.Progress progress,ArchiveEngine.Cancellation cancel) throws IOException,GeneralSecurityException {
         Runtime runtime=Runtime.getRuntime();
@@ -139,7 +140,7 @@ final class VideoEngine {
                 cancel.check();
                 int count=0;
                 if (workers>1 && (!(output instanceof Checkpoint) || !((Checkpoint)output).replaying())) {
-                    while (count<workers*2 && index+count<entries.size() && entries.get(index+count).size<=65536) count++;
+                    while (count<workers*6 && index+count<entries.size() && entries.get(index+count).size<=65536) count++;
                 }
                 if (count<4) {
                     writeSource(entries.get(index++),output,code,buffer,progress,cancel);
@@ -211,7 +212,7 @@ final class VideoEngine {
     private static void encrypt(InputStream file, long size, OutputStream output, String code, byte[] buffer,
             ArchiveEngine.Progress progress, ArchiveEngine.Cancellation cancel) throws IOException, GeneralSecurityException {
         byte[] salt = new byte[16];
-        new SecureRandom().nextBytes(salt);
+        RANDOM.nextBytes(salt);
         if (output instanceof Checkpoint) ((Checkpoint)output).restoreSalt(salt);
         byte[] key = ArchiveEngine.keys(code, salt, 66);
         try {
@@ -240,7 +241,7 @@ final class VideoEngine {
             output.write(auth.doFinal(), 0, 10);
         } finally {
             Arrays.fill(key, (byte)0);
-            Arrays.fill(buffer, (byte)0);
+            Arrays.fill(buffer,0,(int)Math.min(size,buffer.length),(byte)0);
         }
     }
 

@@ -32,7 +32,9 @@ public final class MainActivity extends Activity {
     private static final int OPEN = 1, FOLDER = 2, PACK_SOURCE = 3, PACK_VIDEO = 4, SAVE_VIDEO = 5, PACK_FOLDER = 6, BATCH = 7, PACK_OUTPUT = 8;
     private int ACCENT;
     private AndroidShelf shelf;
-    private Button games, tools;
+    private Button games, tools,createArchive;
+    private Uri compressionSource;
+    private boolean compressFolder,compressSeven;
     private TextView overlay;
     void background(Runnable action) { worker.execute(action); }
 
@@ -415,6 +417,7 @@ public final class MainActivity extends Activity {
 
     private void createScreen() {
         ACCENT=config.getInt("accent",dark?0xff6c5ad7:0xff544bc2);
+        if(config.getBoolean("adaptive",false) && config.contains("wall"))ACCENT=config.getInt("sample",ACCENT);
         INK = dark ? 0xfff4f3ff : 0xff232649;
         MUTED = dark ? 0xffbec3e4 : 0xff5b6085;
         ERROR = dark ? 0xffff9b92 : 0xff9e2c2c;
@@ -435,7 +438,7 @@ public final class MainActivity extends Activity {
         if (config.contains("wall")) {
             ImageView wallpaper=new PictureStyle.Photo(this);
             wallpaper.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            wallpaper.setAlpha(0.68f);
+            wallpaper.setAlpha(1f-config.getInt("transparency",32)/100f);
             stage.addView(wallpaper,new FrameLayout.LayoutParams(-1,-1));
             shelf.image(wallpaper,"wall",1920);
             scroll.setBackgroundColor(Color.TRANSPARENT);
@@ -517,6 +520,14 @@ public final class MainActivity extends Activity {
         preview.setPadding(dp(12), dp(9), dp(12), dp(9));
         preview.setBackground(shape(FIELD, 10, BORDER));
         fileSection.addView(preview, spaced(6));
+        createArchive=action("新建压缩包 · ZIP / 7z",()->new AlertDialog.Builder(this)
+            .setTitle("创建普通压缩包（不加密）")
+            .setItems(new String[]{"ZIP · 文件","ZIP · 文件夹","7z · 文件","7z · 文件夹"},(d,i)->{
+                if(i%2==0)openFile(60+i);
+                else startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),60+i);
+            }).show(),false);
+        fileSection.addView(createArchive,spaced(6));
 
         members = button("目录树与选择", false);
         members.setOnClickListener(view -> openMembers());
@@ -863,6 +874,7 @@ public final class MainActivity extends Activity {
     private void updateControls() {
         boolean idle = active == null;
         boolean available = idle && archive != null && !archive.unsupported;
+        createArchive.setEnabled(idle);
         choose.setEnabled(idle);
         theme.setEnabled(idle);
         games.setEnabled(idle);
@@ -961,10 +973,32 @@ public final class MainActivity extends Activity {
         super.onActivityResult(request, result, data);
         if (result != RESULT_OK || data == null || (request != OPEN && request != BATCH && request != PACK_SOURCE && data.getData() == null)) {
             if (request == FOLDER) afterFolder = null;
+            if(request==64)compressionSource=null;
             if (request == SAVE_VIDEO || request == PACK_OUTPUT) videoCode = null;
             return;
         }
         Uri uri = data.getData();
+        if(request>=60 && request<=63) {
+            compressionSource=uri;
+            compressFolder=request%2==1;
+            compressSeven=request>=62;
+            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                .putExtra(Intent.EXTRA_TITLE,"选择压缩包保存目录")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION),64);
+            return;
+        }
+        if(request==64) {
+            final Uri original=compressionSource;
+            compressionSource=null;
+            final boolean folderSource=compressFolder,seven=compressSeven;
+            if(original==null){setStatus("请重新选择压缩来源。",true);return;}
+            beginTransfer("正在创建压缩包…",task->{
+                task.startItem(seven?"创建 7z":"创建 ZIP",0,1);
+                String file=OrdinaryArchive.create(this,original,folderSource,uri,seven,task,task::progress);
+                return ()->{progress.setProgress(100);setStatus("压缩完成 · "+file,false);};
+            });
+            return;
+        }
         if (request == BATCH || request == PACK_SOURCE || (request == OPEN && data.getClipData() != null)) {
             Set<Uri> sources = new LinkedHashSet<>();
             ClipData clips = data.getClipData();
@@ -1486,6 +1520,10 @@ public final class MainActivity extends Activity {
             }
             task.check();
             String published = tree.publish(AndroidFiles.fileName(plan.folder,"Game"));
+            if(shelf!=null && (task.expand || GameLibrary.mayContainGame(archive))) {
+                int added=shelf.importExtracted(tree.publishedUri,task);
+                if(added>0)task.launcherHint+=" 已入库 "+added+" 款游戏。";
+            }
             if (config.getBoolean("remember",true)) {
                 String row = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT).format(new java.util.Date())
                         + "   " + originalName + " → " + AndroidFiles.name(getContentResolver(), AndroidFiles.root(destination),"")

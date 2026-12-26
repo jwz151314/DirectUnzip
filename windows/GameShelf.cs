@@ -277,6 +277,23 @@ namespace DirectUnzip
             Tag=current;
         }
 
+        internal void SyncImports()
+        {
+            if(busy || editor.Visible)return;
+            int old=paths.Count;
+            var known=new HashSet<string>(paths,StringComparer.OrdinalIgnoreCase);
+            foreach(string row in GameTools.Get("Library").Split('\n')) {
+                var pair=row.Split('|');
+                if(pair.Length==2 && pair[0]!="" && known.Add(pair[0])) {
+                    paths.Add(pair[0]); covers.Add(pair[1]);
+                }
+            }
+            if(old==paths.Count)return;
+            shelfReady=false;
+            if(overview!=null) BuildOverview(old);
+            else EnsureShelf();
+        }
+
         void FitLibrary()
         {
             shelf.Columns[0].Width=Math.Max(80,shelf.ClientSize.Width-2);
@@ -341,6 +358,42 @@ namespace DirectUnzip
             long seconds=GameLibrary.Played(paths[index]);
             return seconds>0 ? "累计  "+GameLibrary.Duration(seconds) : "尚未游玩";
         }
+        int iconGeneration;
+        static Image IconFor(string path,string file)
+        {
+            var cover=GameTools.Picture(file,256);
+            if (cover==null) {
+                string exe=GameLibrary.ProgramFor(path);
+                if (exe!="") try {
+                    GameLibrary.Validate(path,exe);
+                    using (var icon=Icon.ExtractAssociatedIcon(exe)) if (icon!=null) cover=icon.ToBitmap();
+                } catch (Exception) { }
+            }
+            if(cover!=null && cover.Tag is PictureStyle) {
+                var tile=new Bitmap(128,128);
+                using(var g=Graphics.FromImage(tile))PictureStyle.Display(g,cover,new Rectangle(0,0,128,128));
+                cover.Dispose();cover=tile;
+            }
+            return cover;
+        }
+
+        async void LoadLibraryIcons(int generation)
+        {
+            for(int i=0;i<paths.Count;i++) {
+                if(IsDisposed || generation!=iconGeneration)return;
+                string root=paths[i],source=covers[i];
+                try {
+                    using(var cover=await Task.Run(()=>IconFor(root,source))) {
+                        if(IsDisposed || generation!=iconGeneration)return;
+                        if(cover!=null) {
+                            images.Images[i]=cover;
+                            shelf.Invalidate(shelf.Items[i].Bounds);
+                        }
+                    }
+                } catch(Exception) { /* Leave the placeholder if the image is not accessible. */ }
+            }
+        }
+
         void RefreshShelf(bool persist)
         {
             if (persist) GameTools.Set("Library",string.Join("\n",paths.Select((p,i) => p+"|"+covers[i])));
@@ -348,27 +401,22 @@ namespace DirectUnzip
             empty.Visible=paths.Count==0;
             shelf.Visible=paths.Count!=0;
             if(paths.Count!=0) shelf.BringToFront(); else empty.BringToFront();
-            shelf.Items.Clear(); images.Images.Clear();
-            for (int i=0;i<paths.Count;i++)
-            {
-                var cover=GameTools.Picture(covers[i],256);
-                if (cover==null) {
-                    string exe=GameLibrary.ProgramFor(paths[i]);
-                    if (exe!="") try {
-                        GameLibrary.Validate(paths[i],exe);
-                        using (var icon=Icon.ExtractAssociatedIcon(exe)) if (icon!=null) cover=icon.ToBitmap();
-                    } catch (Exception) { }
+            int generation=++iconGeneration;
+            shelf.BeginUpdate();
+            try {
+                shelf.Items.Clear(); images.Images.Clear();
+                // Materialize the native list before releasing the one shared placeholder.
+                var handle=images.Handle;
+                using(var placeholder=SystemIcons.Application.ToBitmap())
+                for (int i=0;i<paths.Count;i++)
+                {
+                    images.Images.Add(placeholder);
+                    shelf.Items.Add(new ListViewItem(GameLibrary.Title(paths[i]),i) { ToolTipText=paths[i] });
+                    UpdatePlayTime(i);
                 }
-                if(cover!=null && cover.Tag is PictureStyle) {
-                    var tile=new Bitmap(128,128);
-                    using(var g=Graphics.FromImage(tile))PictureStyle.Display(g,cover,new Rectangle(0,0,128,128));
-                    cover.Dispose();cover=tile;
-                }
-                images.Images.Add(cover ?? SystemIcons.Application.ToBitmap());
-                shelf.Items.Add(new ListViewItem(GameLibrary.Title(paths[i]),i) { ToolTipText=paths[i] });
-                UpdatePlayTime(i);
-            }
+            } finally {shelf.EndUpdate();}
             FitLibrary();
+            LoadLibraryIcons(generation);
         }
         static string Pick(string prompt,string initial)
         {
@@ -521,6 +569,7 @@ namespace DirectUnzip
                 info.Text="正在复制存档…";
                 string output=await Task.Run(()=>match==null ? GameTools.Snapshot(source,parent,restore) :
                     GameTools.CopyDetected(match,parent));
+                if(!restore) Versions.Record(root,output,source,match!=null && match.SelectedFiles==null);
                 info.Text="完成  "+output;
                 MessageBox.Show(this,output+(restore?"\n请确认后将文件移到游戏要求的位置。":""),"存档已复制");
             }

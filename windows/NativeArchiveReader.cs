@@ -197,6 +197,49 @@ namespace DirectUnzip
             catch (System.ComponentModel.Win32Exception) { }
         }
 
+        internal static void Create(string source,string output,CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            source=Path.GetFullPath(source);
+            output=Path.GetFullPath(output);
+            string format=Path.GetExtension(output).TrimStart('.').ToLowerInvariant();
+            if(format!="zip" && format!="7z")throw new IOException("选择 ZIP 或 7z 格式。");
+            if(File.Exists(output)||Directory.Exists(output))throw new IOException("同名文件已存在，请另选文件名。");
+            string parent=Path.GetDirectoryName(source);
+            if(string.IsNullOrEmpty(parent) || string.IsNullOrEmpty(Path.GetFileName(source)) ||
+                output.StartsWith(source+"\\",StringComparison.OrdinalIgnoreCase))
+                throw new IOException("请选择普通文件或文件夹，输出位置需在来源之外。");
+            var pending=new Stack<string>();
+            pending.Push(source);
+            while(pending.Count>0) {
+                token.ThrowIfCancellationRequested();
+                string path=pending.Pop();
+                var attrs=File.GetAttributes(path);
+                if((attrs&FileAttributes.ReparsePoint)!=0)throw new IOException("来源包含链接，请移除链接后重试。");
+                if((attrs&FileAttributes.Directory)!=0)
+                    foreach(string child in Directory.EnumerateFileSystemEntries(path))pending.Push(child);
+            }
+            string temp=Path.Combine(Path.GetDirectoryName(output),Guid.NewGuid().ToString("N")+"."+format);
+            try {
+                var args=new[]{"a","-t"+format,"-mx=3","-mmt=2","-spd","-bso0","-bsp0","-sccUTF-8","--",temp,".\\"+Path.GetFileName(source)};
+                var start=new ProcessStartInfo(Engine.Value,string.Join(" ",args.Select(Quote))) {
+                    WorkingDirectory=parent,UseShellExecute=false,CreateNoWindow=true,
+                    RedirectStandardError=true,RedirectStandardInput=true
+                };
+                using(var process=Process.Start(start))
+                using(token.Register(()=>Stop(process))) {
+                    process.StandardInput.Close();
+                    string message=ReadText(process.StandardError.BaseStream,8192,true);
+                    process.WaitForExit();
+                    token.ThrowIfCancellationRequested();
+                    if(process.ExitCode!=0)throw new IOException("无法完整压缩，请检查空间和读取权限。"+message);
+                }
+                Verify(temp,format,"",token);
+                token.ThrowIfCancellationRequested();
+                File.Move(temp,output);
+            } finally {if(File.Exists(temp))File.Delete(temp);}
+        }
+
         private static string PrepareEngine()
         {
             string folder = Path.Combine(Path.GetTempPath(), "directunzip-7z-" + Guid.NewGuid().ToString("N"));

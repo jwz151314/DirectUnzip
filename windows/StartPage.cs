@@ -158,13 +158,13 @@ namespace DirectUnzip
             var formats=AppTheme.Label("ZIP   ·   RAR   ·   7z   ·   MP4");
             formats.ForeColor=Color.White;
             copy.Controls.Add(formats,0,3);
-            var actions=AppTheme.Grid(2,1);
-            actions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,139));
-            actions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,139));
-            actions.Dock=DockStyle.Left;actions.Width=278;
+            var actions=AppTheme.Grid(3,1);
+            for(int i=0;i<3;i++)actions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,139));
+            actions.Dock=DockStyle.Left;actions.Width=417;
             actions.Padding=new Padding(0,9,0,0);
             actions.Controls.Add(LinkButton("选择文件",()=>{Navigate(1);browse.PerformClick();},true),0,0);
             actions.Controls.Add(LinkButton("批量解压",()=>Navigate(4)),1,0);
+            actions.Controls.Add(LinkButton("新建压缩包",()=>{Navigate(1);createArchive.PerformClick();}),2,0);
             copy.Controls.Add(actions,0,4);
             hero.Controls.Add(copy);
             start.Controls.Add(hero,0,1);

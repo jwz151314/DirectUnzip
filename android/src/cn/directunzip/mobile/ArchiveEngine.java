@@ -325,11 +325,13 @@ final class ArchiveEngine {
         if (workers == 1) {
             boolean pipeline = target.direct() && archive.total >= (8L << 20);
             ExecutorService writer = pipeline ? Executors.newSingleThreadExecutor() : null;
+            Inflater decoder=new Inflater(true);
             try {
                 byte[] buffer = new byte[block];
                 for (int i = 0; i < paths.size(); i++)
-                    job.copy(file, archive.items.get(i), code, target, paths.get(i), buffer, writer);
+                    job.copy(file, archive.items.get(i), code, target, paths.get(i), buffer, writer, decoder);
             } finally {
+                decoder.end();
                 if (writer != null) join(writer);
             }
         } else {
@@ -337,12 +339,14 @@ final class ArchiveEngine {
             try {
                 for (int worker = 0; worker < workers; worker++) {
                     pool.execute(() -> {
+                        Inflater decoder=new Inflater(true);
                         try {
                             byte[] buffer = new byte[block];
                             int i;
                             while (job.failure.get() == null && (i = job.next()) < paths.size())
-                                job.copy(file, archive.items.get(i), code, target, paths.get(i), buffer, null);
+                                job.copy(file, archive.items.get(i), code, target, paths.get(i), buffer, null, decoder);
                         } catch (Throwable failure) { job.failure.compareAndSet(null, failure); }
+                        finally { decoder.end(); }
                     });
                 }
             } finally { join(pool); }
@@ -411,15 +415,15 @@ final class ArchiveEngine {
         }
 
         void copy(FileChannel file, Entry entry, String code, OutputTree target, String path,
-                byte[] buffer, ExecutorService writer) throws IOException, GeneralSecurityException {
+                byte[] buffer, ExecutorService writer, Inflater decoder) throws IOException, GeneralSecurityException {
             cancel.check();
             if (entry.directory) {
                 synchronized (target) { target.directory(path); }
                 return;
             }
             Packed packed = new Packed(file, entry, code);
-            Inflater inflater = entry.method == 8 ? new Inflater(true) : null;
-            int inputBlock = entry.packed < 32768 ? 8192 : Math.min(BLOCK, buffer.length);
+            Inflater inflater = entry.method == 8 ? decoder : null;
+            int inputBlock = (int)Math.max(1,Math.min(entry.packed,Math.min(BLOCK,buffer.length)));
             try (InputStream unpacked = inflater == null ? packed : new InflaterInputStream(packed, inflater, inputBlock);
                  OutputStream output = open(target, path)) {
                 CRC32 crc = new CRC32();
@@ -451,7 +455,7 @@ final class ArchiveEngine {
                 packed.verify(cancel);
                 if (written != entry.size || (entry.aesVersion != 2 && crc.getValue() != entry.crc))
                     throw new IOException("文件校验失败：" + entry.name);
-            } finally { if (inflater != null) inflater.end(); }
+            } finally { if (inflater != null) inflater.reset(); }
         }
 
         private OutputStream open(OutputTree target, String path) throws IOException {

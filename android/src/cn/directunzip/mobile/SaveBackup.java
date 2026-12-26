@@ -24,6 +24,8 @@ final class SaveBackup {
 
     private static final class Snapshot {
         final String location;
+        final SaveSearch.Folder folder;
+        final Uri origin;
         final List<VideoEngine.SourceEntry> files;
         Snapshot(Context app,SharedPreferences prefs,Uri game,Uri target,
                 ArchiveEngine.Cancellation task) throws IOException {
@@ -37,6 +39,8 @@ final class SaveBackup {
                 match=remembered(app,prefs,game,task);
                 location="";
             }
+            folder=match;
+            origin=source;
             files=match==null?Collections.emptyList():AndroidFiles.saveSources(app,source,target,task,match);
         }
         String digest(AndroidFiles.Tree tree,ArchiveEngine.Cancellation task) throws Exception {
@@ -102,9 +106,88 @@ final class SaveBackup {
 
     static String copy(Context app,Uri target,List<VideoEngine.SourceEntry> files,boolean restore,
             ArchiveEngine.Cancellation task,IntConsumer progress) throws Exception {
+        return copy(app,target,files,restore,task,progress,null,null,null);
+    }
+
+    static String copy(Context app,Uri target,List<VideoEngine.SourceEntry> files,boolean restore,
+            ArchiveEngine.Cancellation task,IntConsumer progress,SharedPreferences prefs,Uri from,SaveSearch.Folder match) throws Exception {
         try(AndroidFiles.Tree tree=new AndroidFiles.Tree(app.getContentResolver(),target)) {
             stream(files,tree,task,progress,false);
-            return tree.publish((restore?"Restored-":"Backup-")+System.currentTimeMillis());
+            String name=tree.publish((restore?"Restored-":"Backup-")+System.currentTimeMillis());
+            if(!restore && prefs!=null)record(prefs,match==null?null:from,tree.publishedUri,from,match);
+            return name;
+        }
+    }
+
+    static synchronized void record(SharedPreferences prefs,Uri game,Uri version,Uri source,SaveSearch.Folder match) {
+        Uri parent=null;
+        String name="";
+        if(match!=null && match.parent!=null && match.selected==null && dedicated(match.name)) {
+            parent=android.provider.DocumentsContract.buildDocumentUriUsingTree(source,match.parent.id);
+            name=match.name;
+        }
+        add(prefs,game==null?"":game.toString(),version,parent,name);
+    }
+
+    private static boolean dedicated(String name) {
+        return name.matches("(?i)saves?|savedata|save_data|savegames?|存档");
+    }
+
+    private static synchronized void add(SharedPreferences prefs,String game,Uri version,Uri parent,String name) {
+        String row=System.currentTimeMillis()+"\t"+game+"\t"+version+"\t"+(parent==null?"":parent)+"\t"+name;
+        StringBuilder history=new StringBuilder(row);
+        int count=1;
+        for(String old:prefs.getString("versions","").split("\n")) {
+            if(!old.isEmpty() && count++<100)history.append('\n').append(old);
+        }
+        prefs.edit().putString("versions",history.toString()).apply();
+    }
+
+    static List<String[]> versions(SharedPreferences prefs,Uri game) {
+        List<String[]> rows=new ArrayList<>();
+        for(String line:prefs.getString("versions","").split("\n")) {
+            String[] fields=line.split("\t",-1);
+            if(fields.length==5 && fields[0].matches("[0-9]{1,15}") && (game==null || fields[1].equals(game.toString())))
+                rows.add(fields);
+        }
+        return rows;
+    }
+
+    static void rollback(Context app,SharedPreferences prefs,String[] row,ArchiveEngine.Cancellation task,
+            IntConsumer progress) throws Exception {
+        if(prefs.contains("playing") || row[3].isEmpty() || !dedicated(row[4]))
+            throw new IOException("请结束游戏或恢复到新目录。");
+        Uri parent=Uri.parse(row[3]),backup=Uri.parse(row[2]);
+        android.content.ContentResolver resolver=app.getContentResolver();
+        Uri current=null;
+        Uri children=android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(parent,AndroidFiles.rootId(parent));
+        try(android.database.Cursor cursor=resolver.query(children,new String[]{"document_id","_display_name","mime_type"},null,null,null)){
+            if(cursor!=null)while(cursor.moveToNext()) {
+                if(row[4].equals(cursor.getString(1)) && android.provider.DocumentsContract.Document.MIME_TYPE_DIR.equals(cursor.getString(2))){
+                    if(current!=null)throw new IOException("找到多个同名存档目录。");
+                    current=android.provider.DocumentsContract.buildDocumentUriUsingTree(parent,cursor.getString(0));
+                }
+            }
+        }
+        if(current==null)throw new IOException("找不到原存档目录，请恢复到新目录。");
+        List<VideoEngine.SourceEntry> files=AndroidFiles.folderSources(app,backup,Uri.EMPTY,task);
+        try(AndroidFiles.Tree staged=new AndroidFiles.Tree(resolver,parent)) {
+            stream(files,staged,task,progress,false);
+            task.check();
+            String keep="Backup-"+System.currentTimeMillis();
+            Uri previous=android.provider.DocumentsContract.renameDocument(resolver,current,keep);
+            if(previous==null)throw new IOException("当前目录无法重命名，请恢复到新目录。");
+            try {
+                String published=staged.publish(row[4]);
+                if(!row[4].equals(published))throw new IOException("目录名已变化，新进度已保存在 "+published);
+            } catch(Exception failure) {
+                try {
+                    if(android.provider.DocumentsContract.renameDocument(resolver,previous,row[4])==null)
+                        throw new IOException("无法撤销重命名。");
+                } catch(Exception undo) {throw new IOException("回滚未完成，原存档保留在 "+keep,undo);}
+                throw failure;
+            }
+            add(prefs,row[1],previous,parent,row[4]);
         }
     }
 
@@ -131,7 +214,9 @@ final class SaveBackup {
                     task.check();
                     checkSettings(prefs,game,target,scope);
                     String prefix=InstalledGames.isApp(game)?"Backup-"+game.getSchemeSpecificPart()+"-":"Backup-";
-                    return "存档已备份到 "+tree.publish(prefix+System.currentTimeMillis());
+                    String name=tree.publish(prefix+System.currentTimeMillis());
+                    record(prefs,game,tree.publishedUri,snapshot.origin,snapshot.folder);
+                    return "存档已备份到 "+name;
                 }
                 previous=copied;
             }

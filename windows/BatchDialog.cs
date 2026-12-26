@@ -258,7 +258,8 @@ namespace DirectUnzip
                         if (result == null) item.Update(State.NeedsCode, "等待解压码", "选择此项后输入解压码。");
                         else {
                             GameSettings.Record(item.Path, result, options.Launcher);
-                            item.Update(State.Completed, options.Skipped > 0 ? "已解压，内层有跳过" : "已解压", result + options.Summary());
+                            int added=options.HasRunnable ? await GameLibrary.ImportExtracted(result) : 0;
+                            item.Update(State.Completed, options.Skipped > 0 ? "已解压，内层有跳过" : added>0?"已解压并入库":"已解压", result + options.Summary());
                         }
                     }
                     catch (ArchivePasswordException error) { item.Update(State.NeedsCode, "解压码错误", error.Message); }

@@ -294,6 +294,86 @@ public class PublicUiTest {
         @Override public int delete(Uri uri,String s,String[] args){throw new UnsupportedOperationException();}
         @Override public int update(Uri uri,ContentValues v,String s,String[] args){throw new UnsupportedOperationException();}
     }
+    @Test public void createZipAndRestoreVersion() throws Exception {
+        file("game/save").mkdirs();
+        file("out").mkdir();
+        File slot=file("game/save/slot.sav");
+        java.nio.file.Files.write(slot.toPath(),new byte[]{42});
+        String zip=OrdinaryArchive.create(app,tree("game"),true,tree("out"),false,()->{},n->{});
+        try(java.util.zip.ZipFile archive=new java.util.zip.ZipFile(file("out/"+zip))) {
+            assertEquals(42,archive.getInputStream(archive.getEntry("game/save/slot.sav")).read());
+        }
+        assertEquals("game (2).zip",OrdinaryArchive.create(app,tree("game"),true,tree("out"),false,()->{},n->{}));
+        assertTrue(file("out/game.zip").isFile());
+        SaveSearch.Folder save=new SaveSearch.Folder("game/save","save","save",1);
+        save.parent=new SaveSearch.Folder("game","game","game",0);
+        List<VideoEngine.SourceEntry> entries=AndroidFiles.saveSources(app,tree("game"),tree("out"),()->{},save);
+        SaveBackup.copy(app,tree("out"),entries,false,()->{},n->{},prefs,tree("game"),save);
+        String[] row=SaveBackup.versions(prefs,tree("game")).get(0);
+        assertEquals("save",row[4]);
+        java.nio.file.Files.write(slot.toPath(),new byte[]{11});
+        SaveBackup.rollback(app,prefs,row,()->{},n->{});
+        assertEquals(42,java.nio.file.Files.readAllBytes(slot.toPath())[0]);
+        assertEquals(2,SaveBackup.versions(prefs,null).size());
+        SaveBackup.rollback(app,prefs,SaveBackup.versions(prefs,null).get(0),()->{},n->{});
+        assertEquals(11,java.nio.file.Files.readAllBytes(slot.toPath())[0]);
+    }
+
+    @Test public void autoImportProfileAndLazyLibrary() throws Exception {
+        AndroidShelf shelf=new AndroidShelf(app,prefs);
+        ArchiveEngine.Package archive=new ArchiveEngine.Package();
+        ArchiveEngine.Entry entry=new ArchiveEngine.Entry();
+        entry.name="folder/setup.exe";
+        archive.items.add(entry);
+        assertFalse(GameLibrary.mayContainGame(archive));
+        entry.name="folder/Start.APK";
+        assertTrue(GameLibrary.mayContainGame(archive));
+        for(int i=0;i<10;i++) {
+            file("games/demo"+i).mkdirs();
+            file("games/demo"+i+"/game.exe").createNewFile();
+        }
+        prefs.edit().putBoolean("importGames",false).apply();
+        assertEquals(0,shelf.importExtracted(tree("games"),()->{}));
+        prefs.edit().putBoolean("importGames",true).apply();
+        assertEquals(10,shelf.importExtracted(tree("games"),()->{}));
+        assertEquals(0,shelf.importExtracted(tree("games"),()->{}));
+        find("游戏库").performClick();
+        measurePage(360);
+        find("加载更多 · 还剩 2 款").performClick();
+        find("游戏详情").performClick();
+        find("收藏").performClick();
+        ViewGroup panel=(ViewGroup)find("保存修改").getParent();
+        for(int i=0;i<panel.getChildCount();i++)
+            if(panel.getChildAt(i) instanceof EditText)((EditText)panel.getChildAt(i)).setText("第二章");
+        find("保存修改").performClick();
+        find("仅收藏").performClick();
+        assertNull(search(app.getWindow().getDecorView(),"加载更多 · 还剩 2 款"));
+        find("游戏详情").performClick();
+        assertTrue(((CheckBox)find("收藏")).isChecked());
+        assertNotNull(find("第二章"));
+    }
+
+    @Test public void adaptiveThemeAndBoundedThumbnail() throws Exception {
+        android.graphics.Bitmap image=android.graphics.Bitmap.createBitmap(512,128,android.graphics.Bitmap.Config.ARGB_8888);
+        image.eraseColor(0xff00ff00);
+        assertEquals(0xff008700,PageArtwork.sample(image));
+        String name="art-"+UUID.randomUUID()+".png";
+        try(FileOutputStream out=app.openFileOutput(name,0)) {
+            image.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out);
+        }
+        AndroidShelf shelf=new AndroidShelf(app,prefs);
+        assertTrue(shelf.read(name,128).getWidth()<=128);
+        prefs.edit().putString("wall",name).putBoolean("adaptive",true).putInt("sample",0xff008700)
+                .putInt("transparency",74).apply();
+        app.redraw();
+        java.lang.reflect.Field accent=MainActivity.class.getDeclaredField("ACCENT");
+        accent.setAccessible(true);
+        assertEquals(0xff008700,accent.getInt(app));
+        find("设置").performClick();
+        assertTrue(((CheckBox)find("主题色跟随背景图片")).isChecked());
+        assertNotNull(find("背景透明度    74%"));
+    }
+
     @Test public void backups() throws Exception {
         assertTrue(file("game/save/empty").mkdirs());
         file("backups").mkdir(); file("restored").mkdir();

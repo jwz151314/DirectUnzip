@@ -155,13 +155,31 @@ final class PageArtwork {
         if(old!=null)new AtomicFile(old).delete();
     }
 
+    static int sample(Bitmap image) {
+        float[] hsv=new float[3];
+        double r=0,g=0,b=0,total=0;
+        for(int x=0;x<image.getWidth();x+=Math.max(1,image.getWidth()/24))
+            for(int y=0;y<image.getHeight();y+=Math.max(1,image.getHeight()/24)) {
+                int p=image.getPixel(x,y);
+                android.graphics.Color.colorToHSV(p,hsv);
+                double w=android.graphics.Color.alpha(p)*hsv[1];
+                r+=w*android.graphics.Color.red(p);
+                g+=w*android.graphics.Color.green(p);
+                b+=w*android.graphics.Color.blue(p);
+                total+=w;
+            }
+        if(total<1)return 0xff544bc2;
+        double scale=135/Math.max(1,Math.max(r,Math.max(g,b)));
+        return android.graphics.Color.rgb((int)(r*scale),(int)(g*scale),(int)(b*scale));
+    }
+
     void customize(String key,Uri uri,float aspect) {
         edit(key,uri,aspect,-1,(image,style)->{
             String previous=prefs.getString(key,"");
             String id=local(previous)!=null?previous:"art-"+java.util.UUID.randomUUID()+".png";
             write(new AtomicFile(local(id)),image);
             SharedPreferences.Editor change=prefs.edit().putString(key,id).putString("style:"+key,style.encode());
-            if("wall".equals(key))change.putBoolean("homeSceneReset",true);
+            if("wall".equals(key))change.putBoolean("homeSceneReset",true).putInt("sample",sample(image));
             change.apply();
             app.runOnUiThread(()->{
                 if(app.isDestroyed() || app.isFinishing())return;

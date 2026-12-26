@@ -73,6 +73,26 @@ namespace DirectUnzip
             string[] matches=Detect(root);
             return matches.Length==1 ? matches[0].Substring(Path.GetFullPath(root).TrimEnd('\\').Length+1) : "";
         }
+        // Scan off the UI thread, then merge with the latest user edits on the UI thread.
+        internal static async Task<int> ImportExtracted(string result)
+        {
+            try {
+                if(string.IsNullOrEmpty(result) || GameTools.Get("ImportGames")=="0")return 0;
+                var found=await Task.Run(()=>Scan(result));
+                if(found.Games.Count==0)return 0;
+                var rows=GameTools.Get("Library").Split('\n').Where(s=>s.Length>0).ToList();
+                var known=new HashSet<string>(rows.Select(s=>s.Split('|')[0]),StringComparer.OrdinalIgnoreCase);
+                int count=0;
+                foreach(var item in found.Games) {
+                    if(!known.Add(item.Key))continue;
+                    RecordDetection(item.Key,found.Matches[item.Key]);
+                    rows.Add(item.Key+"|"+Cover(item.Key));
+                    count++;
+                }
+                if(count>0)GameTools.Set("Library",string.Join("\n",rows));
+                return count;
+            } catch(Exception) { return 0; } // Library failure must not invalidate extracted files.
+        }
         internal static Inventory Scan(string root) { return Search(root,false); }
         static Inventory Search(string root,bool single)
         {
@@ -167,7 +187,9 @@ namespace DirectUnzip
             var hit=Remembered(SaveSearch.Find(root),memory);
             if (!Directory.Exists(target) || GameTools.Get(Key(root,"AutoScope"))!=Scope(hit)+":"+memory)
                 throw new IOException("存档范围或目标已变化，请重新设置退出备份。");
-            return GameTools.CopyDetected(hit,target);
+            string version=GameTools.CopyDetected(hit,target);
+            Versions.Record(root,version,hit.Folder,hit.SelectedFiles==null);
+            return version;
         }
     }
 

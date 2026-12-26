@@ -14,6 +14,11 @@ final class NativeArchiveSmoke {
     public static void main(String[] args) throws Exception {
         File engine = new File(args[0]);
         Path root = Paths.get(args[1]);
+        Path input=Files.createDirectories(root.resolve("create/input"));
+        Files.write(input.resolve("说明.txt"),"created".getBytes("UTF-8"));
+        File created=root.resolve("create/new.7z").toFile();
+        new NativeArchiveReader(engine,created,"7z").create7z(()->{});
+        check(engine, root.resolve("create"), "new.7z", null, false, "说明.txt", "created");
         check(engine, root, "plain.7z", null, false, "包/示例 [1].txt", "7z integration fixture\n");
         check(engine, root, "encrypted.7z", Files.readAllLines(root.resolve("fixture-code.txt")).get(0), true, "包/示例 [1].txt", "7z integration fixture\n");
         check(engine, root, "plain-rar5.rar", null, false, "helloworld.txt", "hello libarchive test suite!\n");

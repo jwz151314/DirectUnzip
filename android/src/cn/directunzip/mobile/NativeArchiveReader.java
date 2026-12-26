@@ -99,6 +99,12 @@ final class NativeArchiveReader {
         return archive;
     }
 
+    void create7z(ArchiveEngine.Cancellation cancel) throws IOException {
+        if(source.exists())throw new IOException("输出已存在。");
+        run("a","",cancel,stream->text(stream,4096,true),"-mx=3","-mmt=2","-spd","-bso0");
+        verify("",cancel);
+    }
+
     void verify(String code, ArchiveEngine.Cancellation cancel) throws IOException {
         run("t", code, cancel, stream -> text(stream, 4096, true), "-bso0");
     }
@@ -151,8 +157,10 @@ final class NativeArchiveReader {
         Collections.addAll(args, switches);
         args.add("--");
         args.add(source.getAbsolutePath());
+        boolean pack="a".equals(command);
+        if(pack)args.add(".");
         ProcessBuilder builder = new ProcessBuilder(args);
-        builder.directory(source.getParentFile());
+        builder.directory(pack ? new File(source.getParentFile(),"input") : source.getParentFile());
         builder.environment().put("LD_LIBRARY_PATH", engine.getParent());
         builder.environment().put("LC_ALL", "C.UTF-8");
         if (code != null && !code.isEmpty()) ArchiveEngine.checkCode(code);

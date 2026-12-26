@@ -28,6 +28,38 @@ namespace DirectUnzip
                 Mint = Color.WhiteSmoke;
             }
         }
+        static readonly Color DefaultLight=LightPalette[6],DefaultDark=DarkPalette[6];
+        internal static Color Sample(Image image)
+        {
+            using(var sample=new Bitmap(image,24,24)) {
+                double r=0,g=0,b=0,total=0;
+                for(int x=0;x<24;x++)for(int y=0;y<24;y++) {
+                    Color pixel=sample.GetPixel(x,y);
+                    double weight=pixel.A*pixel.GetSaturation();
+                    r+=weight*pixel.R;g+=weight*pixel.G;b+=weight*pixel.B;
+                    total+=weight;
+                }
+                if(total<1)return DefaultLight;
+                double scale=135/Math.Max(1,Math.Max(r,Math.Max(g,b)));
+                return Color.FromArgb((int)(r*scale),(int)(g*scale),(int)(b*scale));
+            }
+        }
+
+        internal static void Adapt(Control window,Image image)
+        {
+            Color[] previous=(Color[])Palette.Clone();
+            string shade=GameTools.Get("Shade");
+            Color manual=shade=="青"?Color.FromArgb(12,108,94):shade=="蓝"?Color.FromArgb(36,87,171):
+                shade=="紫"?Color.FromArgb(107,65,163):shade=="秋"?Color.FromArgb(164,67,28):Color.Empty;
+            if(image!=null && GameTools.Get("AutoAccent")=="1")manual=Sample(image);
+            LightPalette[6]=manual.IsEmpty?DefaultLight:manual;
+            DarkPalette[6]=manual.IsEmpty?DefaultDark:manual;
+            if(previous[6]==Accent)return;
+            LightPalette[7]=ControlPaint.LightLight(LightPalette[6]);
+            DarkPalette[7]=ControlPaint.Dark(DarkPalette[6]);
+            Recolor(window,previous);
+            window.Invalidate(true);
+        }
         private static Color[] Palette { get { return Dark ? DarkPalette : LightPalette; } }
         internal static Color Canvas { get { return Palette[0]; } }
         internal static Color Surface { get { return Palette[1]; } }

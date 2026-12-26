@@ -10,7 +10,7 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("解读")]
 [assembly: System.Reflection.AssemblyDescription("在 Windows 上解压 ZIP、RAR、7z 和 MP4 内嵌 ZIP")]
-[assembly: System.Reflection.AssemblyVersion("2.0.9.0")]
+[assembly: System.Reflection.AssemblyVersion("2.1.0.0")]
 // WPF is used only for image decoding. Keep the WinForms startup DPI policy.
 [assembly: System.Windows.Media.DisableDpiAwareness]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2")]
@@ -250,8 +250,13 @@ namespace DirectUnzip
             var source = AppTheme.Grid(1, 5);
             foreach (int height in new[] { 32, 25, 38, 43, 0 })
                 source.RowStyles.Add(height == 0 ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.Absolute, height));
-            var title = AppTheme.Grid(1, 1);
-            title.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            var title = AppTheme.Grid(2, 1);
+            AppTheme.StyleButton(createArchive,false,true);
+            createArchive.Click+=delegate {ChooseArchiveSource();};
+            title.Controls.Add(createArchive,1,0);
+            title.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+            title.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,126));
+
             title.Controls.Add(AppTheme.Label("打开压缩包", true), 0, 0);
             // Appearance and library actions live in the banner.
             source.Controls.Add(title, 0, 0);
@@ -698,7 +703,8 @@ namespace DirectUnzip
                 {
                     progress.Value = 100;
                     GameSettings.Record(path, result, options.Launcher);
-                    SetStatus("解压完成。" + options.Summary() + " 已保存到 " + result);
+                    int added=options.HasRunnable ? await GameLibrary.ImportExtracted(result) : 0;
+                    SetStatus("解压完成。" + (added>0?"已入库 "+added+" 款游戏。":"")+options.Summary() + " 已保存到 " + result);
                     if (options.Launcher != null && !closeAfterOperation)
                         MessageBox.Show(this, "可能的启动程序\n" + options.Launcher + "\n\n已保存到 " + result +
                             "\n仅按文件名识别，请确认来源后再自行打开。", "解压完成");
@@ -759,7 +765,7 @@ namespace DirectUnzip
             bool ready = operation == null;
             RefreshSettings();
             foreach(var shortcut in navigation) shortcut.Enabled=ready;
-            browse.Enabled = ready;
+            createArchive.Enabled = browse.Enabled = ready;
             pickMembers.Enabled = ready && archive != null && !archive.Unsupported;
             nested.Enabled = ready;
             advanced.Enabled = ready;

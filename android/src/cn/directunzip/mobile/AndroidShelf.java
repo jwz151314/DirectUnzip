@@ -32,7 +32,7 @@ final class AndroidShelf {
         Intent intent=new Intent(image ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT_TREE);
         if (image) intent.addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
         intent.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        if (request==TARGET || request==AUTO || request==SHARED_OUTPUT) intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        if (request==TARGET || request==AUTO || request==SHARED_OUTPUT || request==GAME || request==SCAN || request==SHARED_ROOT || request==SEARCH) intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
         app.startActivityForResult(intent,request);
     }
 
@@ -40,24 +40,19 @@ final class AndroidShelf {
     Bitmap read(String value, int limit) {
         if (value.isEmpty()) return null;
         File local=pictures.local(value);
-        if(local!=null) {
-            try(InputStream data=new android.util.AtomicFile(local).openRead()){
-                return BitmapFactory.decodeStream(data);
-            } catch(IOException | RuntimeException e){return null;}
-        }
         Uri uri=Uri.parse(value);
-        if (!"content".equals(uri.getScheme())) return null;
+        if(local==null && !"content".equals(uri.getScheme())) return null;
         BitmapFactory.Options opts=new BitmapFactory.Options();
         opts.inJustDecodeBounds=true;
         try {
-            try (InputStream data=app.getContentResolver().openInputStream(uri)) {
+            try (InputStream data=local==null?app.getContentResolver().openInputStream(uri):new android.util.AtomicFile(local).openRead()) {
                 BitmapFactory.decodeStream(data,null,opts);
             }
             if (opts.outWidth<=0 || opts.outHeight<=0 || opts.outWidth>65536 || opts.outHeight>65536) return null;
             opts.inJustDecodeBounds=false;
             opts.inSampleSize=1;
             while (Math.max(opts.outWidth,opts.outHeight)/opts.inSampleSize>limit) opts.inSampleSize*=2;
-            try (InputStream data=app.getContentResolver().openInputStream(uri)) {
+            try (InputStream data=local==null?app.getContentResolver().openInputStream(uri):new android.util.AtomicFile(local).openRead()) {
                 return BitmapFactory.decodeStream(data,null,opts);
             }
         } catch (IOException | RuntimeException error) { return null; }
@@ -66,14 +61,17 @@ final class AndroidShelf {
     void image(ImageView view,String key,int limit) {
         String uri=prefs.getString(key,"");
         if (uri.isEmpty()) return;
+        java.lang.ref.WeakReference<ImageView> target=new java.lang.ref.WeakReference<>(view);
         app.background(() -> {
+            if(target.get()==null || app.isDestroyed())return;
             Bitmap raw=read(uri,limit);
             Bitmap bmp=pictures.local(uri)!=null?pictures.managed(raw,key):raw;
             PictureStyle style=pictures.style(key);
             if (bmp!=null) app.runOnUiThread(() -> {
-                if(app.isDestroyed())return;
-                if(view instanceof PictureStyle.Photo)((PictureStyle.Photo)view).show(bmp,style);
-                else view.setImageBitmap(bmp);
+                ImageView image=target.get();
+                if(image==null || app.isDestroyed() || !uri.equals(prefs.getString(key,"")))return;
+                if(image instanceof PictureStyle.Photo)((PictureStyle.Photo)image).show(bmp,style);
+                else image.setImageBitmap(bmp);
             });
         });
     }
@@ -243,6 +241,95 @@ final class AndroidShelf {
             LinearLayout empty=app.section(list,"添加第一款游戏");
             empty.addView(app.text("点「扫描已安装游戏」直接收录可识别的游戏。存档放在共享目录时，可用「批量存档备份」。",14,app.MUTED),app.spaced(6));
         }
+        if(!library.isEmpty())browse(list,new ArrayList<>(library));
+        body.addView(list,MainActivity.wide());
+        body.addView(controls,MainActivity.wide());
+        if(!library.isEmpty()) {
+            Button top=app.button("回到我的游戏",false);
+            top.setOnClickListener(v->page.smoothScrollTo(0,0));
+            body.addView(top,app.spaced(10));
+        }
+        if(prefs.contains("playToken")) prefs.registerOnSharedPreferenceChangeListener(onClockChange);
+        app.showLibrary(page);
+        if(scanNow) scanInstalled(false,installed,more,automatic,note);
+    }
+
+    private static final String[] STAGES={"未开始","游玩中","已通关","暂时搁置"};
+    private int stage(String key) {
+        int value=prefs.getInt("stage:"+key,prefs.getLong("played:"+key,0)>0?1:0);
+        return value>=0 && value<STAGES.length?value:0;
+    }
+
+    private Spinner categories(boolean all) {
+        Spinner picker=new Spinner(app);
+        List<String> labels=new ArrayList<>(Arrays.asList(STAGES));
+        if(all)labels.add(0,"全部分类");
+        ArrayAdapter<String> adapter=new ArrayAdapter<String>(app,android.R.layout.simple_spinner_item,labels){
+            @Override public View getView(int i,View old,ViewGroup parent) {
+                TextView text=(TextView)super.getView(i,old,parent);
+                text.setTextColor(app.INK);
+                return text;
+            }
+        };
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        picker.setAdapter(adapter);
+        return picker;
+    }
+
+    private void browse(LinearLayout list,List<String> library) {
+        EditText query=new EditText(app);
+        query.setSingleLine(true);
+        query.setHint("搜索名称或笔记");
+        query.setHintTextColor(app.MUTED);
+        query.setTextColor(app.INK);
+        list.addView(query,app.spaced(8));
+        Spinner category=categories(true);
+        CheckBox favorite=new CheckBox(app);
+        favorite.setText("仅收藏");
+        favorite.setTextColor(app.INK);
+        LinearLayout row=app.row();
+        row.addView(category,MainActivity.weighted());
+        row.addView(favorite);
+        list.addView(row,app.spaced(6));
+        LinearLayout output=app.column();
+        list.addView(output,MainActivity.wide());
+        library.sort(Comparator.comparing(key->!prefs.getBoolean("favorite:"+key,false)));
+        Runnable filter=()->{
+            output.removeAllViews();
+            int value=category.getSelectedItemPosition()-1;
+            String term=query.getText().toString().trim().toLowerCase(Locale.ROOT);
+            List<String> matches=new ArrayList<>();
+            for(String key:library) {
+                if(value>=0 && stage(key)!=value || favorite.isChecked()&&!prefs.getBoolean("favorite:"+key,false))continue;
+                if(!term.isEmpty() && !(GameLibrary.title(prefs,key)+" "+prefs.getString("notes:"+key,""))
+                        .toLowerCase(Locale.ROOT).contains(term))continue;
+                matches.add(key);
+            }
+            if(matches.isEmpty())output.addView(app.text("没有匹配的游戏",14,app.MUTED));
+            else append(output,matches,0);
+        };
+        filter.run();
+        query.addTextChangedListener(new android.text.TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int a,int b,int c){}
+            public void onTextChanged(CharSequence s,int a,int b,int c){}
+            public void afterTextChanged(android.text.Editable text) {
+                query.removeCallbacks(filter);
+                query.postDelayed(filter,180);
+            }
+        });
+        category.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+            int last=0;
+            public void onItemSelected(AdapterView<?> v,View item,int position,long id){
+                if(position!=last){last=position;filter.run();}
+            }
+            public void onNothingSelected(AdapterView<?> v){}
+        });
+        favorite.setOnCheckedChangeListener((v,on)->filter.run());
+    }
+
+    private void append(LinearLayout list,List<String> matches,int startAt) {
+        int end=Math.min(matches.size(),startAt+8);
+        List<String> library=matches.subList(startAt,end);
         LinearLayout line=null;
         int number=0;
         for (String key:library) {
@@ -303,16 +390,18 @@ final class AndroidShelf {
                     else removeGame(game);
                 }).show();
             });
-            art.setOnClickListener(v->title.performClick());
-            art.setContentDescription("管理 "+title.getText());
+            art.setOnClickListener(v->profile(game,slot));
+            art.setContentDescription("查看详情 "+title.getText());
             row.addView(title,MainActivity.wide());
             card.addView(row,app.spaced(4));
             String state=prefs.getString("entry:"+key,prefs.contains("app:"+key)?"已关联游戏":"点启动自动识别");
+            card.addView(app.text((prefs.getBoolean("favorite:"+key,false)?"★ ":"")+STAGES[stage(key)],13,app.INK),MainActivity.wide());
             card.addView(app.text(state,13,app.MUTED),MainActivity.wide());
             long played=prefs.getLong("played:"+game,0);
             if(played>0 || prefs.contains("auto:"+game))
                 card.addView(app.text("累计 "+GameLibrary.duration(played)+
                         (prefs.contains("auto:"+game)?" · 结束备份已开启":""),12,app.MUTED),app.spaced(3));
+            card.addView(app.action("游戏详情",()->profile(game,slot),false),app.spaced(6));
             Button manage=app.button("管理",false);
             app.icon(manage,ActionIcon.Kind.MANAGE);
             manage.setOnClickListener(v->title.performClick());
@@ -327,16 +416,57 @@ final class AndroidShelf {
             } else card.addView(manage,app.spaced(12));
         }
         if(!app.compact() && number%2==1)line.addView(new Space(app),MainActivity.weighted());
-        body.addView(list,MainActivity.wide());
-        body.addView(controls,MainActivity.wide());
-        if(!library.isEmpty()) {
-            Button top=app.button("回到我的游戏",false);
-            top.setOnClickListener(v->page.smoothScrollTo(0,0));
-            body.addView(top,app.spaced(10));
+        if(end<matches.size()) {
+            Button more=app.button("加载更多 · 还剩 "+(matches.size()-end)+" 款",false);
+            more.setOnClickListener(v->{list.removeView(more);append(list,matches,end);});
+            list.addView(more,app.spaced(10));
         }
-        if(prefs.contains("playToken")) prefs.registerOnSharedPreferenceChangeListener(onClockChange);
+    }
+
+    private void profile(Uri game,int slot) {
+        hide();
+        String key=game.toString();
+        page=app.page();
+        LinearLayout body=app.column();
+        int pad=app.dp(14);
+        body.setPadding(pad,pad,pad,pad);
+        page.addView(body);
+        app.actions(body,app.action("返回游戏库",this::show,false),app.action("存档时间线",()->timeline(game),false));
+        PictureStyle.Photo art=new PictureStyle.Photo(app);
+        art.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        art.setBackground(app.shape(app.FIELD,16,0));
+        art.setClipToOutline(true);
+        body.addView(art,new LinearLayout.LayoutParams(-1,app.dp(210)));
+        if(prefs.contains("art:"+key))image(art,"art:"+key,1024);
+        else app.cover(art,slot);
+        body.addView(app.heading(GameLibrary.title(prefs,key),21,app.INK),app.spaced(12));
+        body.addView(app.text("累计 "+GameLibrary.duration(prefs.getLong("played:"+key,0))+
+                (prefs.contains("auto:"+key)?" · 结束备份已开启":""),14,app.MUTED),app.spaced(5));
+        LinearLayout panel=app.section(body,"游玩记录");
+        LinearLayout row=app.row();
+        Spinner status=categories(false);
+        status.setSelection(stage(key));
+        CheckBox favorite=new CheckBox(app);
+        favorite.setText("收藏");
+        favorite.setTextColor(app.INK);
+        favorite.setChecked(prefs.getBoolean("favorite:"+key,false));
+        row.addView(status,MainActivity.weighted());
+        row.addView(favorite);
+        panel.addView(row,MainActivity.wide());
+        EditText notes=new EditText(app);
+        notes.setMinLines(3);
+        notes.setGravity(Gravity.TOP);
+        notes.setHint("游玩笔记");
+        notes.setTextColor(app.INK);
+        notes.setHintTextColor(app.MUTED);
+        notes.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(4096)});
+        notes.setText(prefs.getString("notes:"+key,""));
+        panel.addView(notes,app.spaced(6));
+        Runnable save=()->prefs.edit().putString("notes:"+key,notes.getText().toString())
+                .putBoolean("favorite:"+key,favorite.isChecked()).putInt("stage:"+key,status.getSelectedItemPosition()).apply();
+        panel.addView(app.action("保存修改",()->{save.run();show();},true),app.spaced(8));
+        if(!prefs.contains("playing"))panel.addView(app.action("启动游戏",()->{save.run();hide();play(game);},false),app.spaced(6));
         app.showLibrary(page);
-        if(scanNow) scanInstalled(false,installed,more,automatic,note);
     }
 
     private void removeGame(Uri game) {
@@ -349,7 +479,7 @@ final class AndroidShelf {
         list.remove(key);
         pictures.forget("art:"+key);
         SharedPreferences.Editor edit=prefs.edit().putStringSet("games",list);
-        for(String prefix:new String[]{"art:","game:","alias:","played:","auto:","scope:","app:","entry:"})
+        for(String prefix:new String[]{"art:","game:","alias:","stage:","favorite:","notes:","played:","auto:","scope:","app:","entry:"})
             edit.remove(prefix+key);
         if(InstalledGames.isApp(game)) edit.putBoolean("skipGame:"+game.getSchemeSpecificPart(),true);
         else edit.remove(SaveHints.key(game));
@@ -415,6 +545,26 @@ final class AndroidShelf {
     private String summary(Uri game) {
         return GameLibrary.title(prefs,game.toString())+"\n累计 "+GameLibrary.duration(prefs.getLong("played:"+game,0))+
                 (prefs.contains("auto:"+game)?" · 结束备份已开启":"");
+    }
+
+    int importExtracted(Uri folder,ArchiveEngine.Cancellation task) {
+        if(folder==null || !prefs.getBoolean("importGames",true))return 0;
+        try {
+            GameLibrary.Inventory found=GameLibrary.scan(app,folder,true,task);
+            Set<String> library=games(),known=new HashSet<>();
+            for(String key:library)known.add(GameLibrary.identity(Uri.parse(key)));
+            SharedPreferences.Editor edit=prefs.edit();
+            int count=0;
+            for(GameLibrary.Game g:found.games) {
+                if(!known.add(GameLibrary.identity(g.uri)))continue;
+                library.add(g.uri.toString());
+                edit.putString("game:"+g.uri,g.name);
+                if(g.cover!=null)edit.putString("art:"+g.uri,g.cover.toString());
+                count++;
+            }
+            if(count>0)edit.putStringSet("games",library).apply();
+            return count;
+        } catch(IOException | RuntimeException ignored) {return 0;}
     }
 
     private void discover(Uri folder) {
@@ -840,23 +990,60 @@ final class AndroidShelf {
         for(int i=0;i<palette.length;i++){
             int color=palette[i];
             shades[i]=app.action(names[i],()->{
-                prefs.edit().putInt("accent",color).apply();
+                prefs.edit().putInt("accent",color).putBoolean("adaptive",false).apply();
                 app.redraw();
             },prefs.getInt("accent",0xff544bc2)==color);
         }
         app.actions(colors,shades[0],shades[1],shades[2]);
         app.actions(colors,shades[3],shades[4],app.action("切换明暗",app::switchTheme,false));
         LinearLayout art=app.section(body,"背景与每日换图");
+        CheckBox adaptive=new CheckBox(app);
+        adaptive.setText("主题色跟随背景图片");
+        adaptive.setTextColor(app.INK);
+        adaptive.setChecked(prefs.getBoolean("adaptive",false));
+        adaptive.setOnCheckedChangeListener((v,on)->{
+            prefs.edit().putBoolean("adaptive",on).apply();
+            String path=prefs.getString("wall","");
+            if(on && !path.isEmpty() && !prefs.contains("sample"))app.background(()->{
+                Bitmap image=read(path,128);
+                if(image!=null && path.equals(prefs.getString("wall","")))
+                    prefs.edit().putInt("sample",PageArtwork.sample(image)).apply();
+                app.runOnUiThread(()->{if(!app.isDestroyed())app.redraw();});
+            });
+            else app.redraw();
+        });
+        art.addView(adaptive,app.spaced(6));
+        SeekBar opacity=new SeekBar(app);
+        opacity.setMax(100);
+        opacity.setProgress(prefs.getInt("transparency",32));
+        TextView label=app.text("背景透明度    "+opacity.getProgress()+"%",14,app.INK);
+        art.addView(label,app.spaced(8));
+        art.addView(opacity,app.spaced(8));
+        opacity.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onProgressChanged(SeekBar bar,int value,boolean user) {
+                label.setText("背景透明度    "+value+"%");
+                if(user)prefs.edit().putInt("transparency",value).apply();
+            }
+            public void onStartTrackingTouch(SeekBar bar){}
+            public void onStopTrackingTouch(SeekBar bar){app.redraw();}
+        });
         String mode=prefs.getString("dailyScene","");
         app.actions(art,app.action("选择背景图片",()->pick(WALL,true),false),
-                app.action("清除背景",()->{pictures.forget("wall");prefs.edit().remove("wall").apply();app.redraw();},false));
+                app.action("清除背景",()->{pictures.forget("wall");prefs.edit().remove("wall").remove("sample").apply();app.redraw();},false));
         if(prefs.contains("wall")) app.actions(art,app.action("调整当前背景",()->
                 pictures.customize("wall",null,app.wallpaperAspect()),false));
         app.actions(art,app.action("内置手绘 · 不联网",()->app.selectScene(""),mode.isEmpty()));
         app.actions(art,app.action("每日手绘 · 彩 雅介",()->app.selectScene("art"),mode.equals("art")));
         app.actions(art,app.action("每日实景 · 维基共享资源",()->app.selectScene("photo"),mode.equals("photo")));
+        CheckBox autoImport=new CheckBox(app);
+        autoImport.setText("解压完成后自动添加识别到的游戏");
+        autoImport.setTextColor(app.INK);
+        autoImport.setChecked(prefs.getBoolean("importGames",true));
+        autoImport.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("importGames",on).apply());
+        art.addView(autoImport,app.spaced(8));
         LinearLayout saves=app.section(body,"存档管理");
         saves.addView(app.text("先选择来源，再选择保存位置。恢复时会新建目录。",13,app.MUTED),app.spaced(5));
+        app.actions(saves,app.action("存档时间线",()->timeline(null),false));
         app.actions(saves,app.action("自动识别存档",()->pick(SEARCH,false),false));
         app.actions(saves,app.action("备份存档",()->pick(BACKUP,false),false),
                 app.action("恢复存档到新目录",()->pick(RESTORE,false),false));
@@ -937,12 +1124,42 @@ final class AndroidShelf {
         }
     }
 
+    private void timeline(Uri game) {
+        List<String[]> rows=SaveBackup.versions(prefs,game);
+        if(rows.isEmpty()){Toast.makeText(app,"还没有备份版本",Toast.LENGTH_SHORT).show();return;}
+        String[] labels=new String[rows.size()];
+        java.text.SimpleDateFormat format=new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss",Locale.ROOT);
+        for(int i=0;i<rows.size();i++) {
+            String[] row=rows.get(i);
+            labels[i]=format.format(new Date(Long.parseLong(row[0])))+"\n"+
+                    (row[1].isEmpty()?"手动备份":GameLibrary.title(prefs,row[1]));
+        }
+        new AlertDialog.Builder(app).setTitle("存档时间线").setItems(labels,(d,i)->{
+            String[] row=rows.get(i);
+            AlertDialog.Builder choice=new AlertDialog.Builder(app).setTitle(labels[i])
+                    .setMessage(row[3].isEmpty()?"此版本可恢复到新目录，原进度会保留。":
+                            "请先退出游戏。回滚会将当前存档保留为新版本，需要原目录写入权限。")
+                    .setNegativeButton("取消",null).setNeutralButton("恢复到新目录",(x,y)->{
+                        hide();source=Uri.parse(row[2]);restore=true;detected=null;pick(TARGET,false);
+                    });
+            if(!row[3].isEmpty()&&!prefs.contains("playing"))choice.setPositiveButton("回滚到此版本",(x,y)->{
+                hide();
+                app.beginTransfer("正在回滚存档…",task->{
+                    task.startItem("回滚存档",0,1);
+                    SaveBackup.rollback(app,prefs,row,task,task::progress);
+                    return ()->app.setStatus("回滚完成，原存档已保留。",false);
+                });
+            });
+            choice.show();
+        }).setNegativeButton("关闭",null).show();
+    }
+
     private void snapshot(Uri from, Uri to,boolean restore,SaveSearch.Folder selection,boolean automatic) {
         app.beginTransfer("正在整理存档…",task -> {
             task.startItem(restore ? "恢复存档" : "备份存档",0,1);
             SaveSearch.Folder match=automatic?SaveBackup.remembered(app,prefs,from,task):selection;
             List<VideoEngine.SourceEntry> entries=AndroidFiles.saveSources(app,from,to,task,match);
-            String name=SaveBackup.copy(app,to,entries,restore,task,task::progress);
+            String name=SaveBackup.copy(app,to,entries,restore,task,task::progress,prefs,from,match);
             task.progress(100);
             return ()->app.setStatus("存档已复制到 "+name+"，原文件未覆盖。",false);
         });

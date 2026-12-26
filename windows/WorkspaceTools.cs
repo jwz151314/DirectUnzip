@@ -27,19 +27,52 @@ namespace DirectUnzip
             window.FormClosed += delegate { if (window==floating) floating=null; };
         }
 
+        static int transparency=ReadTransparency();
+        static int ReadTransparency()
+        {
+            int value;
+            return int.TryParse(GameTools.Get("Transparency"),out value)?Math.Min(100,Math.Max(0,value)):41;
+        }
+        void WallpaperOptions()
+        {
+            using(var dialog=new Form {Text="背景效果",ClientSize=new Size(405,226),BackColor=AppTheme.Canvas,
+                ForeColor=AppTheme.Ink,StartPosition=FormStartPosition.CenterParent,Font=Font,MinimizeBox=false,
+                FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false}) {
+                var body=Rows(42,52,46,55);
+                body.Padding=new Padding(16,10,16,10);
+                var adaptive=new CheckBox {Text="主题色跟随背景图片",Checked=GameTools.Get("AutoAccent")=="1",
+                    Dock=DockStyle.Fill,ForeColor=AppTheme.Ink};
+                var label=AppTheme.Label("背景透明度    "+transparency+"%");
+                var range=new TrackBar {Minimum=0,Maximum=100,TickFrequency=10,Value=transparency,
+                    Dock=DockStyle.Fill,BackColor=AppTheme.Canvas};
+                range.ValueChanged+=delegate {label.Text="背景透明度    "+range.Value+"%";};
+                body.Controls.Add(label,0,0);
+                body.Controls.Add(range,0,1);
+                body.Controls.Add(adaptive,0,2);
+                body.Controls.Add(LinkButton("应用",()=>dialog.DialogResult=DialogResult.OK,true),0,3);
+                dialog.Controls.Add(body);
+                if(dialog.ShowDialog(this)!=DialogResult.OK)return;
+                transparency=range.Value;
+                GameTools.Set("Transparency",transparency.ToString());
+                GameTools.Set("AutoAccent",adaptive.Checked?"1":"0");
+                SetWallpaper();
+            }
+        }
+
         internal static void PaintWallpaper(Graphics graphics,Image image,Size area)
         {
             if(image==null || area.Width<1 || area.Height<1)return;
             var crop=PictureCrop.Crop(image.Width,image.Height,area.Width/(float)area.Height,1,.5f,.5f);
             var bounds=new RectangleF(0,0,area.Width,area.Height);
             if(!PictureStyle.Display(graphics,image,new Rectangle(Point.Empty,area)))graphics.DrawImage(image,bounds,crop,GraphicsUnit.Pixel);
-            using(var tint=new SolidBrush(Color.FromArgb(104,AppTheme.Canvas)))graphics.FillRectangle(tint,bounds);
+            using(var tint=new SolidBrush(Color.FromArgb(255*transparency/100,AppTheme.Canvas)))graphics.FillRectangle(tint,bounds);
         }
         internal void DrawWallpaper(Graphics g,Size size) {pages.DrawWallpaper(g,size);}
         void SetWallpaper()
         {
             var old=pages.Wallpaper;
             pages.Wallpaper=GameTools.Picture(GameTools.Get("Wallpaper"),1920);
+            AppTheme.Adapt(this,pages.Wallpaper);
             ReloadArt(this);
             if(old!=null)old.Dispose();
         }
@@ -54,7 +87,7 @@ namespace DirectUnzip
                 gamePage.ReturnRequested+=delegate {Navigate(1);};
                 pages.Controls.Add(gamePage);
             }
-            if(games) gamePage.Tag=result;
+            if(games) {gamePage.Tag=result;gamePage.SyncImports();}
             AllowDrop=!games;
             AcceptButton=games ? null : extract;
             extractionPage.Visible=!games;
@@ -150,8 +183,10 @@ namespace DirectUnzip
             page.Controls.Add(body,0,1);
             shadeChoices=new[]{"星夜","青","蓝","紫","秋"}.Select(shade=>Preference(shade,()=>{
                 GameTools.Set("Shade",shade);
+                GameTools.Set("AutoAccent","0");
+                AppTheme.Adapt(this,null);
                 RefreshSettings();
-                SetStatus("已保存「"+shade+"」，下次启动时生效。");
+                SetStatus("已应用「"+shade+"」。");
             })).ToArray();
             body.Controls.Add(SettingGroup("主题颜色",shadeChoices),0,0);
             sceneChoices=new[]{
@@ -167,13 +202,17 @@ namespace DirectUnzip
                     if(string.IsNullOrEmpty(file) || !File.Exists(file)) {SetStatus("请先选择背景图片。",false);return;}
                     SetArt("Wallpaper",file,true);
                 }),
+                Preference("背景效果",WallpaperOptions),
                 Preference("清除背景",()=>SetArt("Wallpaper",""))),0,2);
             floatAction=Preference("",()=>{
                 GameTools.Set("Float",GameTools.Get("Float")=="1"?"0":"1");
                 RefreshSettings();
                 SetStatus("下次单包解压时生效。");
             });
-            body.Controls.Add(SettingGroup("使用偏好",floatAction,Preference("切换明暗",()=>{
+            var import=new CheckBox {Text="解压后自动入库",Dock=DockStyle.Fill,ForeColor=AppTheme.Ink,
+                Checked=GameTools.Get("ImportGames")!="0"};
+            import.CheckedChanged+=delegate {GameTools.Set("ImportGames",import.Checked?"1":"0");};
+            body.Controls.Add(SettingGroup("使用偏好",floatAction,import,Preference("切换明暗",()=>{
                 AppTheme.Toggle(this);UpdateControls();
             })),0,3);
             body.Controls.Add(SettingGroup("右键菜单",

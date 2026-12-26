@@ -86,6 +86,8 @@ namespace DirectUnzip
     {
         readonly int slot;
         readonly string custom;
+        internal bool AsyncCover;
+        static readonly SemaphoreSlim decoding=new SemaphoreSlim(2);
         internal string PageKey {get;set;}
         internal bool VideoHeader {get{return slot==6;}}
         internal void ReloadPicture() {current=-2;RefreshScene();}
@@ -107,7 +109,7 @@ namespace DirectUnzip
             VisibleChanged+=delegate {RefreshScene();};
             HandleCreated+=delegate {RefreshScene();};
         }
-        internal void RefreshScene()
+        internal async void RefreshScene()
         {
             if(IsDisposed || Disposing)return;
             if(!Visible || !IsHandleCreated) {
@@ -120,15 +122,21 @@ namespace DirectUnzip
             if(current==index && currentFile==file && fallback!=null)return;
             if(request!=null) {request.Cancel();request=null;}
             if(remote!=null) {remote.Dispose();remote=null;}
-            Image next=GameTools.Picture(file,1280);
-            if(next==null && PageKey==PageArtwork.Library && file!=custom)next=GameTools.Picture(custom,1280);
-            if(next==null) {
-                using(var stream=typeof(ScenePanel).Assembly.GetManifestResourceStream("DirectUnzip.scene"+slot+".jpg"))
-                using(var original=Image.FromStream(stream)) {
-                    int width=Math.Min(original.Width,PageKey==null && slot>1 && slot<6?430:1200);
-                    next=new Bitmap(original,width,width*original.Height/original.Width);
-                }
-            }
+            Image next;
+            if(AsyncCover) {
+                var owner=new CancellationTokenSource();
+                request=owner;
+                try {
+                    await decoding.WaitAsync(owner.Token);
+                    try { next=await Task.Run(()=>Decode(file),owner.Token); }
+                    finally {decoding.Release();}
+                    if(owner.IsCancellationRequested || IsDisposed || request!=owner) {
+                        if(next!=null)next.Dispose();
+                        return;
+                    }
+                } catch(Exception) {return;}
+                finally {if(request==owner)request=null;owner.Dispose();}
+            } else next=Decode(file);
             layer.Dispose();
             if(fallback!=null)fallback.Dispose();
             fallback=next;
@@ -137,6 +145,20 @@ namespace DirectUnzip
             Invalidate(true);
             if(index>=0) {request=new CancellationTokenSource();Fetch(index,request);}
         }
+        Image Decode(string file)
+        {
+            Image next=GameTools.Picture(file,AsyncCover && PageKey==null?512:1280);
+            if(next==null && PageKey==PageArtwork.Library && file!=custom)next=GameTools.Picture(custom,1280);
+            if(next==null) {
+                using(var stream=typeof(ScenePanel).Assembly.GetManifestResourceStream("DirectUnzip.scene"+slot+".jpg"))
+                using(var original=Image.FromStream(stream)) {
+                    int width=Math.Min(original.Width,PageKey==null && slot>1 && slot<6?430:1200);
+                    next=new Bitmap(original,width,width*original.Height/original.Width);
+                }
+            }
+            return next;
+        }
+
         async void Fetch(int index,CancellationTokenSource owner)
         {
             try {

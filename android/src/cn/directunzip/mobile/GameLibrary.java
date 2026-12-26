@@ -48,6 +48,15 @@ final class GameLibrary {
             "(?:.+[.](?:apk|xp3|rpa|godot|uproject)|nscript.dat|scene.pck|unityplayer.dll|rpg_rt.ldb|(?!(?:bandizip|winrar|unrar|rar[.]|7z(?:g|fm)?[.]|unitycrashhandler|setup|unins|install|config|patch|update|crash|vc_redist|dxsetup|redist|安装|卸载|补丁))(?!.+(?:patch[0-9_.-]|_crack[.])).+[.]exe)");
     private static final Pattern ART=Pattern.compile("(?:cover|folder|poster|title|icon)[.](?:jpg|png|jpeg|webp)");
     private static final String[] COLUMNS={Document.COLUMN_DOCUMENT_ID,Document.COLUMN_DISPLAY_NAME,Document.COLUMN_MIME_TYPE};
+    static boolean mayContainGame(ArchiveEngine.Package archive) {
+        for(ArchiveEngine.Entry entry:archive.items) {
+            if(entry.directory || entry.name==null)continue;
+            int cut=Math.max(entry.name.lastIndexOf('/'),entry.name.lastIndexOf('\\'));
+            if(MARKER.matcher(entry.name.substring(cut+1).toLowerCase(Locale.ROOT)).matches())return true;
+        }
+        return false;
+    }
+
     static Inventory scan(Context app,Uri tree,boolean batch,ArchiveEngine.Cancellation task) throws IOException {
         ContentResolver resolver=app.getContentResolver();
         String title=AndroidFiles.name(resolver,AndroidFiles.root(tree),"游戏");

@@ -281,13 +281,13 @@ namespace DirectUnzip
                 // One ordered writer. Never prepare random salts ahead of a replayed prefix.
                 int count=0;
                 if (workers>1 && (resume==null || !resume.Replaying))
-                    while (index+count<entries.Count && count<workers*2 && entries[index+count].Size<=65536) count++;
+                    while (index+count<entries.Count && count<workers*6 && entries[index+count].Size<=65536) count++;
                 if (count<4)
                 {
                     WriteSource(writer,entries[index++],password,buffer,onBytes,token);
                     continue;
                 }
-                var chunks=new byte[count][];
+                var chunks=new ArraySegment<byte>[count];
                 try
                 {
                     System.Threading.Tasks.Parallel.For(0,count,new System.Threading.Tasks.ParallelOptions {
@@ -298,7 +298,7 @@ namespace DirectUnzip
                         using (var sink=new BinaryWriter(chunk,Encoding.UTF8,true))
                         {
                             WriteSource(sink,entry,password,new byte[(int)entry.Size],n=>{},token);
-                            chunks[i]=chunk.ToArray();
+                            chunks[i]=new ArraySegment<byte>(chunk.GetBuffer(),0,(int)chunk.Length);
                         }
                     });
                 }
@@ -311,7 +311,7 @@ namespace DirectUnzip
                 for (int i=0;i<count;i++)
                 {
                     token.ThrowIfCancellationRequested();
-                    writer.Write(chunks[i]);
+                    writer.Write(chunks[i].Array,0,chunks[i].Count);
                     onBytes((int)entries[index+i].Size);
                 }
                 index+=count;

@@ -382,6 +382,7 @@ final class AndroidFiles {
         private final List<NestedSource> nested = new ArrayList<>();
         private String flatten;
         private boolean published;
+        Uri publishedUri;
 
         Tree(ContentResolver resolver, Uri tree) throws IOException {
             this(resolver, tree, AndroidFiles.root(tree));
@@ -543,6 +544,7 @@ final class AndroidFiles {
                 selected = name + " (" + n + ")";
             Uri result = DocumentsContract.renameDocument(resolver, staged, selected);
             if (result == null) throw new IOException("该目录不支持完成解压。请选择设备上的可写目录。");
+            publishedUri = result;
             published = true;
             return AndroidFiles.name(resolver, result, selected);
         }

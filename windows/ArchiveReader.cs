@@ -464,19 +464,21 @@ namespace DirectUnzip
                 Directory.CreateDirectory(staging);
                 try
                 {
+                    // Create each distinct directory once before concurrent file writes.
+                    var prepared=new HashSet<string>(StringComparer.OrdinalIgnoreCase) { staging };
+                    for(int i=0;i<paths.Count;i++) {
+                        if((i&255)==0)TransferProgress.Wait(progress,token);
+                        token.ThrowIfCancellationRequested();
+                        string dir=archive.Items[i].Directory ? paths[i] : Path.GetDirectoryName(paths[i]);
+                        if(prepared.Add(dir)) Directory.CreateDirectory(dir);
+                    }
                     Action<int, FileStream, byte[], CancellationToken> extract = (i, reader, buffer, stop) =>
                     {
                         TransferProgress.Wait(progress, stop);
                         stop.ThrowIfCancellationRequested();
                         ZipItem item = archive.Items[i];
                         string target = paths[i];
-                        if (item.Directory)
-                        {
-                            Directory.CreateDirectory(target);
-                            return;
-                        }
-
-                        Directory.CreateDirectory(Path.GetDirectoryName(target));
+                        if (item.Directory) return;
                         string checkpoint = null;
                         Stream sink;
                         bool pipeline = direct && workers == 1 && archive.NativeFormat == null &&
@@ -487,7 +489,7 @@ namespace DirectUnzip
                             checkpoint = ((ResumeFile)sink).Name;
                         }
                         else
-                            sink = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None, 16384, pipeline);
+                            sink = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None, item.Size<=16384 ? 1 : 16384, pipeline);
                         using (var output = sink)
                         {
                             if (archive.NativeFormat != null)
