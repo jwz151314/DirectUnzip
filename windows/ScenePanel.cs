@@ -89,6 +89,7 @@ namespace DirectUnzip
         internal string PageKey {get;set;}
         internal bool VideoHeader {get{return slot==6;}}
         internal void ReloadPicture() {current=-2;RefreshScene();}
+        readonly ArtworkLayer layer=new ArtworkLayer();
         Image fallback,remote;
         CancellationTokenSource request;
         int current=-2;
@@ -128,6 +129,7 @@ namespace DirectUnzip
                     next=new Bitmap(original,width,width*original.Height/original.Width);
                 }
             }
+            layer.Dispose();
             if(fallback!=null)fallback.Dispose();
             fallback=next;
             current=index;
@@ -148,6 +150,7 @@ namespace DirectUnzip
         protected override void Dispose(bool disposing)
         {
             if(disposing) {
+                layer.Dispose();
                 if(request!=null)request.Cancel();
                 if(remote!=null)remote.Dispose();
                 if(fallback!=null)fallback.Dispose();
@@ -159,7 +162,11 @@ namespace DirectUnzip
             base.OnPaintBackground(e);
             Image image=remote??fallback;
             if(Width<4||Height<4||image==null) return;
-            Graphics g=e.Graphics;
+            layer.Draw(e.Graphics,image,ClientSize,DeviceDpi,g=>DrawScene(g,image));
+        }
+
+        void DrawScene(Graphics g, Image image)
+        {
             var save=g.Save();
             float scale=Math.Max((float)Width/image.Width,(float)Height/image.Height);
             using(var path=AppTheme.RoundRectangle(ClientRectangle,16*DeviceDpi/96f))

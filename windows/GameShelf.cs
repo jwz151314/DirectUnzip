@@ -261,8 +261,13 @@ namespace DirectUnzip
             detail.Controls.Add(AppTheme.Label("文件与诊断",true),0,5);
             detail.Controls.Add(Actions(2,8,9,6,7),0,6);
             body.Controls.Add(AppTheme.Card(detail,new Padding(13,9,13,11)),2,2);
+            detailBody=body;
             Controls.Add(body);
-            Load+=delegate {if(paths.Count>0 && Index<0) SelectGame(0);};
+            Load+=delegate {
+                if(overview!=null)return;
+                EnsureShelf();
+                if(paths.Count>0 && Index<0)SelectGame(0);
+            };
             foreach (string row in GameTools.Get("Library").Split('\n'))
             {
                 var pair=row.Split('|');
@@ -270,7 +275,6 @@ namespace DirectUnzip
             }
             if (!string.IsNullOrEmpty(current)) info.Text="上次解压到 " + current + "。点「添加游戏」可选该目录。";
             Tag=current;
-            RefreshShelf(false);
         }
 
         void FitLibrary()
@@ -329,9 +333,13 @@ namespace DirectUnzip
         void UpdatePlayTime(int index)
         {
             if(index<0 || index>=shelf.Items.Count) return;
-            long seconds=GameLibrary.Played(paths[index]);
-            shelf.Items[index].Tag=seconds>0 ? "累计  "+GameLibrary.Duration(seconds) : "尚未游玩";
+            shelf.Items[index].Tag=PlayTimeLabel(index);
             shelf.Invalidate();
+        }
+        string PlayTimeLabel(int index)
+        {
+            long seconds=GameLibrary.Played(paths[index]);
+            return seconds>0 ? "累计  "+GameLibrary.Duration(seconds) : "尚未游玩";
         }
         void RefreshShelf(bool persist)
         {

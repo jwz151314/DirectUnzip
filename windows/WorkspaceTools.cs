@@ -35,12 +35,11 @@ namespace DirectUnzip
             if(!PictureStyle.Display(graphics,image,new Rectangle(Point.Empty,area)))graphics.DrawImage(image,bounds,crop,GraphicsUnit.Pixel);
             using(var tint=new SolidBrush(Color.FromArgb(104,AppTheme.Canvas)))graphics.FillRectangle(tint,bounds);
         }
-        internal Image Wallpaper {get{return pages.Wallpaper;}}
+        internal void DrawWallpaper(Graphics g,Size size) {pages.DrawWallpaper(g,size);}
         void SetWallpaper()
         {
             var old=pages.Wallpaper;
             pages.Wallpaper=GameTools.Picture(GameTools.Get("Wallpaper"),1920);
-            pages.Invalidate(true);
             ReloadArt(this);
             if(old!=null)old.Dispose();
         }
@@ -51,6 +50,7 @@ namespace DirectUnzip
         {
             if(games && (gamePage==null || gamePage.IsDisposed)) {
                 gamePage=new GameShelf(result);
+                gamePage.Overview();
                 gamePage.ReturnRequested+=delegate {Navigate(1);};
                 pages.Controls.Add(gamePage);
             }

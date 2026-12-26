@@ -260,6 +260,12 @@ namespace DirectUnzip
         private sealed class RoundedPanel : Panel
         {
             private readonly bool gradient,hasActions;
+            readonly ArtworkLayer sky=new ArtworkLayer();
+            protected override void Dispose(bool disposing)
+            {
+                if(disposing)sky.Dispose();
+                base.Dispose(disposing);
+            }
 
             internal RoundedPanel(bool gradient,bool hasActions=false)
             {
@@ -285,10 +291,13 @@ namespace DirectUnzip
             }
             protected override void OnPaintBackground(PaintEventArgs e)
             {
-                base.OnPaintBackground(e);
-                if (Width < 2 || Height < 2) return;
-                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                if (Width < 2 || Height < 2) {base.OnPaintBackground(e);return;}
                 float radius = Math.Min(14 * DeviceDpi / 96f, Math.Min(Width - 1, Height - 1) / 2f);
+                // Only the outer corners expose the underlying wallpaper.
+                var clip=e.Graphics.VisibleClipBounds;
+                if((clip.Left<radius+2 || clip.Right>Width-radius-2) &&
+                    (clip.Top<radius+2 || clip.Bottom>Height-radius-2))base.OnPaintBackground(e);
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
                 using (var shape = RoundRectangle(new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), radius))
                 using (var fill = new SolidBrush(gradient ? Navy : Surface))
                 {
@@ -296,7 +305,7 @@ namespace DirectUnzip
                     if (gradient) {
                         var saved=e.Graphics.Save();
                         e.Graphics.SetClip(shape,CombineMode.Intersect);
-                        DrawSky(e.Graphics);
+                        sky.Draw(e.Graphics,bannerArt??Night,ClientSize,DeviceDpi,DrawSky);
                         e.Graphics.Restore(saved);
                     }
                     using(var border=new Pen(gradient?Color.FromArgb(48,255,255,255):Border))

@@ -13,11 +13,25 @@ namespace DirectUnzip
         {
             readonly Timer frames=new Timer {Interval=15};
             readonly System.Diagnostics.Stopwatch elapsed=new System.Diagnostics.Stopwatch();
-            internal Image Wallpaper;
+            readonly ArtworkLayer backdrop=new ArtworkLayer();
+            Image wallpaper;
+            internal Image Wallpaper {
+                get {return wallpaper;}
+                set {backdrop.Dispose();wallpaper=value;Invalidate(true);}
+            }
+            internal void DrawWallpaper(Graphics g,Size size)
+            {
+                if(wallpaper==null)return;
+                if(size!=ClientSize) {PaintWallpaper(g,wallpaper,size);return;}
+                backdrop.Draw(g,wallpaper,size,DeviceDpi,buffer=>{
+                    buffer.Clear(AppTheme.Canvas);
+                    PaintWallpaper(buffer,wallpaper,size);
+                });
+            }
             protected override void OnPaintBackground(PaintEventArgs e)
             {
-                base.OnPaintBackground(e);
-                PaintWallpaper(e.Graphics,Wallpaper,ClientSize);
+                if(wallpaper==null)base.OnPaintBackground(e);
+                else DrawWallpaper(e.Graphics,ClientSize);
             }
             protected override void OnSizeChanged(EventArgs e)
             {
@@ -28,8 +42,8 @@ namespace DirectUnzip
             {
                 Margin=Padding.Empty;
                 frames.Tick+=delegate {
-                    double left=Math.Max(0,1-elapsed.Elapsed.TotalMilliseconds/165.0);
-                    Top=(int)Math.Round(12*DeviceDpi/96.0*left*left);
+                    double left=Math.Max(0,1-elapsed.Elapsed.TotalMilliseconds/110.0);
+                    Top=(int)Math.Round(7*DeviceDpi/96.0*left*left);
                     if(Top==0)Finish();
                 };
             }
@@ -47,13 +61,13 @@ namespace DirectUnzip
             {
                 Finish();
                 if(!Visible || !IsHandleCreated || !SystemInformation.IsMenuAnimationEnabled)return;
-                Top=Math.Max(1,12*DeviceDpi/96);
+                Top=Math.Max(1,7*DeviceDpi/96);
                 elapsed.Restart();
                 frames.Start();
             }
             protected override void Dispose(bool disposing)
             {
-                if(disposing)frames.Dispose();
+                if(disposing){frames.Dispose();backdrop.Dispose();}
                 base.Dispose(disposing);
             }
         }
@@ -228,16 +242,23 @@ namespace DirectUnzip
             if(movie!=null && !movie.IsDisposed && movie.Busy) {System.Media.SystemSounds.Beep.Play();return;}
             if(operation!=null && target!=1)return;
             if(gamePage!=null && gamePage.Visible && !gamePage.CanLeave)return;
+            if(target==section && target==3)return;
+            bool changed=section!=-1 && section!=target;
+            if(section!=target) {
+                if(section>=0) {
+                    AppTheme.StyleButton(navigation[section]);
+                    navigation[section].Update();
+                }
+                AppTheme.StyleButton(navigation[target],false,true);
+                navigation[target].Update();
+            }
             if(gamePage!=null && gamePage.Visible && target!=2)gamePage.CancelNameEdit();
             if(movie!=null && !movie.IsDisposed && movie.Visible && target!=3)movie.HideDraft();
             if(batch!=null)batch.Visible=target==4;
             if(settingsPage!=null)settingsPage.Visible=target==5;
             if(target==2 && section==2){gamePage.Overview();pages.Reveal();return;}
-            if(target==3 && section==3)return;
-            bool changed=section!=-1 && section!=target;
             pages.Finish();
             section=target;
-            for(int i=0;i<navigation.Length;i++)AppTheme.StyleButton(navigation[i],false,target==i);
             startPage.Visible=target==0;
             if(gamePage!=null)gamePage.Visible=false;
             extractionPage.Visible=target==1;

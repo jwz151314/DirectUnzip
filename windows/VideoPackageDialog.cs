@@ -47,7 +47,7 @@ namespace DirectUnzip
         {
             base.OnPaintBackground(e);
             var owner=Parent==null?null:Parent.FindForm() as MainForm;
-            if(owner!=null)MainForm.PaintWallpaper(e.Graphics,owner.Wallpaper,ClientSize);
+            if(owner!=null)owner.DrawWallpaper(e.Graphics,ClientSize);
         }
 
         // Navigation keeps the draft in memory. Explicit Close still discards it.

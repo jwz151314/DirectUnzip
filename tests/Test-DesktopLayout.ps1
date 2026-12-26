@@ -256,26 +256,81 @@ function Assert-SelectionAndWebP($App) {
     } finally {$widget.Dispose();$pic.Dispose()}
 }
 
+function Get-HomeGeometry($Form) {
+    $nav=$Form.GetType().GetField('navigation',$windowFlags).GetValue($Form)
+    $page=$Form.GetType().GetField('startPage',$windowFlags).GetValue($Form)
+    $buttons=@($nav)+@(Get-Controls $page | Where-Object {$_ -is [Windows.Forms.Button]})
+    $layout=foreach($b in $buttons){$b.RectangleToScreen($b.ClientRectangle).ToString()}
+    return "$($Form.WindowState) $($Form.Bounds) $($Form.ClientSize) $($Form.DeviceDpi) $layout"
+}
+
+function Assert-EditorGeometry($App,$Form,$Expected) {
+    # Exercise the real modal editor without touching the user's saved images.
+    $edit=$App.GetType('DirectUnzip.PictureCrop',$true).GetMethod('Edit',[Reflection.BindingFlags]'Static,NonPublic')
+    $sample=[Drawing.Bitmap]::new(360,560)
+    $timer=[Windows.Forms.Timer]::new()
+    $timer.Interval=40
+    $check=@{during=$null;apply=$false}
+    $timer.Add_Tick({
+        $dialog=[Windows.Forms.Application]::OpenForms | Where-Object Modal | Select-Object -First 1
+        if(!$dialog){return}
+        $timer.Stop()
+        try {
+            $check.during=Get-HomeGeometry $Form
+            if($check.apply){$dialog.AcceptButton.PerformClick()}else{$dialog.CancelButton.PerformClick()}
+        } finally {if($dialog.Visible){$dialog.Close()}}
+    })
+    try {
+        foreach($apply in $false,$true){
+            $check.during=$null
+            $check.apply=$apply
+            $timer.Start()
+            $result=$edit.Invoke($null,@($Form,$sample,[single]2.6,'HomeScene',$false))
+            try {
+                if($apply -ne ($null -ne $result)){throw 'Unexpected editor action'}
+                if($check.during -ne $Expected -or (Get-HomeGeometry $Form) -ne $Expected){
+                    throw "Image editor changed window or button geometry (apply=$apply)"
+                }
+            } finally {if($result){$result.Dispose()}}
+        }
+    } finally {$timer.Dispose();$sample.Dispose()}
+}
+
 function Assert-WallpaperAndCrop($App,$Form) {
+    # The test host is PowerShell. WPF checks the entry assembly of the shipped app.
+    if(!($App.GetCustomAttributesData() | Where-Object {$_.AttributeType.FullName -eq 'System.Windows.Media.DisableDpiAwarenessAttribute'})){
+        throw 'WebP decoding could change WinForms DPI awareness at runtime'
+    }
+    $geometry=Get-HomeGeometry $Form
     Assert-SelectionAndWebP $App
+    if((Get-HomeGeometry $Form) -ne $geometry){throw 'Image decoding changed the window or button geometry'}
+    Assert-EditorGeometry $App $Form $geometry
     $crop=$App.GetType('DirectUnzip.PictureCrop',$true).GetMethod('Crop',[Reflection.BindingFlags]'Static,NonPublic')
     $r=$crop.Invoke($null,@(800,400,[single]1,[single]2,[single]2,[single]-1))
     if($r.Width -ne 200 -or $r.Height -ne 200 -or $r.X -ne 600 -or $r.Y -ne 0){throw "Invalid crop $r"}
     $r=$crop.Invoke($null,@(400,800,[single]2,[single]1,[single]0.5,[single]0.5))
     if($r.Width -ne 400 -or $r.Height -ne 200 -or $r.Y -ne 300){throw 'Portrait crop not centered'}
     $hostPanel=$Form.GetType().GetField('pages',$windowFlags).GetValue($Form)
-    $wall=$hostPanel.GetType().GetField('Wallpaper',$windowFlags)
+    $wall=$hostPanel.GetType().GetProperty('Wallpaper',$windowFlags)
     $old=$wall.GetValue($hostPanel)
     $paper=[Drawing.Bitmap]::new(80,60)
     $brush=[Drawing.Graphics]::FromImage($paper)
     $page=$Form.GetType().GetField('startPage',$windowFlags).GetValue($Form)
     $screen=[Drawing.Bitmap]::new($page.Width,$page.Height)
     try {
-        $wall.SetValue($hostPanel,$paper)
+        $layer=$hostPanel.GetType().GetField('backdrop',$windowFlags).GetValue($hostPanel)
+        $cache=$layer.GetType().GetField('pixels',$windowFlags)
+        $last=$null
         foreach($color in [Drawing.Color]::Red,[Drawing.Color]::Blue) {
             $brush.Clear($color)
-            $hostPanel.Invalidate($true)
+            $wall.SetValue($hostPanel,$paper)
             $page.DrawToBitmap($screen,$page.ClientRectangle)
+            $frame=$cache.GetValue($layer)
+            if(!$frame -or [object]::ReferenceEquals($last,$frame)){throw 'Wallpaper not refreshed'}
+            $page.DrawToBitmap($screen,$page.ClientRectangle)
+            if(![object]::ReferenceEquals($frame,$cache.GetValue($layer))){throw 'Repeated paint regenerated wallpaper'}
+            if((Get-HomeGeometry $Form) -ne $geometry){throw 'Wallpaper change moved the window or buttons'}
+            $last=$frame
             $point=$screen.GetPixel(8,8)
             if(($color.R -gt 0 -and $point.R -le $point.B) -or ($color.B -gt 0 -and $point.B -le $point.R)) {
                 throw "Page wallpaper is covered or stale ($point)"
@@ -298,7 +353,7 @@ function Assert-ImageCorners($App,$Form) {
     $theme=$palette.GetMethod('ApplyMode',$static)
     $dark=$palette.GetField('Dark',$static).GetValue($null)
     $pages=$Form.GetType().GetField('pages',$windowFlags).GetValue($Form)
-    $wall=$pages.GetType().GetField('Wallpaper',$windowFlags)
+    $wall=$pages.GetType().GetProperty('Wallpaper',$windowFlags)
     $original=$wall.GetValue($pages)
     $page=$Form.GetType().GetField('startPage',$windowFlags).GetValue($Form)
     $controls=@(Get-Controls $page)
@@ -887,6 +942,15 @@ try {
             $libraryButton.PerformClick()
             $shelf=$formType.GetField('gamePage',$windowFlags).GetValue($form)
             Assert-ControlsFit $shelf @('游戏管理','全部游戏','更换图片')
+            $overview=$shelf.GetType().GetField('overview',$windowFlags)
+            $originalPage=$overview.GetValue($shelf)
+            if(!$originalPage -or $shelf.GetType().GetField('shelfReady',$windowFlags).GetValue($shelf)){
+                throw 'Library loaded hidden game details before they were requested'
+            }
+            $nav[0].PerformClick()
+            $nav[2].PerformClick()
+            Assert-ControlsFit $shelf @('游戏管理','全部游戏','更换图片')
+            if(![object]::ReferenceEquals($originalPage,$overview.GetValue($shelf))){throw 'Unchanged library was rebuilt'}
             Save-Preview $form 'windows-library.png'
             (Get-Controls $shelf | Where-Object Text -CEQ '游戏管理' | Select-Object -First 1).PerformClick()
             $passwordField=$formType.GetField('password',$windowFlags).GetValue($form)

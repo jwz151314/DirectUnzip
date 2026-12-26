@@ -7,6 +7,15 @@ namespace DirectUnzip
     internal sealed partial class GameShelf
     {
         Control overview;
+        Control detailBody;
+        bool shelfReady;
+
+        void EnsureShelf()
+        {
+            if(shelfReady)return;
+            RefreshShelf(false);
+            shelfReady=true;
+        }
         internal bool CanLeave {get{return !busy || playing;}}
         void Details(int index,int action)
         {
@@ -15,16 +24,24 @@ namespace DirectUnzip
                 overview.Dispose();
                 overview=null;
             }
+            detailBody.Visible=true;
+            EnsureShelf();
             SelectGame(index);
             if(action>=0) RunAction(action);
         }
 
         internal void Overview()
         {
-            if(busy || editor.Visible)return;
-            if(overview!=null) {overview.Dispose();overview=null;}
+            // Edits go through Details(), which discards the overview.
+            if(busy || editor.Visible || overview!=null)return;
             int active=Math.Max(0,Index);
-            if(active>=paths.Count)active=0;
+            BuildOverview(active<paths.Count ? active : 0);
+        }
+
+        void BuildOverview(int active)
+        {
+            detailBody.Visible=false;
+            if(overview!=null)overview.Dispose();
             var page=MainForm.Rows(62,0,54,205);
             overview=page;
             page.Padding=new Padding(22,10,22,20);
@@ -51,7 +68,7 @@ namespace DirectUnzip
             title.Font=new Font(Font.FontFamily,20,FontStyle.Bold);
             title.ForeColor=Color.White;
             caption.Controls.Add(title,0,2);
-            var duration=AppTheme.Label(any?(string)shelf.Items[active].Tag:"选择文件夹，自动识别游戏启动程序");
+            var duration=AppTheme.Label(any?PlayTimeLabel(active):"选择文件夹，自动识别游戏启动程序");
             duration.ForeColor=Color.White;
             caption.Controls.Add(duration,0,3);
             var actions=AppTheme.Grid(2,1);
@@ -73,7 +90,7 @@ namespace DirectUnzip
                 tile.Size=new Size(166,174);
                 tile.Margin=new Padding(0,0,12,0);
                 var cover=new ScenePanel(1+i%5,covers[i]) {Cursor=Cursors.Hand};
-                cover.Click+=delegate {SelectGame(index);Overview();};
+                cover.Click+=delegate {if(index!=active)BuildOverview(index);};
                 tile.Controls.Add(cover,0,0);
                 var button=MainForm.LinkButton(GameLibrary.Title(paths[i]),()=>Details(index,-1),i==active);
                 button.UseMnemonic=false;

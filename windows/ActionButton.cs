@@ -104,8 +104,7 @@ namespace DirectUnzip
             if (Width<12 || Height<12) return;
             g.SmoothingMode=SmoothingMode.AntiAlias;
             float scale=DeviceDpi/96f;
-            float inset=press*1.7f*scale;
-            var bounds=new RectangleF(1f+inset,1f+inset,Width-2f-2*inset,Height-2f-2*inset);
+            var bounds=new RectangleF(1f,1f,Width-2f,Height-2f);
             if(bounds.Width<2 || bounds.Height<2) return;
             bool primary=Enabled && BackColor==AppTheme.Accent;
             bool setting=Text=="高级设置" || Text=="整理与历史" || Text=="完整性检测" || Text=="本地密码本";
