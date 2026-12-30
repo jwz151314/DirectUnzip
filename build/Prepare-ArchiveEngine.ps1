@@ -55,12 +55,32 @@ $android = @(
     @('x86_64','fcd1a3b3e2082f29a888eca86c98b3bd170fdd6d4400a0dbf47cbb8e9ec1c630','c9bcd9a8067a19c9c0e4893a72d314a2e37d6b67ce8dd05c67b9bbacad044b4f'),
     @('i686','70eab7601039c8e0bc6f6803ea4cc515838a9b4c079f2d577a05b78e6de4c46f','99eaa2dc9b0c106c7626775905922d76102e07a1a537df04c2ac790557fe31c8')
 )
+# Termux rotates out old packages. Use the same binaries from the pinned public
+# APK when the original pair of verified .deb files isn't in the local cache.
+$abis = @{ aarch64='arm64-v8a'; arm='armeabi-v7a'; i686='x86'; x86_64='x86_64' }
+$previous = $null
 foreach ($component in $android) {
     $arch = $component[0]
-    $engine = Receive-ArchiveAsset "$packages/7/7zip/7zip_26.06_${arch}.deb" $component[1]
-    $runtime = Receive-ArchiveAsset "$packages/libc/libc++/libc++_30_${arch}.deb" $component[2]
     $target = Join-Path $Destination "android-binaries/$arch"
     [IO.Directory]::CreateDirectory($target) > $null
+    if (!(Test-Path -LiteralPath "$Destination/7zip_26.06_${arch}.deb") -or
+        !(Test-Path -LiteralPath "$Destination/libc++_30_${arch}.deb")) {
+        if (!$previous) {
+            $url = 'https://github.com/jwz151314/DirectUnzip/releases/download/v2.1.0/DirectUnzip-2.1.0-android.apk'
+            $previous = Receive-ArchiveAsset $url '3d931934ae987951568e9fda17f21d94d83454e3477551bf7e0511b0913509ab'
+        }
+        $apk = [IO.Compression.ZipFile]::OpenRead($previous)
+        try {
+            foreach ($library in 'libdirectunzip7z.so','libc++_shared.so') {
+                $entry = $apk.GetEntry("lib/$($abis[$arch])/$library")
+                if (!$entry -or !$entry.Length) { throw "Missing Android library: $arch/$library" }
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $target $library), $true)
+            }
+        } finally { $apk.Dispose() }
+        continue
+    }
+    $engine = Receive-ArchiveAsset "$packages/7/7zip/7zip_26.06_${arch}.deb" $component[1]
+    $runtime = Receive-ArchiveAsset "$packages/libc/libc++/libc++_30_${arch}.deb" $component[2]
     Expand-TermuxMember $engine 'bin\7zz' (Join-Path $target 'libdirectunzip7z.so')
     Expand-TermuxMember $runtime 'lib\libc++_shared.so' (Join-Path $target 'libc++_shared.so')
 }

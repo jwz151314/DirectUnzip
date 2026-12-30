@@ -14,7 +14,7 @@ $env:ANDROID_HOME = 'C:\Android\Sdk'
 
 ## 构建流程
 
-1. `build/Prepare-ArchiveEngine.ps1` 下载固定版本的 Windows 7-Zip、Android Termux 包和上游源码，核对脚本里的 SHA-256，解包到 `.cache/engine`。构建配方、补丁和许可随源码提供。网络受限时可以预先放入相同名称且校验值匹配的下载文件。如果上游撤下版本，应更新来源并独立核对摘要。
+1. `build/Prepare-ArchiveEngine.ps1` 下载固定版本的 Windows 7-Zip 和上游源码，核对 SHA-256 后解包到 `.cache/engine`。Android 复用缓存中已校验的 Termux 7zip 26.06 和 libc++ 30 包。因上游已移除旧版本，缺少缓存时会下载并校验 [2.1.0 公用版 APK](https://github.com/jwz151314/DirectUnzip/releases/download/v2.1.0/DirectUnzip-2.1.0-android.apk)，仅提取各架构的两个原生库。发布测试会逐一核对这八个文件的 SHA-256。构建配方、补丁和许可随源码提供。网络受限时可以预先放入相同名称且校验值匹配的下载文件。
 2. `build-windows.ps1` 编译 Windows 客户端。安卓使用 `android/build.ps1` 调用 javac、D8、AAPT2、zipalign 和 apksigner。
 3. 首次构建会在不纳入 Git 的 `.android-signing` 生成本地测试签名。密码文件绑定当前 Windows 用户。发布者可用 `-SigningDirectory` 指向仓库外已有的签名目录，需包含同一账号可读取的 directunzip.p12 和 password.dpapi，别名 directunzip。请妥善保管密钥。不要提交签名文件。
 4. 产物与 SHA-256 清单位于 `dist/公用版`。签名和构建时间会影响二进制摘要。
