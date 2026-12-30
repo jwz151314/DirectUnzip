@@ -472,15 +472,7 @@ public class PublicUiTest {
         }
         find("批量解压").performClick();
         pick(7,doc("story.zip"));
-        // Model a recognized local downloads volume so the production space check runs.
-        String downloads="com.android.providers.downloads.documents";
-        Docs volume=new Docs();
-        volume.root=root;
-        android.content.pm.ProviderInfo providerInfo=new android.content.pm.ProviderInfo();
-        providerInfo.authority=downloads;
-        volume.attachInfo(app,providerInfo);
-        ShadowContentResolver.registerProviderInternal(downloads,volume);
-        pick(2,DocumentsContract.buildTreeDocumentUri(downloads,"results"));
+        selectDownloads("results");
         assertTrue(find("开始批量解压").performClick());
         idle();
         assertTrue(find("任务中心").isSelected());
@@ -530,6 +522,100 @@ public class PublicUiTest {
         app.beginTransfer("关闭浮条",task -> ()->{});
         assertEquals(View.GONE,overlay.getVisibility());
         idle();
+    }
+
+    private void selectDownloads(String folder) {
+        // Model a recognized local downloads volume so the production space check runs.
+        String downloads="com.android.providers.downloads.documents";
+        Docs volume=new Docs();
+        volume.root=root;
+        android.content.pm.ProviderInfo providerInfo=new android.content.pm.ProviderInfo();
+        providerInfo.authority=downloads;
+        volume.attachInfo(app,providerInfo);
+        ShadowContentResolver.registerProviderInternal(downloads,volume);
+        pick(2,DocumentsContract.buildTreeDocumentUri(downloads,folder));
+    }
+
+    private void encryptedFixture() throws Exception {
+        String hex="000000146674797069736f6d0000000069736f6d0000002c6d6f6f76000000247472616b0000001c6d6469610000001468646c72000000000000000076696465000000096d64617400";
+        byte[] cover=new byte[hex.length()/2];
+        for(int i=0;i<cover.length;i++) cover[i]=(byte)Integer.parseInt(hex.substring(2*i,2*i+2),16);
+        java.nio.file.Files.write(file("cover.mp4").toPath(),cover);
+        fixture("sample.txt");
+        assertTrue(file("output").mkdir());
+        try(FileInputStream source=new FileInputStream(file("sample.txt"));
+                FileInputStream video=new FileInputStream(file("cover.mp4"));
+                OutputStream output=new FileOutputStream(file("protected.mp4"))) {
+            VideoEngine.create(source.getChannel(),video.getChannel(),"sample.txt","fixture-only",output,n->{},()->{});
+        }
+        selectDownloads("output");
+        pick(1,doc("protected.mp4"));
+        idle();
+    }
+
+    private void retryPrompt() throws Exception {
+        AlertDialog error=dialog();
+        assertNotNull(status().getText().toString(),error);
+        assertTrue(error.isShowing());
+        assertEquals("解压码错误",Shadows.shadowOf(error).getTitle().toString());
+        assertFalse(Shadows.shadowOf(error).getMessage().toString().contains("incorrect-secret"));
+        error.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        idle();
+    }
+
+    @Test public void wrongCodeIsVisibleAndRetryUsesSameArchive() throws Exception {
+        encryptedFixture();
+        find("解压").performClick();
+        assertEquals("请输入解压码。",app.code.getError().toString());
+        app.code.setText("incorrect-secret");
+        ((CheckBox)field("show")).setChecked(true);
+        find("解压").performClick();
+        idle();
+        assertEquals(ArchiveEngine.WrongCode.HINT,status().getText().toString());
+        assertEquals(0,file("output").list().length);
+        assertFalse(((CheckBox)field("show")).isChecked());
+        retryPrompt();
+        assertEquals(0,app.code.getSelectionStart());
+        assertEquals(app.code.length(),app.code.getSelectionEnd());
+        assertNotNull(app.code.getError());
+        find("完整性检测").performClick();
+        idle();
+        retryPrompt();
+        app.code.setText("fixture-only");
+        assertNull(app.code.getError());
+        find("解压").performClick();
+        idle();
+        assertTrue(status().getText().toString(),status().getText().toString().contains("解压完成"));
+        assertEquals(1,file("output").list().length);
+        assertEquals(0,app.code.length());
+    }
+
+    private EditText queueCode() {
+        ViewGroup panel=(ViewGroup)find("解压此项").getParent().getParent();
+        for(int i=0;i<panel.getChildCount();i++)
+            if(panel.getChildAt(i) instanceof EditText)return (EditText)panel.getChildAt(i);
+        throw new AssertionError("Missing retry input");
+    }
+
+    @Test public void batchDistinguishesMissingAndRejectedCodes() throws Exception {
+        encryptedFixture();
+        find("任务中心").performClick();
+        pick(7,doc("protected.mp4"));
+        find("开始批量解压").performClick();
+        idle();
+        assertTrue(status().getText().toString().contains("等待解压码 1"));
+        queueCode().setText("incorrect-secret");
+        find("解压此项").performClick();
+        idle();
+        String message=status().getText().toString();
+        assertTrue(message,message.contains("解压码错误 1 项") && message.contains("等待解压码 0"));
+        retryPrompt();
+        assertNotNull(queueCode().getError());
+        queueCode().setText("fixture-only");
+        find("解压此项").performClick();
+        idle();
+        assertTrue(status().getText().toString(),status().getText().toString().contains("已解压 1"));
+        assertFalse(status().getText().toString().contains("解压码错误"));
     }
 
     @Test public void videoAndParts() throws Exception {
@@ -588,6 +674,10 @@ public class PublicUiTest {
         pick(1,doc("bad.zip"));idle();
         String preview=((TextView)field("preview")).getText().toString();
         assertTrue(preview+" "+status().getText(),preview.contains("程序或脚本"));
+        find("完整性检测").performClick();idle();
+        assertFalse(status().getText().toString().contains("解压码错误"));
+        assertNull(app.code.getError());
+        assertNull(dialog());
         app.recover();idle();
         assertEquals(Collections.singleton("good.txt"),field("selection"));
     }

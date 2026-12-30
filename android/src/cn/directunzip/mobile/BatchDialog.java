@@ -58,6 +58,7 @@ final class BatchDialog {
     }
 
     private int offset;
+    private Item retryFocus;
     private boolean refreshPending;
     private void scheduleRefresh() {
         if(refreshPending || activity.isDestroyed())return;
@@ -115,7 +116,7 @@ final class BatchDialog {
             boolean processing=item==current;
             String note=processing?"正在解压":item.label();
             if(!processing && !item.details.isEmpty())note+=" · "+item.details;
-            card.addView(activity.text(note,13,activity.MUTED),activity.spaced(4));
+            card.addView(activity.text(note,13,item.state==State.WRONG_CODE?activity.ERROR:activity.MUTED),activity.spaced(4));
             if(i<pending && !processing) {
                 Button up=activity.action("上移",()->{queue.move(item,-1);activity.refreshTasks();},false);
                 Button down=activity.action("下移",()->{queue.move(item,1);activity.refreshTasks();},false);
@@ -128,6 +129,11 @@ final class BatchDialog {
             } else if(idle && (item.state==State.NEEDS_CODE || item.state==State.WRONG_CODE)) {
                 EditText input=activity.secretField();
                 input.setHint("解压码");
+                if (item.state==State.WRONG_CODE) input.setError("解压码错误，请重新输入");
+                if (retryFocus == item) {
+                    retryFocus=null;
+                    input.post(()->MainActivity.focusCode(input));
+                }
                 card.addView(input,activity.spaced(6));
                 activity.actions(card,activity.action("解压此项",()->{
                     String code=input.getText().toString();
@@ -174,7 +180,7 @@ final class BatchDialog {
                     }
                 } catch (ArchiveEngine.WrongCode wrong) {
                     item.state = State.WRONG_CODE;
-                    item.details = "解压码未通过校验。请在队列结束后重新输入。";
+                    item.details = "请检查大小写和前后空格后重试。";
                 } catch (Exception error) {
                     if (task.cancelled) {
                         if (selected == null) queue.append(item);
@@ -187,15 +193,22 @@ final class BatchDialog {
             return () -> {
                 current = null;
                 running = false;
-                int completed = 0, waiting = 0, failed = 0;
+                int completed = 0, waiting = 0, failed = 0, wrong = 0;
                 for (Item item : items) {
                     if (item.state == State.COMPLETED) completed++;
-                    if (item.state == State.NEEDS_CODE || item.state == State.WRONG_CODE) waiting++;
+                    if (item.state == State.NEEDS_CODE) waiting++;
+                    if (item.state == State.WRONG_CODE) wrong++;
                     if (item.state == State.FAILED) failed++;
                 }
                 activity.setStatus((task.cancelled ? "已停止批量解压。" : "批次已处理。")
-                        + " 已解压 " + completed + "，等待解压码 " + waiting + "，失败 " + failed + "。", failed > 0);
-                if (task.expand) activity.setStatus("已解压 " + completed + "，等待解压码 " + waiting + "，失败 " + failed + "。" + task.budget.summary(), failed > 0);
+                        + (wrong>0 ? " 解压码错误 " + wrong + " 项。" : "")
+                        + " 已解压 " + completed + "，等待解压码 " + waiting + "，失败 " + failed + "。"
+                        + (task.expand ? task.budget.summary() : ""), failed > 0 || wrong > 0);
+                if (!task.cancelled && selected != null && selected.get(0).state == State.WRONG_CODE)
+                    activity.promptWrongCode(()->{
+                        retryFocus=selected.get(0);
+                        activity.showTasks();
+                    });
 
             };
         });

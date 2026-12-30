@@ -72,7 +72,7 @@ public final class MainActivity extends Activity {
         });
     }
     int INK, MUTED, CANVAS, FIELD, BORDER;
-    private int ERROR;
+    int ERROR;
     private boolean dark;
     private Button members, theme, advanced, organize, pauseButton, verifyButton, vaultButton;
     private CheckBox nested;
@@ -562,6 +562,16 @@ public final class MainActivity extends Activity {
         LinearLayout credentials = row();
         code = secretField();
         code.setHint("解压码（加密时填写）");
+        code.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s,int start,int count,int after) {}
+            public void onTextChanged(CharSequence s,int start,int before,int count) {}
+            public void afterTextChanged(android.text.Editable value) {
+                if (code.getError() == null) return;
+                code.setError(null);
+                if (ArchiveEngine.WrongCode.HINT.contentEquals(status.getText()))
+                    setStatus("输入解压码，然后点「解压」。",false);
+            }
+        });
         credentials.addView(code, weighted());
         show = new CheckBox(this);
         show.setText("显示");
@@ -908,6 +918,37 @@ public final class MainActivity extends Activity {
     void begin(String message, Work work) { startWork(message,work,false); }
     void beginTransfer(String message, Work work) { startWork(message,work,true); }
 
+    static void focusCode(EditText field) {
+        field.requestFocus();
+        field.selectAll();
+        field.post(() -> {
+            if (!field.isShown() || !field.hasFocus()) return;
+            field.requestRectangleOnScreen(new Rect(0,0,field.getWidth(),field.getHeight()));
+            android.view.inputmethod.InputMethodManager keyboard =
+                    (android.view.inputmethod.InputMethodManager)field.getContext().getSystemService(INPUT_METHOD_SERVICE);
+            if (keyboard != null) keyboard.showSoftInput(field,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+        });
+    }
+
+    void promptWrongCode(Runnable retry) {
+        if (isDestroyed() || isFinishing()) return;
+        new AlertDialog.Builder(this).setTitle("解压码错误")
+                .setMessage("请检查大小写以及开头或结尾是否多了空格。")
+                .setNegativeButton("关闭",null)
+                .setPositiveButton("重新输入",(d,i)->retry.run()).show();
+    }
+
+    private void wrongCode() {
+        show.setChecked(false);
+        setStatus(ArchiveEngine.WrongCode.HINT,true);
+        code.setError("解压码错误，请重新输入");
+        promptWrongCode(()->{
+            shelf.hide();
+            leaveUtility();
+            focusCode(code);
+        });
+    }
+
     private void startWork(String message, Work work, boolean foreground) {
         if (active != null) return;
         Job task = new Job();
@@ -935,7 +976,8 @@ public final class MainActivity extends Activity {
             } catch (Exception failure) {
                 String detail = failure.getMessage();
                 boolean cancelled = task.cancelled;
-                result = () -> setStatus(cancelled ? "操作已取消。" + (task.policy.canResume ? "大文件可用相同设置重试续传。" : "")
+                if (!cancelled && failure instanceof ArchiveEngine.WrongCode) result = this::wrongCode;
+                else result = () -> setStatus(cancelled ? "操作已取消。" + (task.policy.canResume ? "大文件可用相同设置重试续传。" : "")
                         : detail == null || detail.isEmpty() ? "操作失败。" : detail, !cancelled);
             }
             Runnable complete = result;
@@ -1174,6 +1216,7 @@ public final class MainActivity extends Activity {
         });
         worker.execute(() -> {
             Bitmap image = null;
+            boolean rejected = false;
             String message = "";
             try (AndroidFiles.ArchiveInput file = openSelected(task)) {
                 ArchiveEngine.Package fresh = file.inspect(password, task);
@@ -1194,7 +1237,9 @@ public final class MainActivity extends Activity {
                     image = BitmapFactory.decodeByteArray(bytes,0,bytes.length,options);
                     if (image == null) throw new IOException("图片解码失败。");
                 } else message = output.text();
-            } catch (Exception error) { image = null; message = "无法预览。 " + error.getMessage(); }
+            } catch (ArchiveEngine.WrongCode wrong) { rejected = true; }
+            catch (Exception error) { image = null; message = "无法预览。 " + error.getMessage(); }
+            boolean invalidCode = rejected;
             String contents = message;
             Bitmap bitmap = image;
             runOnUiThread(() -> {
@@ -1203,6 +1248,7 @@ public final class MainActivity extends Activity {
                 wait.dismiss();
                 updateControls();
                 if (task.cancelled) return;
+                if (invalidCode) { wrongCode(); return; }
                 AlertDialog.Builder view = new AlertDialog.Builder(this).setTitle(name).setPositiveButton("关闭",null);
                 if (bitmap != null) {
                     ImageView picture = new ImageView(this);
@@ -1477,6 +1523,7 @@ public final class MainActivity extends Activity {
                 archive.items.stream().anyMatch(item -> selection.contains(item.name) && item.encrypted()));
         if (needsCode && entered.isEmpty()) {
             setStatus("请输入解压码。", true);
+            code.setError("请输入解压码。");
             code.requestFocus();
             return;
         }

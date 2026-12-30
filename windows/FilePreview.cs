@@ -92,6 +92,11 @@ namespace DirectUnzip
                         }
                         else message.Text = Decode(bytes);
                     }
+                    catch (ArchivePasswordException) {
+                        dialog.Text = "解压码错误";
+                        message.ForeColor = AppTheme.Error;
+                        message.Text = ArchivePasswordException.Hint + "请返回解压设置重新输入。";
+                    }
                     catch (Exception error) { message.Text = "无法预览。 " + error.Message; }
                     finally { busy = false; if (stop.IsCancellationRequested) dialog.Close(); }
                 };

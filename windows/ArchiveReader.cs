@@ -47,7 +47,9 @@ namespace DirectUnzip
     internal sealed class ArchivePasswordException : IOException
     {
         internal ArchivePasswordException()
-            : base("密码不正确，请检查后重试。") { }
+            : base(Hint) { }
+
+        internal const string Hint = "解压码错误，请检查大小写和前后空格后重试。";
     }
 
     internal static class ArchiveReader

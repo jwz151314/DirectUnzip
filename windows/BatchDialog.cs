@@ -10,11 +10,12 @@ namespace DirectUnzip
 {
     internal sealed class BatchDialog : UserControl
     {
-        private enum State { Pending, NeedsCode, Completed, Failed }
+        private enum State { Pending, NeedsCode, WrongCode, Completed, Failed }
 
         private sealed class Item : ListViewItem
         {
             internal readonly string Path;
+            internal bool CanRetry { get { return State == State.NeedsCode || State == State.WrongCode; } }
             internal State State;
 
             internal Item(string path) : base(System.IO.Path.GetFileName(path))
@@ -209,11 +210,13 @@ namespace DirectUnzip
         private async Task RetrySelected()
         {
             Item item = Selected;
-            if (operation != null || item == null || item.State != State.NeedsCode) return;
-            if(code.TextLength==0){code.Focus();return;}
+            if (operation != null || item == null || !item.CanRetry) return;
+            if(code.TextLength==0){status.Text="请先输入所选任务的解压码。";code.Focus();return;}
             string entered=code.Text;
             code.Clear();
             await Run(new[]{item},entered);
+            if (!IsDisposed && item.State == State.WrongCode && Selected == item)
+                MainForm.PromptWrongCode(this, code);
         }
 
         private async Task Run(Item[] items, string password)
@@ -262,7 +265,7 @@ namespace DirectUnzip
                             item.Update(State.Completed, options.Skipped > 0 ? "已解压，内层有跳过" : added>0?"已解压并入库":"已解压", result + options.Summary());
                         }
                     }
-                    catch (ArchivePasswordException error) { item.Update(State.NeedsCode, "解压码错误", error.Message); }
+                    catch (ArchivePasswordException error) { item.Update(State.WrongCode, "解压码错误", error.Message); }
                     catch (InvalidDataException error) { item.Update(State.Failed, "失败", error.Message); }
                     catch (IOException error) { item.Update(State.Failed, "失败", error.Message); }
                     catch (UnauthorizedAccessException error) { item.Update(State.Failed, "失败", error.Message); }
@@ -291,7 +294,7 @@ namespace DirectUnzip
             bool idle = operation == null;
             var items = list.Items.Cast<Item>().ToArray();
             AppTheme.EnablePrimary(start, idle && items.Any(item => item.State == State.Pending));
-            retry.Enabled = idle && Selected != null && Selected.State == State.NeedsCode;
+            retry.Enabled = idle && Selected != null && Selected.CanRetry;
             pause.Enabled = !idle;
             remove.Enabled = Selected != null && Selected != running;
             up.Enabled = down.Enabled = remove.Enabled && Selected.State == State.Pending;
@@ -300,8 +303,10 @@ namespace DirectUnzip
             code.Enabled=retry.Enabled;
             close.Text = idle ? "清空列表" : "取消批次";
             close.Enabled=!idle || items.Length>0;
+            int wrong = items.Count(item => item.State == State.WrongCode);
+            status.ForeColor = idle && wrong > 0 ? AppTheme.Error : AppTheme.Muted;
             if(idle && items.Length==0) {status.Text="暂无任务，点击「添加文件」创建批量解压任务。";meter.Value=0;}
-            else if (idle) status.Text = string.Format("待处理 "+items.Count(item=>item.State==State.Pending)+" 项  ·  已解压 {0} 项  ·  等待解压码 {1} 项  ·  失败 {2} 项",
+            else if (idle) status.Text = (wrong > 0 ? "解压码错误 " + wrong + " 项  ·  " : "") + string.Format("待处理 "+items.Count(item=>item.State==State.Pending)+" 项  ·  已解压 {0} 项  ·  等待解压码 {1} 项  ·  失败 {2} 项",
                 items.Count(item => item.State == State.Completed), items.Count(item => item.State == State.NeedsCode),
                 items.Count(item => item.State == State.Failed));
         }

@@ -37,7 +37,8 @@ final class ArchiveEngine {
     }
 
     static final class WrongCode extends IOException {
-        WrongCode() { super("解压码不正确。"); }
+        static final String HINT="解压码错误，请检查大小写和前后空格后重试。";
+        WrongCode() { super(HINT); }
     }
 
     static void checkCode(String code) throws IOException {

@@ -538,6 +538,96 @@ function Wait-ClientTask($Task) {
     $Task.GetAwaiter().GetResult() > $null
 }
 
+function Assert-CodeFeedback($App,$Form) {
+    $root=Join-Path ([IO.Path]::GetTempPath()) ('du-code-feedback-'+[guid]::NewGuid().ToString('N'))
+    $null=[IO.Directory]::CreateDirectory($root)
+    $static=[Reflection.BindingFlags]'Static,NonPublic'
+    $type=$Form.GetType()
+    $timer=[Windows.Forms.Timer]::new()
+    $timer.Interval=50
+    $prompts=@{count=0;caption='';button=''}
+    $timer.Add_Tick({
+        $dialog=[Windows.Forms.Application]::OpenForms | Where-Object Modal | Select-Object -First 1
+        if(!$dialog){return}
+        $prompts.count++
+        $prompts.caption=$dialog.Text
+        $prompts.button=$dialog.AcceptButton.Text
+        if($dialog.AcceptButton){$dialog.AcceptButton.PerformClick()}else{$dialog.Close()}
+    })
+    # PowerShell can restore its default context after each DoEvents call.
+    # Dispatch each asynchronous UI operation just like a WinForms click.
+    $uiContext=[Windows.Forms.WindowsFormsSynchronizationContext]::new()
+    $oldContext=[Threading.SynchronizationContext]::Current
+    $queue=$null
+    try {
+        $cover=Join-Path $root 'cover.mp4'
+        $sample=Join-Path $root 'sample.txt'
+        $movie=Join-Path $root 'protected.mp4'
+        $hex='000000146674797069736f6d0000000069736f6d0000002c6d6f6f76000000247472616b0000001c6d6469610000001468646c72000000000000000076696465000000096d64617400'
+        [IO.File]::WriteAllBytes($cover,[byte[]]($hex -split '(..)' | Where-Object {$_} | ForEach-Object {[Convert]::ToByte($_,16)}))
+        [IO.File]::WriteAllText($sample,'sample text')
+        $pack=$App.GetType('DirectUnzip.EncryptedVideoWriter',$true).GetMethod('Create',$static)
+        $null=$pack.Invoke($null,@($sample.PSObject.BaseObject,$cover.PSObject.BaseObject,$movie.PSObject.BaseObject,'fixture-only',[Progress[int]]::new(),[Threading.CancellationToken]::None))
+        [Threading.SynchronizationContext]::SetSynchronizationContext($uiContext)
+        Wait-ClientTask ($type.GetMethod('LoadFile',$windowFlags).Invoke($Form,@($movie.PSObject.BaseObject)))
+        $inputBox=$type.GetField('password',$windowFlags).GetValue($Form)
+        $mask=$type.GetField('showPassword',$windowFlags).GetValue($Form)
+        $label=$type.GetField('status',$windowFlags).GetValue($Form)
+        $extract=$type.GetMethod('ExtractFile',$windowFlags)
+        $verify=$type.GetMethod('CheckArchive',$windowFlags)
+        $timer.Start()
+        [Threading.SynchronizationContext]::SetSynchronizationContext($uiContext)
+        Wait-ClientTask ($extract.Invoke($Form,@()))
+        if($prompts.count -or $label.Text -notlike '请输入*'){throw 'Missing code treated as rejected'}
+        $inputBox.Text='incorrect-secret'
+        $mask.Checked=$true
+        [Threading.SynchronizationContext]::SetSynchronizationContext($uiContext)
+        Wait-ClientTask ($extract.Invoke($Form,@()))
+        if($prompts.count -ne 1 -or $prompts.caption -ne '解压码错误' -or $prompts.button -ne '重新输入' -or
+            $label.Text -notlike '解压码错误*' -or $label.Text.Contains($inputBox.Text) -or $mask.Checked -or
+            $inputBox.SelectionLength -ne $inputBox.TextLength -or !$inputBox.Enabled){throw "Missing extraction retry prompt: $($label.Text)"}
+        if(Get-ChildItem -LiteralPath $root -Directory -Force){throw 'Failed extraction published output'}
+        [Threading.SynchronizationContext]::SetSynchronizationContext($uiContext)
+        Wait-ClientTask ($verify.Invoke($Form,@('verify')))
+        if($prompts.count -ne 2){throw 'Missing integrity verification prompt'}
+        $inputBox.Text='fixture-only'
+        [Threading.SynchronizationContext]::SetSynchronizationContext($uiContext)
+        Wait-ClientTask ($verify.Invoke($Form,@('verify')))
+        if($prompts.count -ne 2 -or $label.Text -notlike '整包检测通过*'){throw 'Could not retry with correct code'}
+
+        $batch=$App.GetType('DirectUnzip.BatchDialog',$true)
+        $queue=$batch.GetConstructors($windowFlags)[0].Invoke(@([string[]]@($movie),$root.PSObject.BaseObject))
+        $Form.Controls.Add($queue)
+        $queue.BringToFront()
+        [Threading.SynchronizationContext]::SetSynchronizationContext($uiContext)
+        Wait-ClientTask ($batch.GetMethod('Run',$windowFlags).Invoke($queue,@($null,$null)))
+        $list=$batch.GetField('list',$windowFlags).GetValue($queue)
+        if($list.Items[0].SubItems[1].Text -ne '等待解压码'){throw 'Batch should wait for input'}
+        $list.Items[0].Selected=$true
+        $batch.GetField('code',$windowFlags).GetValue($queue).Text='incorrect-secret'
+        [Threading.SynchronizationContext]::SetSynchronizationContext($uiContext)
+        Wait-ClientTask ($batch.GetMethod('RetrySelected',$windowFlags).Invoke($queue,@()))
+        $summary=$batch.GetField('status',$windowFlags).GetValue($queue).Text
+        if($prompts.count -ne 3 -or $list.Items[0].SubItems[1].Text -ne '解压码错误' -or
+            !$summary.Contains('解压码错误 1 项') -or !$batch.GetField('retry',$windowFlags).GetValue($queue).Enabled){
+            throw "Wrong batch retry state: $summary"
+        }
+        'Encrypted MP4 prompts verified for extraction, verification, re-entry and batch retry.'
+    } finally {
+        [Threading.SynchronizationContext]::SetSynchronizationContext($oldContext)
+        # WinForms shares its marshaling control with later tests on this thread.
+        $timer.Dispose()
+        if($queue){$queue.Dispose()}
+        $type.GetMethod('ResetArchive',$windowFlags).Invoke($Form,@())
+        $type.GetMethod('UpdateControls',$windowFlags).Invoke($Form,@())
+        $dir=Get-Item -LiteralPath $root
+        if ($dir.Parent.FullName -eq [IO.Path]::GetTempPath().TrimEnd('\') -and
+            $dir.Name -match '^du-code-feedback-[0-9a-f]{32}$' -and !($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            Remove-Item -LiteralPath $dir.FullName -Recurse -Force
+        }
+    }
+}
+
 function Assert-ExtractionPhases($App, $Meter, $PhaseLog) {
     $root = Join-Path ([IO.Path]::GetTempPath()) ('directunzip-progress-' + [guid]::NewGuid().ToString('N'))
     $static = [Reflection.BindingFlags]'Static,NonPublic'
@@ -976,6 +1066,7 @@ try {
             [Windows.Forms.Application]::DoEvents()
             if ($sample.Percent -ne 75 -or $sample.Detail -ne '解压 75%') { throw 'Did not resume extraction after writing.' }
             Assert-ExtractionPhases $app $meter $phaseLog
+            Assert-CodeFeedback $app $form
             Assert-ControlsFit $form ($mainControls + "拖入文件或点击这里选择`r`n`r`nZIP   ·   RAR   ·   7z   ·   MP4")
             $openCount=[Windows.Forms.Application]::OpenForms.Count
             $libraryButton=$formType.GetField('library',$windowFlags).GetValue($form)

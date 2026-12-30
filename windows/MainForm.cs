@@ -10,7 +10,7 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("解读")]
 [assembly: System.Reflection.AssemblyDescription("在 Windows 上解压 ZIP、RAR、7z 和 MP4 内嵌 ZIP")]
-[assembly: System.Reflection.AssemblyVersion("2.1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("2.1.1.0")]
 // WPF is used only for image decoding. Keep the WinForms startup DPI policy.
 [assembly: System.Windows.Media.DisableDpiAwareness]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2")]
@@ -35,6 +35,8 @@ namespace DirectUnzip
 
         private readonly TextBox input = new TextBox { ReadOnly = true };
         private readonly TextBox destination = new TextBox { ReadOnly = true };
+        private const string PasswordCaption = "解压码（加密时填写）";
+        private readonly Label passwordLabel = AppTheme.Label(PasswordCaption);
         private readonly TextBox password = new TextBox { UseSystemPasswordChar = true };
         private readonly CheckBox showPassword = new ThemeCheckBox { Text = "显示密码", AutoSize = true };
         private readonly Button browse = new ActionButton { Text = "选择文件…" };
@@ -338,7 +340,13 @@ namespace DirectUnzip
             settings.Controls.Add(heading, 0, 0);
             settings.Controls.Add(AppTheme.Label("输出目录"), 0, 1);
             settings.Controls.Add(FieldRow(destination, "输出目录", chooseDestination), 0, 2);
-            settings.Controls.Add(AppTheme.Label("解压码（加密时填写）"), 0, 3);
+            settings.Controls.Add(passwordLabel, 0, 3);
+            password.TextChanged += delegate {
+                if (passwordLabel.Text == PasswordCaption) return;
+                passwordLabel.Text = PasswordCaption;
+                passwordLabel.ForeColor = AppTheme.Ink;
+                if (status.Text == ArchivePasswordException.Hint) SetStatus(EncryptedHint);
+            };
             settings.Controls.Add(FieldRow(password, "解压码", showPassword), 0, 4);
             AppTheme.StyleButton(advanced);
             advanced.Margin = new Padding(0, 7, 3, 3);
@@ -494,6 +502,7 @@ namespace DirectUnzip
             bool verifyAll = action == "verify" || action == "save";
             if (verifyAll && archive.Encrypted && code.Length == 0)
             { SetStatus("请先填写解压码。", true); password.Focus(); return; }
+            bool wrongCode = false;
             var current = BeginWork(verifyAll ? "正在检测整包完整性…" : "正在匹配文件内容…", true);
             IProgress<int> meter = new Progress<int>(n => {
                 if (operation != current || n == 100 || current.IsCancellationRequested) return;
@@ -523,8 +532,10 @@ namespace DirectUnzip
                     found == null ? "本机没有匹配的解压码。" : "已填入本包解压码。");
             }
             catch (OperationCanceledException) { SetStatus("已取消。"); }
+            catch (ArchivePasswordException) { wrongCode = true; }
             catch (Exception ex) { SetStatus("操作失败。 " + ex.Message, true); }
             finally { EndWork(current); }
+            if (wrongCode) WrongCode();
         }
 
         private async Task OpenFiles(string[] files)
@@ -609,6 +620,7 @@ namespace DirectUnzip
             {
                 string path = input.Text, secret = password.Text;
                 if (secret.Length == 0) { SetStatus("请输入解压码以查看加密目录。", true); password.Focus(); return; }
+                bool wrongCode = false;
                 var current = BeginWork("正在读取加密目录…", true);
                 try
                 {
@@ -619,8 +631,10 @@ namespace DirectUnzip
                     }, current.Token);
                     ShowItems(archive);
                 }
+                catch (ArchivePasswordException) { wrongCode = true; }
                 catch (Exception error) { SetStatus(error.Message, true); return; }
                 finally { EndWork(current); }
+                if (wrongCode) { WrongCode(); return; }
             }
             if (IsDisposed || archive.HiddenDirectory || archive.Unsupported) return;
             using (var picker = new MemberPicker(archive, selection))
@@ -712,18 +726,52 @@ namespace DirectUnzip
                     showPassword.Checked = false;
                 }
             }
-            catch (ArchivePasswordException error)
-            {
-                wrongPassword = true;
-                SetStatus(error.Message, true);
-            }
+            catch (ArchivePasswordException) { wrongPassword = true; }
             catch (OperationCanceledException) { SetStatus("已取消解压。" + (PublicTransfers.Current.Mode == PublicTransfers.Fast ? "" : "如已建立断点，可用原设置重试。")); }
             catch (Exception error) { SetStatus("解压失败。 " + error.Message, true); }
             finally { EndWork(current); }
-            if (wrongPassword && !IsDisposed)
-            {
-                password.Focus();
-                password.SelectAll();
+            if (wrongPassword) WrongCode();
+        }
+
+        private void WrongCode()
+        {
+            if (IsDisposed || closeAfterOperation) return;
+            if (InvokeRequired) { Invoke((Action)WrongCode); return; }
+            showPassword.Checked = false;
+            passwordLabel.Text = "解压码错误，请重新输入";
+            passwordLabel.ForeColor = AppTheme.Error;
+            SetStatus(ArchivePasswordException.Hint, true);
+            PromptWrongCode(this, password);
+        }
+
+        internal static void PromptWrongCode(Control owner, TextBox field)
+        {
+            if (owner.IsDisposed || !owner.Visible) return;
+            if (owner.InvokeRequired) {
+                owner.Invoke((Action)(() => PromptWrongCode(owner, field)));
+                return;
+            }
+            using (var dialog = new Form {
+                Text = "解压码错误", StartPosition = FormStartPosition.CenterParent,
+                ClientSize = new Size(400, 156), FormBorderStyle = FormBorderStyle.FixedDialog,
+                MaximizeBox = false, MinimizeBox = false, ShowInTaskbar = false,
+                Font = owner.Font, BackColor = AppTheme.Canvas, ForeColor = AppTheme.Ink
+            }) {
+                var body = Rows(38, 42, 52);
+                body.Padding = new Padding(18, 10, 18, 10);
+                var title = AppTheme.Label("解压码错误", true);
+                title.ForeColor = AppTheme.Error;
+                body.Controls.Add(title, 0, 0);
+                body.Controls.Add(AppTheme.Label("请检查大小写以及开头或结尾是否多了空格。"), 0, 1);
+                var retry = LinkButton("重新输入", () => dialog.DialogResult = DialogResult.OK, true);
+                body.Controls.Add(retry, 0, 2);
+                dialog.AcceptButton = retry;
+                dialog.Controls.Add(body);
+                dialog.ShowDialog(owner);
+            }
+            if (!field.IsDisposed && field.Enabled) {
+                field.Focus();
+                field.SelectAll();
             }
         }
 

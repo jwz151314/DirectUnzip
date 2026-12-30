@@ -253,6 +253,7 @@ namespace DirectUnzip
         {
             string path=input.Text, secret=password.Text;
             if (archive.Encrypted && secret.Length==0) {SetStatus("请先输入解压码。",true);return;}
+            bool wrongCode=false;
             var current=BeginWork("正在逐项校验可恢复文件…",true);
             try {
                 var good=await Task.Run(()=>ArchiveReader.Recoverable(path,secret,current.Token));
@@ -260,8 +261,10 @@ namespace DirectUnzip
                 int count=archive.Items.Count(i=>!i.Directory);
                 summary.Text="可恢复 "+good.Count+" / "+count+" 个文件";
                 SetStatus("已勾选校验通过的文件。点击解压写入新目录，原包不变。");
-            } catch (Exception e) { SetStatus(e.Message,true); }
+            } catch (ArchivePasswordException) { wrongCode=true; }
+            catch (Exception e) { SetStatus(e.Message,true); }
             finally { EndWork(current); }
+            if(wrongCode) WrongCode();
         }
         async Task JoinMovie()
         {
